@@ -17,6 +17,8 @@ export function PixiCanvas() {
         background: '#0f172a',
         resizeTo: container,
         antialias: true,
+        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        autoDensity: true,
       })
       .then(() => {
         if (cancelled) {
@@ -24,6 +26,7 @@ export function PixiCanvas() {
           return;
         }
         initialized = true;
+        app.canvas.style.touchAction = 'none';
         container.appendChild(app.canvas);
       });
 
@@ -38,7 +41,12 @@ export function PixiCanvas() {
   return (
     <div
       ref={containerRef}
-      style={{ width: '100%', height: '100vh', overflow: 'hidden' }}
+      style={{
+        width: '100%',
+        height: '100dvh',
+        overflow: 'hidden',
+        touchAction: 'none',
+      }}
     />
   );
 }
