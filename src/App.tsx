@@ -1,9 +1,55 @@
-import { PixiCanvas } from './canvas/PixiCanvas';
+import { useCallback, useEffect, useState } from 'react';
+import { PixiCanvas } from './canvas/PixiCanvas.tsx';
+import { SIMULATION_CONFIG } from './data/index.ts';
+import {
+  applyAction,
+  createInitialState,
+  stepTick,
+} from './engine/index.ts';
+import type { GameAction, GameState } from './engine/index.ts';
+import { HudOverlay } from './ui/HudOverlay.tsx';
 
 export function App() {
+  const [gameState, setGameState] = useState<GameState>(() =>
+    createInitialState(),
+  );
+  const [selectedHardwareId, setSelectedHardwareId] = useState<string | null>(
+    () => gameState.hardware[0]?.id ?? null,
+  );
+
+  useEffect(() => {
+    if (gameState.status !== 'running' || gameState.speed <= 0) {
+      return;
+    }
+
+    const intervalMs = Math.max(
+      100,
+      Math.round((SIMULATION_CONFIG.tickDurationRealSec * 1000) / gameState.speed),
+    );
+
+    const timerId = window.setInterval(() => {
+      setGameState((prev) => stepTick(prev));
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timerId);
+    };
+  }, [gameState.status, gameState.speed]);
+
+  const handleDispatch = useCallback((action: GameAction) => {
+    setGameState((prev) => applyAction(prev, action));
+  }, []);
+
+  const handleReset = useCallback(() => {
+    const fresh = createInitialState();
+    setGameState(fresh);
+    setSelectedHardwareId(fresh.hardware[0]?.id ?? null);
+  }, []);
+
   return (
     <main
       style={{
+        position: 'relative',
         width: '100%',
         height: '100dvh',
         margin: 0,
@@ -11,7 +57,18 @@ export function App() {
         overflow: 'hidden',
       }}
     >
-      <PixiCanvas />
+      <PixiCanvas
+        gameState={gameState}
+        selectedHardwareId={selectedHardwareId}
+        onSelectHardware={setSelectedHardwareId}
+      />
+      <HudOverlay
+        gameState={gameState}
+        selectedHardwareId={selectedHardwareId}
+        onSelectHardware={setSelectedHardwareId}
+        onDispatch={handleDispatch}
+        onReset={handleReset}
+      />
     </main>
   );
 }
