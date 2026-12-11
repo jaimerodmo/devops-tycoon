@@ -1,0 +1,618 @@
+import {
+  HARDWARE_BY_ID,
+  INCIDENTS_BY_ID,
+} from '../data/index.ts';
+import type {
+  BurnoutBand,
+  IncidentId,
+  ThermalBand,
+} from '../data/index.ts';
+import {
+  appendLog,
+  deriveHardwareStatus,
+  isHardwareOperational,
+} from './modifiers.ts';
+import type {
+  ActiveIncident,
+  DerivedModifiers,
+  EngineerTask,
+  HardwareInstance,
+  LogEntry,
+  Rng,
+  RoomState,
+} from './types.ts';
+
+export interface IncidentsStepResult {
+  readonly activeIncidents: readonly ActiveIncident[];
+  readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly hardware: readonly HardwareInstance[];
+  readonly reputationDelta: number;
+  readonly nextEntitySeq: number;
+  readonly logs: readonly LogEntry[];
+  readonly nextLogId: number;
+}
+
+/**
+ * Executes Step 4: evaluates incident lifecycles (traffic spike countdown, overheating auto-clear,
+ * Watchdog daemon auto-restart) and checks deterministic/stochastic triggers for all 6 Era 1 incidents.
+ */
+export function evaluateIncidentsStep(params: {
+  readonly tick: number;
+  readonly hardware: readonly HardwareInstance[];
+  readonly activeIncidents: readonly ActiveIncident[];
+  readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly room: RoomState;
+  readonly thermalBand: ThermalBand;
+  readonly burnoutBand: BurnoutBand;
+  readonly reputation: number;
+  readonly tickAvailability: number;
+  readonly engineerActiveTask: EngineerTask | null;
+  readonly modifiers: DerivedModifiers;
+  readonly nextEntitySeq: number;
+  readonly logs: readonly LogEntry[];
+  readonly nextLogId: number;
+  readonly maxLogEntries: number;
+  readonly rng: Rng;
+}): IncidentsStepResult {
+  const {
+    tick,
+    room,
+    thermalBand,
+    burnoutBand,
+    reputation,
+    tickAvailability,
+    engineerActiveTask,
+    modifiers,
+    maxLogEntries,
+    rng,
+  } = params;
+
+  let logs = params.logs;
+  let nextLogId = params.nextLogId;
+  let nextEntitySeq = params.nextEntitySeq;
+  let reputationDelta = 0;
+
+  const cooldowns: Record<IncidentId, number> = {
+    inc_disk_full_logs: Math.max(
+      0,
+      params.incidentCooldowns.inc_disk_full_logs - 1,
+    ),
+    inc_overheating: Math.max(0, params.incidentCooldowns.inc_overheating - 1),
+    inc_psu_burnout: Math.max(0, params.incidentCooldowns.inc_psu_burnout - 1),
+    inc_traffic_spike: Math.max(
+      0,
+      params.incidentCooldowns.inc_traffic_spike - 1,
+    ),
+    inc_network_cable_unplugged: Math.max(
+      0,
+      params.incidentCooldowns.inc_network_cable_unplugged - 1,
+    ),
+    inc_memory_leak_hang: Math.max(
+      0,
+      params.incidentCooldowns.inc_memory_leak_hang - 1,
+    ),
+  };
+
+  let hardware = [...params.hardware];
+  const survivingIncidents: ActiveIncident[] = [];
+
+  // 1. Update existing active incidents (expiry, auto-clear, Watchdog automation)
+  for (const incident of params.activeIncidents) {
+    // 1a. Global traffic spike countdown and survival bonus
+    if (incident.incidentId === 'inc_traffic_spike') {
+      const nextAvailabilitySum = incident.availabilitySum + tickAvailability;
+      const nextSamples = incident.availabilitySamples + 1;
+      const nextRemaining = (incident.remainingTicks ?? 1) - 1;
+
+      if (nextRemaining <= 0) {
+        const avgSla =
+          nextSamples > 0 ? nextAvailabilitySum / nextSamples : 1.0;
+        const def = INCIDENTS_BY_ID.inc_traffic_spike;
+        const threshold = def.effects.surviveSlaThreshold ?? 0.95;
+        const bonus = def.effects.surviveReputationBonus ?? 0;
+
+        if (avgSla >= threshold && bonus > 0) {
+          reputationDelta += bonus;
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'INFO',
+            'traffic',
+            `Viral traffic spike survived with ${(avgSla * 100).toFixed(1)}% SLA (+${bonus} reputation)`,
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+        } else {
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'INFO',
+            'traffic',
+            `Viral traffic spike ended (avg SLA ${(avgSla * 100).toFixed(1)}%)`,
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+        }
+
+        cooldowns.inc_traffic_spike = def.trigger.cooldownTicks;
+        continue;
+      }
+
+      survivingIncidents.push({
+        ...incident,
+        remainingTicks: nextRemaining,
+        availabilitySum: nextAvailabilitySum,
+        availabilitySamples: nextSamples,
+      });
+      continue;
+    }
+
+    // 1b. Room overheating auto-clears if temperature drops below threshold and shutdown cleared
+    if (incident.incidentId === 'inc_overheating') {
+      const overheatDef = INCIDENTS_BY_ID.inc_overheating;
+      const threshold = overheatDef.trigger.thresholdValue ?? 36.0;
+      if (room.temperatureC < threshold && !room.thermalShutdownActive) {
+        cooldowns.inc_overheating = overheatDef.trigger.cooldownTicks;
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          tick,
+          'INFO',
+          'thermal',
+          `Overheating alert cleared (${room.temperatureC.toFixed(1)} °C)`,
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+        continue;
+      }
+      survivingIncidents.push(incident);
+      continue;
+    }
+
+    // 1c. Memory leak hang automated by tech_watchdog_daemon
+    if (
+      incident.incidentId === 'inc_memory_leak_hang' &&
+      modifiers.autoWatchdogDelayTicks !== null &&
+      incident.targetHardwareId !== null
+    ) {
+      const elapsed = tick - incident.startedAtTick;
+      const engineerWorkingOnIt =
+        engineerActiveTask !== null &&
+        (engineerActiveTask.targetIncidentId === incident.id ||
+          engineerActiveTask.targetHardwareId === incident.targetHardwareId);
+
+      if (!engineerWorkingOnIt && elapsed >= modifiers.autoWatchdogDelayTicks) {
+        const hangDef = INCIDENTS_BY_ID.inc_memory_leak_hang;
+        const targetIndex = hardware.findIndex(
+          (unit) => unit.id === incident.targetHardwareId,
+        );
+        if (targetIndex !== -1) {
+          const target = hardware[targetIndex];
+          hardware[targetIndex] = {
+            ...target,
+            status: 'REBOOTING',
+            rebootRemainingTicks: hangDef.resolution.durationTicks,
+            effectiveRps: 0,
+            servedRps: 0,
+            cpuLoadRatio: 0,
+          };
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'INFO',
+            target.hostname,
+            `Watchdog daemon triggered automatic hard reboot (${hangDef.resolution.durationTicks} ticks)`,
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+          cooldowns.inc_memory_leak_hang = hangDef.trigger.cooldownTicks;
+          continue;
+        }
+      }
+    }
+
+    // Drop target-scoped incidents if hardware was sold/removed
+    if (
+      incident.targetHardwareId !== null &&
+      !hardware.some((unit) => unit.id === incident.targetHardwareId)
+    ) {
+      continue;
+    }
+
+    survivingIncidents.push(incident);
+  }
+
+  const activeIncidents: ActiveIncident[] = [...survivingIncidents];
+
+  const hasIncidentOnTarget = (
+    incidentId: IncidentId,
+    targetHardwareId: string | null,
+  ): boolean =>
+    activeIncidents.some(
+      (inc) =>
+        inc.incidentId === incidentId &&
+        inc.targetHardwareId === targetHardwareId,
+    );
+
+  // 2. Trigger evaluation for all 6 Era 1 incidents
+
+  // 2a. inc_disk_full_logs (deterministic threshold: diskUsedRatio >= 1.0)
+  {
+    const def = INCIDENTS_BY_ID.inc_disk_full_logs;
+    const threshold = def.trigger.thresholdValue ?? 1.0;
+    if (tick >= def.trigger.minTick) {
+      for (const unit of hardware) {
+        if (
+          unit.category === 'compute' &&
+          isHardwareOperational(unit.status) &&
+          unit.diskUsedRatio >= threshold &&
+          !hasIncidentOnTarget('inc_disk_full_logs', unit.id)
+        ) {
+          activeIncidents.push({
+            id: `inc_${nextEntitySeq++}`,
+            incidentId: 'inc_disk_full_logs',
+            targetHardwareId: unit.id,
+            startedAtTick: tick,
+            remainingTicks: null,
+            trafficMultiplier: null,
+            availabilitySum: 0,
+            availabilitySamples: 0,
+            watchdogTriggered: false,
+          });
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'ERR',
+            unit.hostname,
+            'ENOSPC: /var/log reached 100% disk usage — service halted',
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+        }
+      }
+    }
+  }
+
+  // 2b. inc_overheating (conditional stochastic: roomTempC >= 36°C, guaranteed >= 45°C)
+  {
+    const def = INCIDENTS_BY_ID.inc_overheating;
+    const threshold = def.trigger.thresholdValue ?? 36.0;
+    const guaranteed = def.trigger.guaranteedThresholdValue ?? 45.0;
+    if (
+      tick >= def.trigger.minTick &&
+      cooldowns.inc_overheating <= 0 &&
+      !hasIncidentOnTarget('inc_overheating', null) &&
+      room.temperatureC >= threshold
+    ) {
+      const prob =
+        room.temperatureC >= guaranteed ? 1.0 : def.trigger.baseProbPerTick;
+      if (rng() < prob) {
+        activeIncidents.push({
+          id: `inc_${nextEntitySeq++}`,
+          incidentId: 'inc_overheating',
+          targetHardwareId: null,
+          startedAtTick: tick,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+        });
+        cooldowns.inc_overheating = def.trigger.cooldownTicks;
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          tick,
+          'ERR',
+          'thermal',
+          `Overheating incident triggered at ${room.temperatureC.toFixed(1)} °C — CPU throttling active`,
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+      }
+    }
+  }
+
+  // 2c. inc_psu_burnout (stochastic with hardware failure multiplier, thermal wear & UPS mitigation)
+  {
+    const def = INCIDENTS_BY_ID.inc_psu_burnout;
+    if (tick >= def.trigger.minTick && cooldowns.inc_psu_burnout <= 0) {
+      const onlineUps = hardware.find(
+        (unit) =>
+          unit.category === def.trigger.mitigatedByHardwareCategory &&
+          isHardwareOperational(unit.status),
+      );
+      let upsMultiplier = 1.0;
+      if (onlineUps) {
+        const upsSpec = HARDWARE_BY_ID[onlineUps.hardwareId];
+        upsMultiplier =
+          upsSpec.specs.kind === 'power'
+            ? upsSpec.specs.psuFailureMultiplier
+            : (def.trigger.hardwareMitigationMultiplier ?? 1.0);
+      }
+
+      const wearMultiplier = def.trigger.scalesWithThermalWear
+        ? thermalBand.wearMultiplier
+        : 1.0;
+
+      for (const unit of hardware) {
+        if (
+          unit.category !== 'compute' ||
+          !isHardwareOperational(unit.status) ||
+          hasIncidentOnTarget('inc_psu_burnout', unit.id)
+        ) {
+          continue;
+        }
+        const item = HARDWARE_BY_ID[unit.hardwareId];
+        const prob = Math.min(
+          1,
+          def.trigger.baseProbPerTick *
+            item.failureRateMultiplier *
+            wearMultiplier *
+            upsMultiplier,
+        );
+        if (rng() < prob) {
+          activeIncidents.push({
+            id: `inc_${nextEntitySeq++}`,
+            incidentId: 'inc_psu_burnout',
+            targetHardwareId: unit.id,
+            startedAtTick: tick,
+            remainingTicks: null,
+            trafficMultiplier: null,
+            availabilitySum: 0,
+            availabilitySamples: 0,
+            watchdogTriggered: false,
+          });
+          cooldowns.inc_psu_burnout = def.trigger.cooldownTicks;
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'ERR',
+            unit.hostname,
+            'PSU burned out — server dropped OFFLINE_BROKEN',
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+          break;
+        }
+      }
+    }
+  }
+
+  // 2d. inc_traffic_spike (global viral traffic surge)
+  {
+    const def = INCIDENTS_BY_ID.inc_traffic_spike;
+    if (
+      tick >= def.trigger.minTick &&
+      cooldowns.inc_traffic_spike <= 0 &&
+      !hasIncidentOnTarget('inc_traffic_spike', null)
+    ) {
+      const highRepMult =
+        def.trigger.highReputationThreshold !== undefined &&
+        reputation >= def.trigger.highReputationThreshold
+          ? (def.trigger.highReputationMultiplier ?? 1.0)
+          : 1.0;
+      const prob = Math.min(1, def.trigger.baseProbPerTick * highRepMult);
+      if (rng() < prob) {
+        const minMult = def.effects.trafficMultiplierMin ?? 1.8;
+        const maxMult = def.effects.trafficMultiplierMax ?? 2.5;
+        const minDur = def.effects.durationTicksMin ?? 35;
+        const maxDur = def.effects.durationTicksMax ?? 50;
+
+        const trafficMultiplier = minMult + rng() * (maxMult - minMult);
+        const durationTicks = Math.round(minDur + rng() * (maxDur - minDur));
+
+        activeIncidents.push({
+          id: `inc_${nextEntitySeq++}`,
+          incidentId: 'inc_traffic_spike',
+          targetHardwareId: null,
+          startedAtTick: tick,
+          remainingTicks: durationTicks,
+          trafficMultiplier,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+        });
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          tick,
+          'WARN',
+          'traffic',
+          `Viral traffic spike ("Slashdot effect")! ${trafficMultiplier.toFixed(2)}x demand for ${durationTicks} ticks`,
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+      }
+    }
+  }
+
+  // 2e. inc_network_cable_unplugged (conditional stochastic when >= 3 connected equipment)
+  {
+    const def = INCIDENTS_BY_ID.inc_network_cable_unplugged;
+    const minConnected = def.trigger.thresholdValue ?? 3;
+    const onlineEquipment = hardware.filter(
+      (unit) =>
+        (unit.category === 'compute' ||
+          unit.category === 'network' ||
+          unit.category === 'power') &&
+        isHardwareOperational(unit.status),
+    );
+    const onlineCompute = onlineEquipment.filter(
+      (unit) => unit.category === 'compute',
+    );
+    const onlineSwitches = onlineEquipment.filter(
+      (unit) => unit.category === 'network',
+    );
+
+    if (
+      tick >= def.trigger.minTick &&
+      cooldowns.inc_network_cable_unplugged <= 0 &&
+      onlineEquipment.length >= minConnected &&
+      (onlineCompute.length > 0 || onlineSwitches.length > 0)
+    ) {
+      const fatigueMult =
+        burnoutBand.id === 'fatigued' || burnoutBand.id === 'critical'
+          ? (def.trigger.fatigueMultiplier ?? 1.0)
+          : 1.0;
+
+      // Best online switch reduces network fault rate (e.g. Gigabit 0.65x)
+      let switchFaultMult = 1.0;
+      for (const sw of onlineSwitches) {
+        const spec = HARDWARE_BY_ID[sw.hardwareId];
+        if (spec.specs.kind === 'network') {
+          switchFaultMult = Math.min(
+            switchFaultMult,
+            spec.specs.networkFaultMultiplier,
+          );
+        }
+      }
+
+      const prob = Math.min(
+        1,
+        def.trigger.baseProbPerTick *
+          fatigueMult *
+          modifiers.networkCableProbMultiplier *
+          switchFaultMult,
+      );
+
+      if (rng() < prob) {
+        const uplinkChance = def.effects.switchUplinkFailureChance ?? 0.15;
+        let target: HardwareInstance | null = null;
+        if (onlineSwitches.length > 0 && rng() < uplinkChance) {
+          target = onlineSwitches[0];
+        } else if (onlineCompute.length > 0) {
+          const idx = Math.min(
+            onlineCompute.length - 1,
+            Math.floor(rng() * onlineCompute.length),
+          );
+          target = onlineCompute[idx];
+        }
+
+        if (
+          target !== null &&
+          !hasIncidentOnTarget('inc_network_cable_unplugged', target.id)
+        ) {
+          activeIncidents.push({
+            id: `inc_${nextEntitySeq++}`,
+            incidentId: 'inc_network_cable_unplugged',
+            targetHardwareId: target.id,
+            startedAtTick: tick,
+            remainingTicks: null,
+            trafficMultiplier: null,
+            availabilitySum: 0,
+            availabilitySamples: 0,
+            watchdogTriggered: false,
+          });
+          cooldowns.inc_network_cable_unplugged = def.trigger.cooldownTicks;
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'ERR',
+            target.hostname,
+            target.category === 'network'
+              ? 'Switch uplink cable unplugged — 100% packet loss!'
+              : 'Ethernet cable unplugged — node isolated from network',
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+        }
+      }
+    }
+  }
+
+  // 2f. inc_memory_leak_hang (progressive leak: >= 90% RAM stochastic, >= 100% RAM guaranteed)
+  {
+    const def = INCIDENTS_BY_ID.inc_memory_leak_hang;
+    const minUptime = def.trigger.minUptimeTicks ?? 150;
+    const swapThreshold = def.trigger.thresholdValue ?? 0.9;
+    const guaranteedThreshold = def.trigger.guaranteedThresholdValue ?? 1.0;
+
+    if (tick >= def.trigger.minTick) {
+      for (const unit of hardware) {
+        if (
+          unit.category !== 'compute' ||
+          !isHardwareOperational(unit.status) ||
+          unit.uptimeTicks < minUptime ||
+          hasIncidentOnTarget('inc_memory_leak_hang', unit.id)
+        ) {
+          continue;
+        }
+
+        let triggered = false;
+        if (unit.ramUsedRatio >= guaranteedThreshold) {
+          triggered = true;
+        } else if (
+          unit.ramUsedRatio >= swapThreshold &&
+          cooldowns.inc_memory_leak_hang <= 0
+        ) {
+          triggered = rng() < def.trigger.baseProbPerTick;
+        }
+
+        if (triggered) {
+          activeIncidents.push({
+            id: `inc_${nextEntitySeq++}`,
+            incidentId: 'inc_memory_leak_hang',
+            targetHardwareId: unit.id,
+            startedAtTick: tick,
+            remainingTicks: null,
+            trafficMultiplier: null,
+            availabilitySum: 0,
+            availabilitySamples: 0,
+            watchdogTriggered: false,
+          });
+          cooldowns.inc_memory_leak_hang = def.trigger.cooldownTicks;
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'ERR',
+            unit.hostname,
+            'OOM Hang: zombie process leak froze server — hard reboot required',
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+        }
+      }
+    }
+  }
+
+  // Re-derive hardware statuses immediately after any new/cleared incidents
+  const isThermalThrottling =
+    !room.thermalShutdownActive && thermalBand.id === 'throttling';
+  hardware = hardware.map((unit) => ({
+    ...unit,
+    status: deriveHardwareStatus(
+      unit,
+      activeIncidents,
+      room.thermalShutdownActive,
+      isThermalThrottling,
+    ),
+  }));
+
+  return {
+    activeIncidents,
+    incidentCooldowns: cooldowns,
+    hardware,
+    reputationDelta,
+    nextEntitySeq,
+    logs,
+    nextLogId,
+  };
+}

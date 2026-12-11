@@ -1,0 +1,340 @@
+import type {
+  BurnoutStateId,
+  EraId,
+  HardwareCategory,
+  HardwareId,
+  IncidentId,
+  SlaTierId,
+  TechId,
+  ThermalStateId,
+} from '../data/index.ts';
+
+/**
+ * Deterministic pseudo-random number generator function returning a float in [0, 1).
+ */
+export type Rng = () => number;
+
+/**
+ * High-level lifecycle status of the game simulation.
+ */
+export type GameStatus = 'running' | 'paused' | 'game_over' | 'era_2_unlocked';
+
+/**
+ * Supported simulation speed multipliers aligned with SIMULATION_CONFIG.speedMultipliers.
+ */
+export type SimulationSpeed = 0 | 1 | 2 | 4;
+
+/**
+ * Reasons the simulation can end in game_over.
+ */
+export type GameOverReason =
+  | 'bankruptcy'
+  | 'sla_breach'
+  | 'reputation_depleted';
+
+/**
+ * Operational lifecycle status of an installed or arriving hardware unit.
+ */
+export type HardwareStatus =
+  | 'AWAITING_INSTALL'
+  | 'INSTALLING'
+  | 'ONLINE'
+  | 'DEGRADED'
+  | 'THERMAL_THROTTLED'
+  | 'THERMAL_SHUTDOWN'
+  | 'DISK_FULL'
+  | 'OFFLINE_BROKEN'
+  | 'NETWORK_ISOLATED'
+  | 'HUNG'
+  | 'REBOOTING'
+  | 'OFFLINE_MANUAL';
+
+/**
+ * A physical hardware item present in the server room (compute, network, cooling, or power).
+ */
+export interface HardwareInstance {
+  readonly id: string;
+  readonly hardwareId: HardwareId;
+  readonly category: HardwareCategory;
+  readonly hostname: string;
+  readonly status: HardwareStatus;
+  readonly purchasedAtTick: number;
+  readonly installedAtTick: number | null;
+  readonly uptimeTicks: number;
+  readonly diskUsedGb: number;
+  readonly diskUsedRatio: number;
+  readonly ramUsedRatio: number;
+  readonly memoryLeakRatio: number;
+  readonly cpuLoadRatio: number;
+  readonly effectiveRps: number;
+  readonly servedRps: number;
+  readonly dropped503Rps: number;
+  readonly rebootRemainingTicks: number;
+  readonly diskWarningLogged: boolean;
+  readonly ramWarningLogged: boolean;
+}
+
+/**
+ * A hardware order currently in transit before physical arrival.
+ */
+export interface PendingDelivery {
+  readonly id: string;
+  readonly hardwareId: HardwareId;
+  readonly orderedAtTick: number;
+  readonly totalDeliveryTicks: number;
+  readonly remainingTicks: number;
+}
+
+/**
+ * An active operational incident affecting a server, switch, room, or global traffic.
+ */
+export interface ActiveIncident {
+  readonly id: string;
+  readonly incidentId: IncidentId;
+  readonly targetHardwareId: string | null;
+  readonly startedAtTick: number;
+  readonly remainingTicks: number | null;
+  readonly trafficMultiplier: number | null;
+  readonly availabilitySum: number;
+  readonly availabilitySamples: number;
+  readonly watchdogTriggered: boolean;
+}
+
+/**
+ * Kinds of timed manual tasks executed by the single Era 1 engineer.
+ */
+export type EngineerTaskKind =
+  | 'install_hardware'
+  | 'resolve_incident'
+  | 'clean_logs'
+  | 'reboot_server'
+  | 'enable_rate_limit'
+  | 'micro_break';
+
+/**
+ * Active manual task currently occupying the engineer.
+ */
+export interface EngineerTask {
+  readonly kind: EngineerTaskKind;
+  readonly label: string;
+  readonly targetHardwareId: string | null;
+  readonly targetIncidentId: string | null;
+  readonly startedAtTick: number;
+  readonly baseDurationTicks: number;
+  readonly totalTicks: number;
+  readonly remainingTicks: number;
+  readonly hasRetried: boolean;
+}
+
+/**
+ * Engineer fatigue, burnout, cooldown, and active task state.
+ */
+export interface EngineerState {
+  readonly burnout: number;
+  readonly stateId: BurnoutStateId;
+  readonly lastManualActionTick: number | null;
+  readonly lockoutRemainingTicks: number;
+  readonly microBreakCooldownRemaining: number;
+  readonly activeTask: EngineerTask | null;
+}
+
+/**
+ * Physical server room metrics: space, power, temperature, and temporary cooling.
+ */
+export interface RoomState {
+  readonly maxRackUnits: number;
+  readonly usedRackUnits: number;
+  readonly pendingRackUnits: number;
+  readonly maxPowerWatts: number;
+  readonly currentPowerWatts: number;
+  readonly pendingPowerWatts: number;
+  readonly temperatureC: number;
+  readonly thermalState: ThermalStateId;
+  readonly thermalShutdownActive: boolean;
+  readonly heatOutputUnits: number;
+  readonly coolingCapacityUnits: number;
+  readonly emergencyVentRemainingTicks: number;
+  readonly tempWarningLogged: boolean;
+}
+
+/**
+ * Real-time traffic & compute throughput telemetry for the current tick.
+ */
+export interface TrafficState {
+  readonly baseRps: number;
+  readonly incomingRps: number;
+  readonly switchCapacityRps: number;
+  readonly routedRps: number;
+  readonly networkDroppedRps: number;
+  readonly effectiveComputeRps: number;
+  readonly servedRps: number;
+  readonly droppedRps: number;
+  readonly tickAvailability: number;
+  readonly rateLimitRemainingTicks: number;
+  readonly rateLimitUsedInCycle: boolean;
+}
+
+/**
+ * Economy and cashflow summary for the current tick and billing cycle.
+ */
+export interface EconomyState {
+  readonly lastTickRevenue: number;
+  readonly lastTickMaintenance: number;
+  readonly lastTickElectricity: number;
+  readonly lastTickOpex: number;
+  readonly lastTickNetIncome: number;
+  readonly cycleRevenue: number;
+  readonly billingCycleCount: number;
+  readonly overdraftTicks: number;
+  readonly totalRevenueEarned: number;
+  readonly totalOpexSpent: number;
+  readonly totalCapexSpent: number;
+}
+
+/**
+ * SLA, rolling availability, reputation, and breach streak tracking.
+ */
+export interface SlaState {
+  readonly rollingSla: number;
+  readonly globalUptime: number;
+  readonly reputation: number;
+  readonly lastCycleTier: SlaTierId | null;
+  readonly consecutiveCriticalBreachCycles: number;
+  readonly availabilityHistory: readonly number[];
+  readonly totalAvailabilitySum: number;
+  readonly totalTicksSimulated: number;
+}
+
+/**
+ * Active technology research progress.
+ */
+export interface ActiveResearch {
+  readonly techId: TechId;
+  readonly startedAtTick: number;
+  readonly totalTicks: number;
+  readonly remainingTicks: number;
+}
+
+/**
+ * Tech tree progression state.
+ */
+export interface ResearchState {
+  readonly completedTechIds: readonly TechId[];
+  readonly activeResearch: ActiveResearch | null;
+}
+
+/**
+ * Progress tracking toward Era 2 (Virtualization) unlock milestones.
+ */
+export interface Era2ProgressState {
+  readonly rollingServedRps: number;
+  readonly servedRpsHistory: readonly number[];
+  readonly sustainedRpsTicks: number;
+  readonly sustainedRpsMet: boolean;
+  readonly slaMet: boolean;
+  readonly reputationMet: boolean;
+  readonly budgetMet: boolean;
+  readonly capstonePrereqsMet: boolean;
+  readonly capstoneCompleted: boolean;
+}
+
+/**
+ * Log severity level for the in-game syslog console.
+ */
+export type LogLevel = 'INFO' | 'WARN' | 'ERR' | 'ECON';
+
+/**
+ * Single syslog entry for the UI terminal.
+ */
+export interface LogEntry {
+  readonly id: number;
+  readonly tick: number;
+  readonly level: LogLevel;
+  readonly source: string;
+  readonly message: string;
+}
+
+/**
+ * Outcome metadata for the most recent applyAction call.
+ */
+export interface ActionResult {
+  readonly accepted: boolean;
+  readonly actionType: GameAction['type'];
+  readonly tick: number;
+  readonly reason?: string;
+}
+
+/**
+ * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
+ */
+export interface GameState {
+  readonly tick: number;
+  readonly currentEra: EraId;
+  readonly status: GameStatus;
+  readonly gameOverReason: GameOverReason | null;
+  readonly speed: SimulationSpeed;
+  readonly money: number;
+  readonly rngState: number;
+  readonly nextEntitySeq: number;
+  readonly nextLogId: number;
+  readonly maxLogEntries: number;
+  readonly hardware: readonly HardwareInstance[];
+  readonly pendingDeliveries: readonly PendingDelivery[];
+  readonly activeIncidents: readonly ActiveIncident[];
+  readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly engineer: EngineerState;
+  readonly room: RoomState;
+  readonly traffic: TrafficState;
+  readonly economy: EconomyState;
+  readonly sla: SlaState;
+  readonly research: ResearchState;
+  readonly era2Progress: Era2ProgressState;
+  readonly logs: readonly LogEntry[];
+  readonly lastActionResult: ActionResult | null;
+}
+
+/**
+ * Optional configuration overrides when initializing a new game session.
+ */
+export interface EngineInitConfig {
+  readonly seed?: number;
+  readonly initialBudget?: number;
+  readonly maxLogEntries?: number;
+}
+
+/**
+ * Derived runtime modifiers aggregated purely from completed tech nodes and src/data configs.
+ */
+export interface DerivedModifiers {
+  readonly maxPowerWatts: number;
+  readonly serverCpuOverheadRatio: number;
+  readonly autoLogRotateThresholdRatio: number | null;
+  readonly autoWatchdogDelayTicks: number | null;
+  readonly coolingCapacityMultiplier: number;
+  readonly coolingPowerDrawMultiplier: number;
+  readonly networkCableProbMultiplier: number;
+  readonly networkCableBurnoutDelta: number;
+  readonly rateLimitSlaPenaltyReduction: number;
+  readonly diskWarningThresholdRatio: number;
+  readonly ramWarningThresholdRatio: number;
+  readonly tempWarningThresholdC: number;
+  readonly trafficTrendForecastEnabled: boolean;
+}
+
+/**
+ * Discriminated union of all player actions accepted by applyAction().
+ */
+export type GameAction =
+  | { readonly type: 'BUY_HARDWARE'; readonly hardwareId: HardwareId }
+  | { readonly type: 'INSTALL_HARDWARE'; readonly instanceId: string }
+  | { readonly type: 'SELL_HARDWARE'; readonly instanceId: string }
+  | { readonly type: 'TOGGLE_HARDWARE_POWER'; readonly instanceId: string }
+  | { readonly type: 'RESOLVE_INCIDENT'; readonly incidentInstanceId: string }
+  | { readonly type: 'REBOOT_SERVER'; readonly instanceId: string }
+  | { readonly type: 'CLEAN_LOGS'; readonly instanceId: string }
+  | { readonly type: 'TAKE_MICRO_BREAK' }
+  | { readonly type: 'START_RESEARCH'; readonly techId: TechId }
+  | { readonly type: 'ENABLE_RATE_LIMIT' }
+  | { readonly type: 'SET_SPEED'; readonly speed: SimulationSpeed }
+  | { readonly type: 'PAUSE' }
+  | { readonly type: 'RESUME' };
