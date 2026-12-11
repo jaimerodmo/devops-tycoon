@@ -1,0 +1,375 @@
+/**
+ * Pure TypeScript data contracts for DevOps Tycoon (Era 1: Bare Metal and beyond).
+ * Zero React, DOM, or PixiJS dependencies.
+ */
+
+export type EraId = 1 | 2 | 3 | 4;
+
+export type HardwareCategory = 'compute' | 'network' | 'cooling' | 'power';
+
+export type HardwareId =
+  | 'hw_tower_recycled'
+  | 'hw_rack_1u'
+  | 'hw_rack_2u_ent'
+  | 'hw_switch_basic'
+  | 'hw_switch_gigabit'
+  | 'hw_cooling_ac_basic'
+  | 'hw_ups_basic';
+
+export type IncidentId =
+  | 'inc_disk_full_logs'
+  | 'inc_overheating'
+  | 'inc_psu_burnout'
+  | 'inc_traffic_spike'
+  | 'inc_network_cable_unplugged'
+  | 'inc_memory_leak_hang';
+
+export type TechId =
+  | 'tech_cable_management'
+  | 'tech_bash_logrotate'
+  | 'tech_basic_monitoring'
+  | 'tech_ups_surge_protection'
+  | 'tech_gigabit_networking'
+  | 'tech_watchdog_daemon'
+  | 'tech_enterprise_hardware'
+  | 'tech_hot_cold_aisle'
+  | 'tech_hypervisor_type1';
+
+export type TechBranch = 'infra' | 'ops' | 'sre' | 'capstone';
+
+export interface ComputeSpecs {
+  readonly kind: 'compute';
+  readonly nominalRps: number;
+  readonly cpuCores: number;
+  readonly ramGb: number;
+  readonly diskGb: number;
+  readonly baseDiskUsedRatio: number;
+  readonly nicMbps: number;
+}
+
+export interface NetworkSpecs {
+  readonly kind: 'network';
+  readonly ports: number;
+  readonly maxRps: number;
+  readonly portSpeedMbps: number;
+  readonly networkFaultMultiplier: number;
+}
+
+export interface CoolingSpecs {
+  readonly kind: 'cooling';
+  readonly coolingCapacityUnits: number;
+  readonly maxUnitsInRoom: number;
+}
+
+export interface PowerSpecs {
+  readonly kind: 'power';
+  readonly backupCapacityWatts: number;
+  readonly backupDurationTicks: number;
+  readonly psuFailureMultiplier: number;
+}
+
+export type HardwareSpecs =
+  | ComputeSpecs
+  | NetworkSpecs
+  | CoolingSpecs
+  | PowerSpecs;
+
+export interface HardwareItem {
+  readonly id: HardwareId;
+  readonly era: EraId;
+  readonly category: HardwareCategory;
+  readonly name: string;
+  readonly description: string;
+  readonly rackUnits: number;
+  readonly purchaseCost: number;
+  readonly maintenanceCostPerTick: number;
+  readonly deliveryTicks: number;
+  readonly installTicks: number;
+  readonly installBurnoutCost: number;
+  readonly powerDrawWatts: number;
+  readonly heatOutputUnits: number;
+  readonly coolingCapacityUnits: number;
+  readonly failureRateMultiplier: number;
+  readonly specs: HardwareSpecs;
+  readonly requiredTechId: TechId | null;
+}
+
+export interface InitialHardwarePlacement {
+  readonly hardwareId: HardwareId;
+  readonly quantity: number;
+}
+
+export type IncidentScope = 'server' | 'network' | 'room' | 'global';
+
+export type IncidentTriggerType =
+  | 'deterministic_threshold'
+  | 'conditional_stochastic'
+  | 'stochastic'
+  | 'progressive_leak'
+  | 'global_event';
+
+export type ServerIncidentStatus =
+  | 'DEGRADED'
+  | 'DISK_FULL'
+  | 'OFFLINE_BROKEN'
+  | 'NETWORK_ISOLATED'
+  | 'HUNG'
+  | 'THERMAL_THROTTLED';
+
+export interface IncidentTrigger {
+  readonly type: IncidentTriggerType;
+  readonly baseProbPerTick: number;
+  readonly minTick: number;
+  readonly cooldownTicks: number;
+  readonly scalesWithThermalWear: boolean;
+  readonly thresholdMetric?:
+    | 'diskUsedRatio'
+    | 'roomTempC'
+    | 'ramUsedRatio'
+    | 'connectedEquipmentCount';
+  readonly thresholdValue?: number;
+  readonly guaranteedThresholdValue?: number;
+  readonly minUptimeTicks?: number;
+  readonly fatigueMultiplier?: number;
+  readonly highReputationThreshold?: number;
+  readonly highReputationMultiplier?: number;
+  readonly mitigatedByHardwareCategory?: HardwareCategory;
+  readonly hardwareMitigationMultiplier?: number;
+  readonly mitigatedByTechId?: TechId;
+  readonly techMitigationMultiplier?: number;
+}
+
+export interface IncidentEffects {
+  readonly effectiveRpsMultiplier: number;
+  readonly powerDrawMultiplier: number;
+  readonly heatOutputMultiplier: number;
+  readonly serverStatus?: ServerIncidentStatus;
+  readonly trafficMultiplierMin?: number;
+  readonly trafficMultiplierMax?: number;
+  readonly durationTicksMin?: number;
+  readonly durationTicksMax?: number;
+  readonly switchUplinkFailureChance?: number;
+  readonly surviveSlaThreshold?: number;
+  readonly surviveReputationBonus?: number;
+}
+
+export interface IncidentResolution {
+  readonly actionId: string;
+  readonly label: string;
+  readonly durationTicks: number;
+  readonly moneyCost: number;
+  readonly burnoutCost: number;
+  readonly effectDurationTicks?: number;
+  readonly tempDropC?: number;
+  readonly slaPenaltyReductionRatio?: number;
+  readonly automatedByTechId?: TechId;
+  readonly automatedDelayTicks?: number;
+  readonly reducedBurnoutByTechId?: TechId;
+  readonly burnoutReductionAmount?: number;
+}
+
+export interface IncidentVisualCue {
+  readonly ledPattern:
+    | 'critical_blink_red'
+    | 'critical_solid_red'
+    | 'warning_solid_amber'
+    | 'warning_blink_amber'
+    | 'network_off'
+    | 'traffic_surge';
+  readonly vfx:
+    | 'disk_full_bounce'
+    | 'heat_waves'
+    | 'dark_smoke_burst'
+    | 'golden_particle_torrent'
+    | 'loose_rj45_cable'
+    | 'frozen_hourglass';
+  readonly badgeIcon:
+    | 'disk_full'
+    | 'overheat'
+    | 'power_fault'
+    | 'traffic_spike'
+    | 'cable_unplugged'
+    | 'process_hung';
+}
+
+export interface IncidentDefinition {
+  readonly id: IncidentId;
+  readonly era: EraId;
+  readonly name: string;
+  readonly description: string;
+  readonly scope: IncidentScope;
+  readonly trigger: IncidentTrigger;
+  readonly effects: IncidentEffects;
+  readonly resolution: IncidentResolution;
+  readonly visualCue: IncidentVisualCue;
+}
+
+export type ModifierOperation = 'set' | 'add' | 'multiply';
+
+export interface TechModifier {
+  readonly target: string;
+  readonly operation: ModifierOperation;
+  readonly value: number;
+}
+
+export interface TechNode {
+  readonly id: TechId;
+  readonly era: EraId;
+  readonly tier: 1 | 2 | 3 | 'capstone';
+  readonly branch: TechBranch;
+  readonly name: string;
+  readonly description: string;
+  readonly prerequisites: readonly TechId[];
+  readonly moneyCost: number;
+  readonly researchTicks: number;
+  readonly unlocksHardwareIds: readonly HardwareId[];
+  readonly unlocksEraId: EraId | null;
+  readonly modifiers: readonly TechModifier[];
+}
+
+export interface SimulationConfig {
+  readonly tickDurationRealSec: number;
+  readonly speedMultipliers: readonly number[];
+  readonly billingCycleTicks: number;
+  readonly slaRollingWindowTicks: number;
+  readonly sustainedRpsWindowTicks: number;
+  readonly era1TargetDurationMinTicks: number;
+  readonly era1TargetDurationMaxTicks: number;
+  readonly initialRackUnits: number;
+  readonly initialMaxPowerWatts: number;
+  readonly upgradedMaxPowerWatts: number;
+  readonly maxConcurrentResearchEra1: number;
+}
+
+export interface TrafficCurveConfig {
+  readonly initialBaseRps: number;
+  readonly asymptoticCapRps: number;
+  readonly floorRps: number;
+  readonly logisticSlope: number;
+  readonly logisticMidpointTick: number;
+  readonly reputationTrafficSensitivity: number;
+  readonly neutralReputation: number;
+  readonly cycleAmplitude: number;
+  readonly cyclePeriodTicks: number;
+  readonly noiseMaxAmplitude: number;
+}
+
+export type ThermalStateId =
+  | 'optimal'
+  | 'warm'
+  | 'throttling'
+  | 'shutdown';
+
+export interface ThermalBand {
+  readonly id: ThermalStateId;
+  readonly minTempC: number;
+  readonly maxTempC: number | null;
+  readonly performanceMultiplier: number;
+  readonly wearMultiplier: number;
+}
+
+export interface ThermalConfig {
+  readonly ambientTempC: number;
+  readonly passiveCoolingUnits: number;
+  readonly ambientDissipationPerDegree: number;
+  readonly thermalInertia: number;
+  readonly computeIdleHeatRatio: number;
+  readonly computeLoadHeatRatio: number;
+  readonly shutdownRecoveryTempC: number;
+  readonly emergencyVentTempDropC: number;
+  readonly emergencyVentDurationTicks: number;
+  readonly bands: readonly ThermalBand[];
+}
+
+export type BurnoutStateId = 'fresh' | 'fatigued' | 'critical' | 'lockout';
+
+export interface BurnoutBand {
+  readonly id: BurnoutStateId;
+  readonly minBurnout: number;
+  readonly maxBurnout: number;
+  readonly actionDurationMultiplier: number;
+  readonly humanMistakeChance: number;
+  readonly blocksManualActions: boolean;
+}
+
+export interface BurnoutConfig {
+  readonly initialBurnout: number;
+  readonly minBurnout: number;
+  readonly maxBurnout: number;
+  readonly comboWindowTicks: number;
+  readonly comboStressMultiplier: number;
+  readonly passiveRecoveryPerTick: number;
+  readonly passiveRecoveryIdleDelayTicks: number;
+  readonly microBreakDurationTicks: number;
+  readonly microBreakBurnoutReduction: number;
+  readonly microBreakCooldownTicks: number;
+  readonly lockoutDurationTicks: number;
+  readonly lockoutRecoveryBurnout: number;
+  readonly lockoutPausesResearch: boolean;
+  readonly bands: readonly BurnoutBand[];
+}
+
+export type SlaTierId = 'excellent' | 'met' | 'minor_breach' | 'critical_breach';
+
+export interface SlaBand {
+  readonly id: SlaTierId;
+  readonly minSla: number;
+  readonly maxSla: number;
+  readonly cycleRevenueBonusRate: number;
+  readonly cycleRevenuePenaltyRate: number;
+  readonly flatFine: number;
+  readonly reputationDelta: number;
+}
+
+export interface SlaConfig {
+  readonly initialReputation: number;
+  readonly minReputation: number;
+  readonly maxReputation: number;
+  readonly criticalBreachThreshold: number;
+  readonly consecutiveBreachCyclesForGameOver: number;
+  readonly bands: readonly SlaBand[];
+}
+
+export interface ComputeResourceConfig {
+  readonly baseRamRatio: number;
+  readonly loadRamWeight: number;
+  readonly ramSwapThresholdRatio: number;
+  readonly ramSwapThroughputMultiplier: number;
+  readonly ramOomThresholdRatio: number;
+  readonly memoryLeakStartUptimeTicks: number;
+  readonly memoryLeakRatePerTick: number;
+  readonly logGrowthGbPerServedReq: number;
+  readonly error503LogMultiplier: number;
+  readonly diskWarningThresholdRatio: number;
+  readonly diskFullThresholdRatio: number;
+}
+
+export interface EconomyConfig {
+  readonly initialBudget: number;
+  readonly baseContractRevenuePerTick: number;
+  readonly revenuePerRequest: number;
+  readonly reputationRevenueBonusMax: number;
+  readonly neutralReputation: number;
+  readonly electricityCostPerKwTick: number;
+  readonly salvageRefundRate: number;
+  readonly overdraftLimit: number;
+  readonly bankruptcyGraceTicks: number;
+}
+
+export interface EraUnlockRequirement {
+  readonly targetEra: EraId;
+  readonly sustainedRpsThreshold: number;
+  readonly sustainedTicks: number;
+  readonly minRollingSla: number;
+  readonly minReputation: number;
+  readonly minBudget: number;
+  readonly requiredTechId: TechId;
+}
+
+export interface EraDefinition {
+  readonly id: EraId;
+  readonly code: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly unlockRequirement: EraUnlockRequirement | null;
+}
