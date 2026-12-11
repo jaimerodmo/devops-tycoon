@@ -1,8 +1,42 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Application } from 'pixi.js';
+import type { GameState } from '../engine/index.ts';
+import { ServerRoomScene } from './ServerRoomScene.ts';
 
-export function PixiCanvas() {
+interface PixiCanvasProps {
+  readonly gameState: GameState;
+  readonly selectedHardwareId: string | null;
+  readonly onSelectHardware: (id: string | null) => void;
+}
+
+interface RendererFailure {
+  readonly message: string;
+}
+
+/**
+ * Mounts and manages the PixiJS 8 Application lifecycle safely under React.StrictMode,
+ * with automatic WebGL -> Canvas2D fallback, ResizeObserver syncing, and mobile GPU limits.
+ */
+export function PixiCanvas({
+  gameState,
+  selectedHardwareId,
+  onSelectHardware,
+}: PixiCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<ServerRoomScene | null>(null);
+  const latestStateRef = useRef<GameState>(gameState);
+  const latestSelectedRef = useRef<string | null>(selectedHardwareId);
+  const onSelectRef = useRef<(id: string | null) => void>(onSelectHardware);
+
+  const [initError, setInitError] = useState<RendererFailure | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
+
+  useEffect(() => {
+    latestStateRef.current = gameState;
+    latestSelectedRef.current = selectedHardwareId;
+    onSelectRef.current = onSelectHardware;
+  }, [gameState, selectedHardwareId, onSelectHardware]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -10,43 +44,253 @@ export function PixiCanvas() {
 
     let cancelled = false;
     let initialized = false;
+    let resizeObserver: ResizeObserver | null = null;
+    let canvasEl: HTMLCanvasElement | null = null;
+
     const app = new Application();
 
-    void app
-      .init({
-        background: '#0f172a',
-        resizeTo: container,
-        antialias: true,
-        resolution: Math.min(window.devicePixelRatio || 1, 2),
-        autoDensity: true,
-      })
-      .then(() => {
+    const handleContextLost = (event: Event): void => {
+      event.preventDefault();
+      if (!cancelled) {
+        setContextLost(true);
+      }
+    };
+
+    const handleContextRestored = (): void => {
+      if (!cancelled) {
+        setContextLost(false);
+      }
+    };
+
+    const syncSize = (): void => {
+      if (cancelled || !initialized) return;
+      const nextWidth = Math.max(
+        1,
+        Math.round(container.clientWidth || window.innerWidth || 390),
+      );
+      const nextHeight = Math.max(
+        1,
+        Math.round(container.clientHeight || window.innerHeight || 844),
+      );
+      app.renderer.resize(nextWidth, nextHeight);
+      sceneRef.current?.resize(nextWidth, nextHeight);
+    };
+
+    const initPixi = async (): Promise<void> => {
+      try {
+        const initialWidth = Math.max(
+          1,
+          Math.round(container.clientWidth || window.innerWidth || 390),
+        );
+        const initialHeight = Math.max(
+          1,
+          Math.round(container.clientHeight || window.innerHeight || 844),
+        );
+
+        await app.init({
+          background: '#0f172a',
+          width: initialWidth,
+          height: initialHeight,
+          antialias: true,
+          preference: ['webgl', 'canvas'],
+          resolution: Math.min(window.devicePixelRatio || 1, 2),
+          autoDensity: true,
+        });
+
         if (cancelled) {
-          app.destroy(true, { children: true });
+          try {
+            app.destroy(true, { children: true });
+          } catch {
+            // Safe cleanup if aborted during React.StrictMode double mount
+          }
           return;
         }
+
         initialized = true;
-        app.canvas.style.touchAction = 'none';
-        container.appendChild(app.canvas);
-      });
+        canvasEl = app.canvas;
+        canvasEl.style.display = 'block';
+        canvasEl.style.width = '100%';
+        canvasEl.style.height = '100%';
+        canvasEl.style.touchAction = 'none';
+        canvasEl.setAttribute('aria-label', 'Sala de servidores Era 1 Bare Metal');
+
+        canvasEl.addEventListener('webglcontextlost', handleContextLost, false);
+        canvasEl.addEventListener(
+          'webglcontextrestored',
+          handleContextRestored,
+          false,
+        );
+
+        container.replaceChildren(canvasEl);
+
+        const scene = new ServerRoomScene(app, (id) => {
+          onSelectRef.current(id);
+        });
+        sceneRef.current = scene;
+        scene.resize(initialWidth, initialHeight);
+        scene.updateState(latestStateRef.current, latestSelectedRef.current);
+
+        if (typeof ResizeObserver !== 'undefined') {
+          resizeObserver = new ResizeObserver(() => {
+            syncSize();
+          });
+          resizeObserver.observe(container);
+        }
+        window.addEventListener('resize', syncSize);
+        setInitError(null);
+        setContextLost(false);
+      } catch (err) {
+        if (cancelled) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'No se pudo inicializar el renderizador 2D (WebGL/Canvas).';
+        console.error('[DevOps Tycoon] PixiJS initialization failed:', err);
+        setInitError({ message });
+      }
+    };
+
+    void initPixi();
 
     return () => {
       cancelled = true;
+      window.removeEventListener('resize', syncSize);
+      resizeObserver?.disconnect();
+      if (canvasEl) {
+        canvasEl.removeEventListener('webglcontextlost', handleContextLost);
+        canvasEl.removeEventListener(
+          'webglcontextrestored',
+          handleContextRestored,
+        );
+      }
+      if (sceneRef.current) {
+        sceneRef.current.destroy();
+        sceneRef.current = null;
+      }
       if (initialized) {
-        app.destroy(true, { children: true });
+        try {
+          app.destroy(true, { children: true });
+        } catch {
+          // Ignore teardown errors if WebGL context was already lost
+        }
       }
     };
-  }, []);
+  }, [retryToken]);
+
+  useEffect(() => {
+    sceneRef.current?.updateState(gameState, selectedHardwareId);
+  }, [gameState, selectedHardwareId]);
+
+  if (initError) {
+    return (
+      <div
+        role="alert"
+        style={{
+          width: '100%',
+          height: '100dvh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '20px',
+          backgroundColor: '#0f172a',
+          color: '#f8fafc',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '420px',
+            backgroundColor: '#1e293b',
+            border: '1px solid #f59e0b',
+            borderRadius: '12px',
+            padding: '18px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+          }}
+        >
+          <strong style={{ fontSize: '16px' }}>
+            No se pudo iniciar la escena 2D
+          </strong>
+          <p style={{ margin: 0, fontSize: '13px', color: '#cbd5e1' }}>
+            {initError.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => setRetryToken((prev) => prev + 1)}
+            style={{
+              minHeight: '44px',
+              padding: '10px 16px',
+              borderRadius: '8px',
+              border: '1px solid #38bdf8',
+              backgroundColor: '#0284c7',
+              color: '#f8fafc',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Reintentar renderizado
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
-      ref={containerRef}
       style={{
+        position: 'relative',
         width: '100%',
-        height: '100dvh',
+        height: '100%',
         overflow: 'hidden',
         touchAction: 'none',
       }}
-    />
+    >
+      <div
+        ref={containerRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          overflow: 'hidden',
+          touchAction: 'none',
+        }}
+      />
+      {contextLost ? (
+        <div
+          role="status"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'rgba(15, 23, 42, 0.85)',
+            color: '#f8fafc',
+            padding: '20px',
+            textAlign: 'center',
+          }}
+        >
+          <div>
+            <p style={{ margin: '0 0 12px', fontWeight: 600 }}>
+              Contexto WebGL interrumpido. Recuperando escena...
+            </p>
+            <button
+              type="button"
+              onClick={() => setRetryToken((prev) => prev + 1)}
+              style={{
+                minHeight: '44px',
+                padding: '10px 16px',
+                borderRadius: '8px',
+                border: '1px solid #38bdf8',
+                backgroundColor: '#0284c7',
+                color: '#f8fafc',
+                fontWeight: 600,
+              }}
+            >
+              Reiniciar vista 2D
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
