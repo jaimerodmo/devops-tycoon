@@ -1,0 +1,245 @@
+import type { IncidentDefinition, IncidentId } from './types.ts';
+
+/**
+ * Balanced Era 1 (Bare Metal) realistic incident definitions.
+ * All probabilities are bounded in [0, 1] and parameterized for deterministic seeded PRNG simulation.
+ */
+export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
+  {
+    id: 'inc_disk_full_logs',
+    era: 1,
+    name: 'Disco Lleno (/var/log 100%)',
+    description:
+      'Los logs sin rotación saturan la partición raíz provocando errores ENOSPC y deteniendo el servicio del servidor afectado.',
+    scope: 'server',
+    trigger: {
+      type: 'deterministic_threshold',
+      baseProbPerTick: 1.0,
+      minTick: 1,
+      cooldownTicks: 30,
+      scalesWithThermalWear: false,
+      thresholdMetric: 'diskUsedRatio',
+      thresholdValue: 1.0,
+      guaranteedThresholdValue: 1.0,
+    },
+    effects: {
+      effectiveRpsMultiplier: 0,
+      powerDrawMultiplier: 1.0,
+      heatOutputMultiplier: 0.4,
+      serverStatus: 'DISK_FULL',
+    },
+    resolution: {
+      actionId: 'purge_logs',
+      label: 'Purgar logs (rm -rf /var/log/*.old)',
+      durationTicks: 4,
+      moneyCost: 0,
+      burnoutCost: 8,
+      automatedByTechId: 'tech_bash_logrotate',
+    },
+    visualCue: {
+      ledPattern: 'critical_blink_red',
+      vfx: 'disk_full_bounce',
+      badgeIcon: 'disk_full',
+    },
+  },
+  {
+    id: 'inc_overheating',
+    era: 1,
+    name: 'Sobrecalentamiento / Thermal Throttling',
+    description:
+      'La temperatura de la sala supera los 36 °C, forzando throttling agresivo de CPU y triplicando el desgaste de componentes.',
+    scope: 'room',
+    trigger: {
+      type: 'conditional_stochastic',
+      baseProbPerTick: 0.08,
+      minTick: 1,
+      cooldownTicks: 30,
+      scalesWithThermalWear: false,
+      thresholdMetric: 'roomTempC',
+      thresholdValue: 36.0,
+      guaranteedThresholdValue: 45.0,
+    },
+    effects: {
+      effectiveRpsMultiplier: 0.55,
+      powerDrawMultiplier: 1.0,
+      heatOutputMultiplier: 1.0,
+      serverStatus: 'THERMAL_THROTTLED',
+    },
+    resolution: {
+      actionId: 'emergency_ventilation',
+      label: 'Ventilación de emergencia (-6 °C / 30t)',
+      durationTicks: 6,
+      moneyCost: 0,
+      burnoutCost: 10,
+      effectDurationTicks: 30,
+      tempDropC: 6.0,
+    },
+    visualCue: {
+      ledPattern: 'critical_solid_red',
+      vfx: 'heat_waves',
+      badgeIcon: 'overheat',
+    },
+  },
+  {
+    id: 'inc_psu_burnout',
+    era: 1,
+    name: 'Fuente de Alimentación Quemada (PSU)',
+    description:
+      'Un fallo eléctrico o fatiga térmica quema la fuente de alimentación de un servidor físico, dejándolo completamente fuera de servicio.',
+    scope: 'server',
+    trigger: {
+      type: 'stochastic',
+      baseProbPerTick: 0.0012,
+      minTick: 60,
+      cooldownTicks: 90,
+      scalesWithThermalWear: true,
+      mitigatedByHardwareCategory: 'power',
+      hardwareMitigationMultiplier: 0.3,
+    },
+    effects: {
+      effectiveRpsMultiplier: 0,
+      powerDrawMultiplier: 0,
+      heatOutputMultiplier: 0,
+      serverStatus: 'OFFLINE_BROKEN',
+    },
+    resolution: {
+      actionId: 'replace_psu',
+      label: 'Reemplazar PSU física',
+      durationTicks: 10,
+      moneyCost: 120,
+      burnoutCost: 16,
+    },
+    visualCue: {
+      ledPattern: 'critical_solid_red',
+      vfx: 'dark_smoke_burst',
+      badgeIcon: 'power_fault',
+    },
+  },
+  {
+    id: 'inc_traffic_spike',
+    era: 1,
+    name: 'Pico de Tráfico Inesperado ("Efecto Slashdot")',
+    description:
+      'Una mención viral multiplica temporalmente el tráfico entrante entre 1.8x y 2.5x. Absorberlo con SLA >= 95% otorga reputación extra.',
+    scope: 'global',
+    trigger: {
+      type: 'global_event',
+      baseProbPerTick: 0.003,
+      minTick: 120,
+      cooldownTicks: 180,
+      scalesWithThermalWear: false,
+      highReputationThreshold: 65,
+      highReputationMultiplier: 1.5,
+    },
+    effects: {
+      effectiveRpsMultiplier: 1.0,
+      powerDrawMultiplier: 1.0,
+      heatOutputMultiplier: 1.0,
+      trafficMultiplierMin: 1.8,
+      trafficMultiplierMax: 2.5,
+      durationTicksMin: 35,
+      durationTicksMax: 50,
+      surviveSlaThreshold: 0.95,
+      surviveReputationBonus: 8,
+    },
+    resolution: {
+      actionId: 'enable_rate_limit',
+      label: 'Activar Rate Limiting / Modo Degradado',
+      durationTicks: 3,
+      moneyCost: 0,
+      burnoutCost: 10,
+      effectDurationTicks: 40,
+      slaPenaltyReductionRatio: 0.4,
+    },
+    visualCue: {
+      ledPattern: 'warning_blink_amber',
+      vfx: 'golden_particle_torrent',
+      badgeIcon: 'traffic_spike',
+    },
+  },
+  {
+    id: 'inc_network_cable_unplugged',
+    era: 1,
+    name: 'Cable de Red Desconectado / Puerto Flapping',
+    description:
+      'Un latiguillo mal crimpado o golpeado desconecta un servidor (o el uplink del switch) provocando 100% de pérdida de paquetes.',
+    scope: 'network',
+    trigger: {
+      type: 'conditional_stochastic',
+      baseProbPerTick: 0.0018,
+      minTick: 45,
+      cooldownTicks: 60,
+      scalesWithThermalWear: false,
+      thresholdMetric: 'connectedEquipmentCount',
+      thresholdValue: 3,
+      fatigueMultiplier: 1.5,
+      mitigatedByTechId: 'tech_cable_management',
+      techMitigationMultiplier: 0.4,
+    },
+    effects: {
+      effectiveRpsMultiplier: 0,
+      powerDrawMultiplier: 1.0,
+      heatOutputMultiplier: 0.4,
+      serverStatus: 'NETWORK_ISOLATED',
+      switchUplinkFailureChance: 0.15,
+    },
+    resolution: {
+      actionId: 'recrimp_ethernet',
+      label: 'Re-crimpar / Reconectar Ethernet',
+      durationTicks: 5,
+      moneyCost: 10,
+      burnoutCost: 8,
+      reducedBurnoutByTechId: 'tech_cable_management',
+      burnoutReductionAmount: 2,
+    },
+    visualCue: {
+      ledPattern: 'network_off',
+      vfx: 'loose_rj45_cable',
+      badgeIcon: 'cable_unplugged',
+    },
+  },
+  {
+    id: 'inc_memory_leak_hang',
+    era: 1,
+    name: 'Proceso Zombi / Fuga de Memoria (OOM Hang)',
+    description:
+      'Una fuga de memoria progresiva en servidores con alto uptime degrada el rendimiento por swapping y termina congelando el sistema.',
+    scope: 'server',
+    trigger: {
+      type: 'progressive_leak',
+      baseProbPerTick: 0.015,
+      minTick: 150,
+      cooldownTicks: 90,
+      scalesWithThermalWear: false,
+      thresholdMetric: 'ramUsedRatio',
+      thresholdValue: 0.9,
+      guaranteedThresholdValue: 1.0,
+      minUptimeTicks: 150,
+    },
+    effects: {
+      effectiveRpsMultiplier: 0,
+      powerDrawMultiplier: 1.0,
+      heatOutputMultiplier: 0.85,
+      serverStatus: 'HUNG',
+    },
+    resolution: {
+      actionId: 'hard_reboot',
+      label: 'Hard Reboot físico (POST)',
+      durationTicks: 8,
+      moneyCost: 0,
+      burnoutCost: 6,
+      automatedByTechId: 'tech_watchdog_daemon',
+      automatedDelayTicks: 10,
+    },
+    visualCue: {
+      ledPattern: 'warning_solid_amber',
+      vfx: 'frozen_hourglass',
+      badgeIcon: 'process_hung',
+    },
+  },
+] as const;
+
+export const INCIDENTS_BY_ID: Readonly<Record<IncidentId, IncidentDefinition>> =
+  Object.fromEntries(
+    ERA1_INCIDENTS.map((incident) => [incident.id, incident]),
+  ) as Readonly<Record<IncidentId, IncidentDefinition>>;
