@@ -1,5 +1,10 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
-import type { HardwareInstance, PendingDelivery } from '../engine/index.ts';
+import { HARDWARE_BY_ID } from '../data/index.ts';
+import type {
+  HardwareInstance,
+  PendingDelivery,
+  RackCabinetInstance,
+} from '../engine/index.ts';
 import {
   drawIsoBox,
   drawIsoDiamond,
@@ -34,6 +39,7 @@ export interface IsoMachineHandle {
   readonly kind:
     | 'desk'
     | 'tower'
+    | 'rackCabinet4u'
     | 'rack1u'
     | 'rack2u'
     | 'switch'
@@ -42,6 +48,7 @@ export interface IsoMachineHandle {
     | 'crate';
   readonly entityKey: string;
   readonly hardwareInstanceId: string | null;
+  readonly rackCabinetId?: string | null;
   readonly gx: number;
   readonly gy: number;
   readonly zIndex: number;
@@ -1450,5 +1457,395 @@ export function buildIsoDeliveryCrateSprite(params: {
     hasIncident: false,
     incidentKind: null,
     alertBadge: arrow,
+  };
+}
+
+/**
+ * 8. Progressive Isometric 4U Rack Cabinet (hw_rack_cabinet_4u).
+ * Draws a chunky metallic 4U frame with 4 distinct horizontal U bays.
+ * Empty bays reveal dark recessed rails; mounted 1U servers occupy 1 bay (sleek cyan/steel bezel)
+ * and mounted 2U Enterprise servers occupy 2 bays (armored gold/cyan bezel with 4 RAID drive bays).
+ * Displays a crisp pill badge (e.g. `R1 · 2/4U`) and supports pop squash & stretch animations.
+ */
+export function buildIsoRackCabinet4uSprite(params: {
+  readonly rack: RackCabinetInstance;
+  readonly rackNumber: number;
+  readonly mountedUnits: readonly HardwareInstance[];
+  readonly pendingDeliveries: readonly PendingDelivery[];
+  readonly primaryHardwareId: string | null;
+  readonly gx: number;
+  readonly gy: number;
+  readonly isSelected: boolean;
+  readonly hasIncident: boolean;
+  readonly incidentKind: IncidentVisualKind | null;
+  readonly styles: SpriteTextStyles;
+}): IsoMachineHandle {
+  const {
+    rack,
+    rackNumber,
+    mountedUnits,
+    pendingDeliveries,
+    primaryHardwareId,
+    gx,
+    gy,
+    isSelected,
+    hasIncident,
+    incidentKind,
+    styles,
+  } = params;
+
+  const pos = isoToScreen(gx, gy);
+  const container = new Container();
+  container.position.set(pos.x, pos.y);
+  container.zIndex = gx + gy;
+
+  const visualRoot = new Container();
+  container.addChild(visualRoot);
+
+  const halfW = 31;
+  const halfH = 15.5;
+  const height = 90;
+
+  const g = new Graphics();
+  drawProjectedIsoShadow(g, halfW, halfH, 15);
+  visualRoot.addChild(g);
+
+  let selectionHalo: Graphics | undefined;
+  if (isSelected) {
+    selectionHalo = createIsoSelectionHalo(halfW + 1, halfH + 0.5);
+    visualRoot.addChild(selectionHalo);
+  }
+
+  // Outer chunky metallic 4U cabinet frame
+  const body = new Graphics();
+  drawIsoBox({
+    g: body,
+    cx: 0,
+    cy: 0,
+    halfW,
+    halfH,
+    height,
+    topColor: 0x7b90ad,
+    leftColor: 0x475569,
+    rightColor: 0x334155,
+    outlineColor: hasIncident ? PALETTE.danger : PALETTE.outline,
+    strokeWidth: STROKE_HEAVY,
+  });
+
+  // Top-face metallic crown highlight
+  const hasEnterprise = mountedUnits.some(
+    (u) => u.hardwareId === 'hw_rack_2u_ent',
+  );
+  drawIsoDiamond(body, 0, -height, halfW - 6, halfH - 3)
+    .fill({
+      color: hasEnterprise ? PALETTE.gold : PALETTE.computeBright,
+      alpha: 0.2,
+    })
+    .stroke({
+      color: hasIncident
+        ? PALETTE.danger
+        : hasEnterprise
+          ? PALETTE.gold
+          : PALETTE.compute,
+      width: 2.2,
+      alpha: 0.9,
+    });
+
+  // Right face side ventilation louvers
+  for (let i = 0; i < 5; i++) {
+    const vy = -height + 16 + i * 13;
+    body
+      .moveTo(6, vy + halfH - 3)
+      .lineTo(halfW - 5, vy + 2)
+      .stroke({ color: 0x1e293b, width: 2.2 });
+  }
+
+  // Dark recessed front-left bay opening showing the 4U interior cavity
+  const cavityLeftX = -halfW + 4;
+  const cavityRightX = -3.5;
+  const cavityTopYLeft = -height + 9;
+  const cavityBottomYLeft = -6;
+  const faceSlopeDy = halfH - 3.5; // isometric drop from left edge to center ridge
+
+  body
+    .poly([
+      cavityLeftX,
+      cavityTopYLeft,
+      cavityRightX,
+      cavityTopYLeft + faceSlopeDy,
+      cavityRightX,
+      cavityBottomYLeft + faceSlopeDy,
+      cavityLeftX,
+      cavityBottomYLeft,
+    ])
+    .fill({ color: PALETTE.rackInner })
+    .stroke({ color: PALETTE.outline, width: 1.8 });
+
+  // Draw 4 subtle horizontal U guide rails inside the dark cavity (U1 bottom -> U4 top)
+  const totalBays = Math.max(1, rack.totalU);
+  const cavityHeight = cavityBottomYLeft - cavityTopYLeft;
+  const bayHeight = cavityHeight / totalBays;
+
+  for (let b = 0; b < totalBays; b++) {
+    const railY = cavityBottomYLeft - b * bayHeight;
+    if (b > 0) {
+      body
+        .moveTo(cavityLeftX + 1.5, railY)
+        .lineTo(cavityRightX - 1.5, railY + faceSlopeDy)
+        .stroke({ color: 0x334155, width: 1.2, alpha: 0.85 });
+    }
+    // Subtle empty bay slot indicator dot on left rail
+    body
+      .circle(cavityLeftX + 3, railY - bayHeight * 0.5 + 1.2, 1.1)
+      .fill({ color: 0x475569, alpha: 0.85 });
+  }
+
+  visualRoot.addChild(body);
+
+  // Stack mounted units visually from bottom bay (0) upward (1U = 1 bay, 2U = 2 bays)
+  const blinkLeds: Graphics[] = [];
+  const serversLayer = new Graphics();
+  visualRoot.addChild(serversLayer);
+  let bayCursor = 0;
+
+  // Order compute servers first so 1U/2U servers are prominent, followed by any mounted switch/UPS
+  const orderedMounted = [...mountedUnits].sort((a, b) => {
+    const aScore = a.category === 'compute' ? 0 : 1;
+    const bScore = b.category === 'compute' ? 0 : 1;
+    return aScore - bScore;
+  });
+
+  const drawBayFace = (paramsBay: {
+    readonly startBay: number;
+    readonly spanU: number;
+    readonly fillColor: number;
+    readonly accentColor: number;
+    readonly alpha?: number;
+    readonly isEnterprise2u?: boolean;
+    readonly isPending?: boolean;
+    readonly unit?: HardwareInstance;
+  }): void => {
+    const {
+      startBay,
+      spanU,
+      fillColor,
+      accentColor,
+      alpha = 1,
+      isEnterprise2u = false,
+      isPending = false,
+      unit,
+    } = paramsBay;
+    if (startBay >= totalBays) return;
+    const clampedSpan = Math.min(spanU, totalBays - startBay);
+    const pad = 1.6;
+    const yBotL = cavityBottomYLeft - startBay * bayHeight - pad;
+    const yTopL = cavityBottomYLeft - (startBay + clampedSpan) * bayHeight + pad;
+    const xL = cavityLeftX + 1.4;
+    const xR = cavityRightX - 1.4;
+    const dy = faceSlopeDy * ((xR - xL) / (cavityRightX - cavityLeftX));
+
+    serversLayer
+      .poly([xL, yTopL, xR, yTopL + dy, xR, yBotL + dy, xL, yBotL])
+      .fill({ color: fillColor, alpha })
+      .stroke({
+        color: isPending ? PALETTE.computeBright : PALETTE.outline,
+        width: isEnterprise2u ? 2.0 : 1.5,
+        alpha: isPending ? 0.85 : 1,
+      });
+
+    // Top bezel accent strip
+    serversLayer
+      .moveTo(xL + 1.5, yTopL + 2.2)
+      .lineTo(xR - 1.5, yTopL + dy + 2.2)
+      .stroke({
+        color: accentColor,
+        width: isEnterprise2u ? 2.6 : 1.8,
+        alpha: isPending ? 0.7 : 0.95,
+      });
+
+    if (isEnterprise2u) {
+      // 2U Enterprise armored bezel: 4 hot-swap RAID drive bays + double handle bar
+      for (let d = 0; d < 4; d++) {
+        const t = 0.14 + d * 0.18;
+        const dx = xL + (xR - xL) * t;
+        const dyPos = (yTopL + yBotL) * 0.5 + dy * t;
+        serversLayer
+          .rect(dx, dyPos - 5, 3.2, 10)
+          .fill({ color: 0x0f172a, alpha: 0.85 })
+          .stroke({ color: PALETTE.gold, width: 0.9, alpha: 0.8 });
+      }
+    } else if (!isPending) {
+      // 1U Server sleek horizontal intake vent slit
+      const midY = (yTopL + yBotL) * 0.5;
+      serversLayer
+        .moveTo(xL + 3, midY + 1)
+        .lineTo(xL + (xR - xL) * 0.52, midY + dy * 0.52 + 1)
+        .stroke({ color: 0x0f172a, width: 2.0, alpha: 0.8 });
+    }
+
+    // Status LEDs on the right half of each mounted unit's bezel
+    if (unit) {
+      const unitHasIncident =
+        unit.status === 'OFFLINE_BROKEN' ||
+        unit.status === 'DISK_FULL' ||
+        unit.status === 'NETWORK_ISOLATED' ||
+        unit.status === 'HUNG' ||
+        unit.status === 'THERMAL_SHUTDOWN';
+      const leds = getLedColors(unit, unitHasIncident);
+      const running = isUnitRunning(unit);
+      const ledColors = [leds[0], leds[1], leds[2]];
+      for (let l = 0; l < ledColors.length; l++) {
+        const t = 0.64 + l * 0.13;
+        const lx = xL + (xR - xL) * t;
+        const ly = (yTopL + yBotL) * 0.5 + dy * t;
+        const led = new Graphics();
+        led
+          .circle(lx, ly, isEnterprise2u ? 2.3 : 1.8)
+          .fill({ color: ledColors[l] })
+          .stroke({ color: PALETTE.outline, width: 0.9 });
+        led.alpha = running ? 1 : 0.45;
+        visualRoot.addChild(led);
+        if (l > 0 && running) {
+          blinkLeds.push(led);
+        }
+      }
+    }
+  };
+
+  for (const unit of orderedMounted) {
+    const spec = HARDWARE_BY_ID[unit.hardwareId];
+    const spanU = Math.max(1, spec.rackUnits);
+    const is2u = unit.hardwareId === 'hw_rack_2u_ent';
+    const isNetwork = unit.category === 'network';
+    const isUps = unit.category === 'power';
+    const running = isUnitRunning(unit);
+
+    const fillColor = is2u
+      ? 0x3b4d6b
+      : isNetwork
+        ? 0x1e4d46
+        : isUps
+          ? 0x5c3d12
+          : 0x334155;
+    const accentColor =
+      unit.status === 'OFFLINE_BROKEN' || unit.status === 'DISK_FULL'
+        ? PALETTE.danger
+        : !running
+          ? 0x64748b
+          : is2u
+            ? PALETTE.gold
+            : isNetwork
+              ? PALETTE.networkBright
+              : isUps
+                ? PALETTE.powerBright
+                : PALETTE.computeBright;
+
+    drawBayFace({
+      startBay: bayCursor,
+      spanU,
+      fillColor,
+      accentColor,
+      isEnterprise2u: is2u,
+      unit,
+    });
+    bayCursor += spanU;
+  }
+
+  // Pending deliveries reserved in this rack render as translucent holographic bays
+  for (const delivery of pendingDeliveries) {
+    const spec = HARDWARE_BY_ID[delivery.hardwareId];
+    const spanU = Math.max(1, spec.rackUnits);
+    drawBayFace({
+      startBay: bayCursor,
+      spanU,
+      fillColor: PALETTE.compute,
+      accentColor: PALETTE.computeBright,
+      alpha: 0.28,
+      isPending: true,
+    });
+    bayCursor += spanU;
+  }
+
+  // Aggregate compute stats for the cabinet
+  const computeMounted = mountedUnits.filter((u) => u.category === 'compute');
+  const anyOperational = mountedUnits.some((u) => isUnitRunning(u));
+  const avgLoad =
+    computeMounted.length > 0
+      ? computeMounted.reduce((sum, u) => sum + u.cpuLoadRatio, 0) /
+        computeMounted.length
+      : 0;
+  const totalServedRps = computeMounted.reduce((sum, u) => sum + u.servedRps, 0);
+
+  // Floating pill badge showing rack index and occupied U (e.g. "R1 · 2/4U")
+  const pillBorder = hasIncident
+    ? PALETTE.danger
+    : rack.freeU === 0
+      ? PALETTE.power
+      : hasEnterprise
+        ? PALETTE.gold
+        : PALETTE.compute;
+  const rackBadge = createPillBadge({
+    text: `R${rackNumber} · ${rack.usedU}/${rack.totalU}U`,
+    style: hasIncident ? styles.pillDangerMono : styles.pillMono,
+    borderColor: pillBorder,
+    padX: 6,
+    padY: 2,
+  });
+  rackBadge.position.set(0, -height - 17);
+  visualRoot.addChild(rackBadge);
+
+  // Compact RPS pill below cabinet when serving compute traffic
+  if (computeMounted.length > 0) {
+    const rpsPill = createPillBadge({
+      text: `${Math.round(totalServedRps)} RPS`,
+      style: styles.pillMono,
+      borderColor: hasEnterprise ? PALETTE.gold : PALETTE.compute,
+      padX: 5,
+      padY: 1.5,
+    });
+    rpsPill.position.set(0, halfH + 10);
+    visualRoot.addChild(rpsPill);
+  }
+
+  let alertBadge: Container | undefined;
+  let danglingCable: Container | undefined;
+  if (incidentKind !== null) {
+    alertBadge = createIncidentBadge(incidentKind);
+    alertBadge.position.set(halfW - 4, -height - 32);
+    visualRoot.addChild(alertBadge);
+
+    if (incidentKind === 'cable_unplugged') {
+      danglingCable = createDanglingCable();
+      danglingCable.position.set(-halfW + 4, -22);
+      visualRoot.addChild(danglingCable);
+    }
+  }
+
+  return {
+    kind: 'rackCabinet4u',
+    entityKey: `rack_cab_${rack.id}`,
+    hardwareInstanceId: primaryHardwareId,
+    rackCabinetId: rack.id,
+    gx,
+    gy,
+    zIndex: gx + gy,
+    container,
+    visualRoot,
+    hitBox: {
+      x: pos.x - halfW - 6,
+      y: pos.y - height - 28,
+      w: (halfW + 6) * 2,
+      h: height + halfH + 46,
+    },
+    packetAnchor: { x: pos.x, y: pos.y - height * 0.55 },
+    fxOrigin: { x: pos.x, y: pos.y - height - 8 },
+    isOperational: anyOperational,
+    loadRatio: avgLoad,
+    hasIncident,
+    incidentKind,
+    selectionHalo,
+    blinkLeds,
+    alertBadge,
+    danglingCable,
   };
 }

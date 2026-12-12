@@ -13,14 +13,17 @@ import {
   buildDevOpsDeskSprite,
   buildIsoDeliveryCrateSprite,
   buildIsoNetworkFirewallSprite,
+  buildIsoRackCabinet4uSprite,
   buildIsoRackServerSprite,
   buildIsoTowerSprite,
   buildIsoUpsSprite,
   buildIsoWallAcSprite,
   createGreenCheckmarkBadge,
   createPillBadge,
+  resolveIncidentVisualKind,
 } from './hardwareSprites.ts';
 import type {
+  IncidentVisualKind,
   IsoMachineHandle,
   SpriteTextStyles,
 } from './hardwareSprites.ts';
@@ -126,6 +129,7 @@ export class ServerRoomScene {
   private readonly app: Application;
   private readonly onSelectHardware: (id: string | null) => void;
   private readonly onSmartMaintain: (target: SmartTapTarget) => void;
+  private readonly onSelectRack: (rackId: string | null) => void;
 
   private readonly root = new Container();
   private readonly bgFill = new Graphics();
@@ -156,6 +160,7 @@ export class ServerRoomScene {
 
   private state: GameState | null = null;
   private selectedHardwareId: string | null = null;
+  private selectedRackId: string | null = null;
   private viewportW = 390;
   private viewportH = 844;
 
@@ -204,10 +209,12 @@ export class ServerRoomScene {
     app: Application,
     onSelectHardware: (id: string | null) => void,
     onSmartMaintain: (target: SmartTapTarget) => void,
+    onSelectRack: (rackId: string | null) => void = () => undefined,
   ) {
     this.app = app;
     this.onSelectHardware = onSelectHardware;
     this.onSmartMaintain = onSmartMaintain;
+    this.onSelectRack = onSelectRack;
 
     this.titleStyle = new TextStyle({
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -879,7 +886,7 @@ export class ServerRoomScene {
       candidates.push(this.deskHandle);
     }
     for (const handle of this.machineHandles) {
-      if (handle.hardwareInstanceId !== null) {
+      if (handle.hardwareInstanceId !== null || handle.rackCabinetId != null) {
         candidates.push(handle);
       }
     }
@@ -902,8 +909,23 @@ export class ServerRoomScene {
 
     if (!bestMatch) return;
 
-    // Keep hardware node selection always up-to-date so the "Nodo" panel shows its details
-    if (bestMatch.hardwareInstanceId !== null) {
+    // Select tapped 4U rack cabinet or standalone hardware node so the "Nodo" panel shows its details
+    if (bestMatch.kind === 'rackCabinet4u' && bestMatch.rackCabinetId != null) {
+      this.onSelectRack(bestMatch.rackCabinetId);
+      if (bestMatch.hardwareInstanceId !== null) {
+        this.onSelectHardware(bestMatch.hardwareInstanceId);
+      } else {
+        const rack = state.racks.find((r) => r.id === bestMatch.rackCabinetId);
+        this.spawnFloatingText(
+          bestMatch.fxOrigin.x,
+          bestMatch.fxOrigin.y - 16,
+          `Armario vacío · ${rack ? `${rack.usedU}/${rack.totalU}U` : '0/4U'}`,
+          'info',
+        );
+        return;
+      }
+    } else if (bestMatch.hardwareInstanceId !== null) {
+      this.onSelectRack(null);
       this.onSelectHardware(bestMatch.hardwareInstanceId);
     }
 
@@ -1055,10 +1077,15 @@ export class ServerRoomScene {
     this.redrawBackdrop();
   }
 
-  public updateState(state: GameState, selectedHardwareId: string | null): void {
+  public updateState(
+    state: GameState,
+    selectedHardwareId: string | null,
+    selectedRackId: string | null = null,
+  ): void {
     if (this.destroyed) return;
     this.state = state;
     this.selectedHardwareId = selectedHardwareId;
+    this.selectedRackId = selectedRackId;
     this.redrawAll();
     this.processNewFeedback(state);
   }
@@ -1569,11 +1596,115 @@ export class ServerRoomScene {
       );
     }
 
-    // 4. Central Compute Server Rows (Towers, Rack 1U, Rack 2U Enterprise)
-    for (let i = 0; i < computeUnits.length && i < COMPUTE_SLOTS.length; i++) {
-      const unit = computeUnits[i];
+    // 4. Central 4U Rack Cabinets (Row 1: R1-A..R1-D) housing mounted 1U/2U servers
+    const mountedComputeIds = new Set<string>();
+    const rackPendingIds = new Set<string>();
+
+    for (let i = 0; i < state.racks.length && i < 4; i++) {
+      const rack = state.racks[i];
       const slot = COMPUTE_SLOTS[i];
-      const isSelected = unit.id === this.selectedHardwareId;
+      const mountedUnits = state.hardware.filter((u) => u.rackId === rack.id);
+      const mountedCompute = mountedUnits.filter((u) => u.category === 'compute');
+      for (const u of mountedCompute) {
+        mountedComputeIds.add(u.id);
+      }
+
+      const rackPending = state.pendingDeliveries.filter(
+        (d) => d.targetRackId === rack.id,
+      );
+      for (const d of rackPending) {
+        rackPendingIds.add(d.id);
+      }
+
+      // Prioritize an incident or awaiting-install compute server as the primary tap target
+      const primaryTarget =
+        mountedCompute.find((u) => incidentHardwareIds.has(u.id)) ??
+        mountedCompute.find((u) => u.status === 'AWAITING_INSTALL') ??
+        mountedCompute[0] ??
+        mountedUnits[0] ??
+        null;
+
+      const rackHasIncident = mountedCompute.some((u) =>
+        incidentHardwareIds.has(u.id),
+      );
+      let rackIncidentKind: IncidentVisualKind | null = null;
+      for (const u of mountedCompute) {
+        const kind = resolveIncidentVisualKind(u);
+        if (kind !== null) {
+          rackIncidentKind = kind;
+          if (incidentHardwareIds.has(u.id)) break;
+        }
+      }
+
+      const isSelected =
+        this.selectedRackId === rack.id ||
+        (this.selectedRackId === null &&
+          this.selectedHardwareId !== null &&
+          mountedCompute.some((u) => u.id === this.selectedHardwareId));
+
+      const cabinetHandle = buildIsoRackCabinet4uSprite({
+        rack,
+        rackNumber: i + 1,
+        mountedUnits,
+        pendingDeliveries: rackPending,
+        primaryHardwareId: primaryTarget?.id ?? null,
+        gx: slot.gx,
+        gy: slot.gy,
+        isSelected,
+        hasIncident: rackHasIncident,
+        incidentKind: rackIncidentKind,
+        styles: this.spriteStyles,
+      });
+      registerMachine(cabinetHandle);
+
+      // Map every mounted compute server to its cabinet handle for floating feedback & engineer pathing
+      let newlyMountedServer = false;
+      for (const u of mountedCompute) {
+        this.machineById.set(u.id, cabinetHandle);
+        const srvKey = `rack_srv_${u.id}`;
+        currentEntityKeys.add(srvKey);
+        if (
+          this.hasInitializedKnownEntities &&
+          !this.knownEntityKeys.has(srvKey)
+        ) {
+          newlyMountedServer = true;
+        }
+      }
+      if (newlyMountedServer) {
+        // Trigger squash & stretch pop on the cabinet when a new 1U/2U server mounts inside it
+        this.spawnPopTimers.set(cabinetHandle.entityKey, 0);
+        for (let k = 0; k < 3; k++) {
+          this.spawnFxParticle({
+            x: cabinetHandle.packetAnchor.x + (this.nextPseudoRand() - 0.5) * 28,
+            y: cabinetHandle.packetAnchor.y + 8,
+            vx: (this.nextPseudoRand() - 0.5) * 44,
+            vy: -22 - this.nextPseudoRand() * 24,
+            tint: PALETTE.computeBright,
+            maxLife: 0.45,
+            startScale: 0.75,
+            endScale: 0.1,
+          });
+        }
+      }
+
+      if (mountedCompute.some((u) => u.status !== 'OFFLINE_MANUAL')) {
+        this.serverPacketTargets.push(cabinetHandle.packetAnchor);
+      }
+    }
+
+    // Any standalone floor compute units (e.g., hw_tower_recycled with rackId === null) render on Row 2
+    const standaloneCompute = computeUnits.filter(
+      (u) => !mountedComputeIds.has(u.id),
+    );
+    for (
+      let i = 0;
+      i < standaloneCompute.length && 4 + i < COMPUTE_SLOTS.length;
+      i++
+    ) {
+      const unit = standaloneCompute[i];
+      const slot = COMPUTE_SLOTS[4 + i];
+      const isSelected =
+        this.selectedRackId === null && unit.id === this.selectedHardwareId;
       const hasIncident = incidentHardwareIds.has(unit.id);
       const handle =
         unit.hardwareId === 'hw_tower_recycled'
@@ -1598,12 +1729,16 @@ export class ServerRoomScene {
         this.serverPacketTargets.push(handle.packetAnchor);
       }
     }
-    for (let i = 0; i < pendingCompute.length; i++) {
-      const slot = COMPUTE_SLOTS[computeUnits.length + i];
+
+    const standalonePendingCompute = pendingCompute.filter(
+      (d) => !rackPendingIds.has(d.id),
+    );
+    for (let i = 0; i < standalonePendingCompute.length; i++) {
+      const slot = COMPUTE_SLOTS[4 + standaloneCompute.length + i];
       if (!slot) break;
       registerMachine(
         buildIsoDeliveryCrateSprite({
-          delivery: pendingCompute[i],
+          delivery: standalonePendingCompute[i],
           gx: slot.gx,
           gy: slot.gy,
           isWallAc: false,
@@ -1621,7 +1756,8 @@ export class ServerRoomScene {
           unit,
           gx: slot.gx,
           gy: slot.gy,
-          isSelected: unit.id === this.selectedHardwareId,
+          isSelected:
+            this.selectedRackId === null && unit.id === this.selectedHardwareId,
           styles: this.spriteStyles,
         }),
       );
@@ -1647,10 +1783,10 @@ export class ServerRoomScene {
     }
     this.hasInitializedKnownEntities = true;
 
-    // 6. Subtly mark empty slots with clean dashed outlines so installed hardware pops
+    // 6. Subtly mark empty slots with clean dashed outlines so installed 4U racks pop
     const hintGraphics = new Graphics();
     const visibleEmptySlots = [
-      ...COMPUTE_SLOTS.slice(0, 8),
+      ...COMPUTE_SLOTS.slice(0, 4),
       ...POWER_SLOTS.slice(0, 1),
     ];
     for (const slot of visibleEmptySlots) {
