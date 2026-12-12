@@ -80,4 +80,25 @@ El repositorio incluye **6 agentes especializados persistentes** definidos en `.
   3. `npm run build`
 - Cada agente debe respetar estrictamente sus carpetas permitidas y coordinar cambios transversales mediante *handoff* al agente propietario de cada capa.
 
+## 5. Protocolo de Entrega (Git & PR/MR)
 
+Este protocolo es **obligatorio** para cualquier agente de IA o desarrollador al entregar cualquier cambio en el repositorio (código, tests, configuración o documentación):
+
+1. **Trabajar siempre en una rama nueva (nunca en `main`)**:
+   - Crea siempre una rama nueva a partir de `main` con un nombre descriptivo (por ejemplo: `feat/<tema>`, `fix/<tema>`, `chore/<tema>`, `docs/<tema>`).
+   - **Prohibido** hacer commits o `push` directos sobre `main`.
+
+2. **Pasar la validación obligatoria**:
+   - Antes de hacer commit/push o abrir la PR, ejecuta y verifica sin errores:
+     - `npm run typecheck`
+     - `npm test`
+     - `npm run build`
+
+3. **Commit, Push a `origin` y Pull Request contra `main`**:
+   - Haz commit siguiendo **Conventional Commits** (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`).
+   - Sube la rama al remoto: `git push -u origin <rama>`.
+   - Abre siempre una **Pull Request** contra `main` (por ejemplo con `gh pr create --base main --head <rama> --title "..." --body "..."`) incluyendo un resumen claro de los cambios realizados y el resultado de las validaciones.
+
+4. **Fallback si el sandbox impide abrir la PR**:
+   - Si el entorno o sandbox no permite crear la PR mediante CLI o herramienta, sube igualmente la rama a `origin` y devuelve siempre al usuario el enlace directo para abrirla:
+     - `https://github.com/jaimerodmo/devops-tycoon/pull/new/<rama>`
