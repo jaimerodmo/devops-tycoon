@@ -1755,12 +1755,14 @@ export function buildIsoRackCabinet4uSprite(params: {
   for (const delivery of pendingDeliveries) {
     const spec = HARDWARE_BY_ID[delivery.hardwareId];
     const spanU = Math.max(1, spec.rackUnits);
+    const isPending2u = delivery.hardwareId === 'hw_rack_2u_ent';
     drawBayFace({
       startBay: bayCursor,
       spanU,
-      fillColor: PALETTE.compute,
-      accentColor: PALETTE.computeBright,
-      alpha: 0.28,
+      fillColor: isPending2u ? PALETTE.gold : PALETTE.compute,
+      accentColor: isPending2u ? PALETTE.powerBright : PALETTE.computeBright,
+      alpha: 0.34,
+      isEnterprise2u: isPending2u,
       isPending: true,
     });
     bayCursor += spanU;
@@ -1794,7 +1796,7 @@ export function buildIsoRackCabinet4uSprite(params: {
   rackBadge.position.set(0, -height - 17);
   visualRoot.addChild(rackBadge);
 
-  // Compact RPS pill below cabinet when serving compute traffic
+  // Compact RPS pill (or ETA pill if awaiting first delivery) below cabinet
   if (computeMounted.length > 0) {
     const rpsPill = createPillBadge({
       text: `${Math.round(totalServedRps)} RPS`,
@@ -1805,6 +1807,17 @@ export function buildIsoRackCabinet4uSprite(params: {
     });
     rpsPill.position.set(0, halfH + 10);
     visualRoot.addChild(rpsPill);
+  } else if (pendingDeliveries.length > 0) {
+    const nextEta = Math.min(...pendingDeliveries.map((d) => d.remainingTicks));
+    const etaPill = createPillBadge({
+      text: `ETA ${nextEta}t`,
+      style: styles.pillMono,
+      borderColor: PALETTE.power,
+      padX: 5,
+      padY: 1.5,
+    });
+    etaPill.position.set(0, halfH + 10);
+    visualRoot.addChild(etaPill);
   }
 
   let alertBadge: Container | undefined;

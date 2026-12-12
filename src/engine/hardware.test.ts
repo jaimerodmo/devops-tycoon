@@ -424,4 +424,123 @@ describe('Hardware purchase, 4U rack cabinets, delivery, installation & decommis
     expect(state.racks[0].usedU).toBe(1);
     expect(state.racks[0].freeU).toBe(3);
   });
+
+  it('tracks full flow: buy empty 4U cabinet -> buy & install 1U -> buy & install 2U -> power & energyCostPerTick increase', () => {
+    // Start with enough budget and enterprise tech unlocked so both 1U and 2U can be ordered
+    const initial = createInitialState({ initialBudget: 25000 });
+    let state: GameState = {
+      ...initial,
+      research: {
+        ...initial.research,
+        completedTechIds: [
+          'tech_cable_management',
+          'tech_gigabit_networking',
+          'tech_ups_surge_protection',
+          'tech_enterprise_hardware',
+        ],
+      },
+    };
+
+    // Baseline after 1 tick
+    state = stepTick(state, QUIET_RNG);
+    const baselineWatts = state.totalPowerWatts;
+    const baselineEnergyCost = state.energyCostPerTick;
+    expect(state.racks.length).toBe(1);
+
+    // 1. Buy empty 4U rack cabinet -> immediately added on floor (+25W PDU/fans)
+    state = applyAction(state, { type: 'BUY_RACK_CABINET' });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.length).toBe(2);
+    const newRackId = state.racks[1].id;
+    expect(state.racks[1].usedU).toBe(0);
+    expect(state.racks[1].freeU).toBe(4);
+    state = stepTick(state, QUIET_RNG);
+    const afterRackWatts = state.totalPowerWatts;
+    const afterRackEnergyCost = state.energyCostPerTick;
+    expect(afterRackWatts).toBeGreaterThan(baselineWatts);
+    expect(afterRackEnergyCost).toBeGreaterThan(baselineEnergyCost);
+
+    // 2. Buy 1U server directly into the new 4U cabinet, wait delivery, and install
+    state = applyAction(state, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+      rackId: newRackId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.find((r) => r.id === newRackId)?.usedU).toBe(1);
+
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_1u.deliveryTicks; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    const srv1u = state.hardware.find(
+      (h) => h.rackId === newRackId && h.hardwareId === 'hw_rack_1u',
+    )!;
+    expect(srv1u).toBeDefined();
+    state = applyAction(state, {
+      type: 'INSTALL_HARDWARE',
+      instanceId: srv1u.id,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_1u.installTicks + 1; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    const after1uWatts = state.totalPowerWatts;
+    const after1uEnergyCost = state.energyCostPerTick;
+    expect(after1uWatts).toBeGreaterThan(afterRackWatts);
+    expect(after1uEnergyCost).toBeGreaterThan(afterRackEnergyCost);
+
+    // 3. Buy 2U server directly into the same 4U cabinet (1U + 2U = 3U / 4U), wait delivery, and install
+    state = applyAction(state, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_2u_ent',
+      rackId: newRackId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.find((r) => r.id === newRackId)?.usedU).toBe(3);
+    expect(state.racks.find((r) => r.id === newRackId)?.freeU).toBe(1);
+
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_2u_ent.deliveryTicks; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    const srv2u = state.hardware.find(
+      (h) => h.rackId === newRackId && h.hardwareId === 'hw_rack_2u_ent',
+    )!;
+    expect(srv2u).toBeDefined();
+    state = applyAction(state, {
+      type: 'INSTALL_HARDWARE',
+      instanceId: srv2u.id,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_2u_ent.installTicks + 1; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+
+    // Power & energy cost increased again and match room/economy fields cleanly
+    expect(state.totalPowerWatts).toBeGreaterThan(after1uWatts);
+    expect(state.energyCostPerTick).toBeGreaterThan(after1uEnergyCost);
+    expect(state.totalPowerWatts).toBeCloseTo(state.room.currentPowerWatts, 6);
+    expect(state.energyCostPerTick).toBeCloseTo(
+      state.economy.lastTickElectricity,
+      6,
+    );
+    expect(state.maxPowerWatts).toBe(state.room.maxPowerWatts);
+
+    // 4. Retiring the 1U frees 1U so a second 2U fits in the same 4U cabinet (upgrade 1U -> 2U)
+    state = applyAction(state, {
+      type: 'SELL_HARDWARE',
+      instanceId: srv1u.id,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.find((r) => r.id === newRackId)?.usedU).toBe(2);
+    expect(state.racks.find((r) => r.id === newRackId)?.freeU).toBe(2);
+
+    state = applyAction(state, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_2u_ent',
+      rackId: newRackId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.find((r) => r.id === newRackId)?.usedU).toBe(4);
+    expect(state.racks.find((r) => r.id === newRackId)?.freeU).toBe(0);
+  });
 });
