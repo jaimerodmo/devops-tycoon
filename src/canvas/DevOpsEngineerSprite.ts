@@ -1,30 +1,38 @@
 import { Container, Graphics } from 'pixi.js';
 import type { EngineerState } from '../engine/index.ts';
+import {
+  DESK_STAND_TILE,
+  DESK_TILE,
+  findIsoPath,
+  isoToScreen,
+} from './isoMath.ts';
+import type { GridPoint } from './isoMath.ts';
 import { PALETTE, STROKE_CHUNKY } from './palette.ts';
 
 export type EngineerTool = 'wrench' | 'laptop' | 'coffee';
 export type EngineerFxKind = 'dust' | 'spark' | 'steam';
 
-export interface EngineerUpdateParams {
+export interface IsoEngineerUpdateParams {
   readonly dt: number;
-  readonly minX: number;
-  readonly maxX: number;
-  readonly floorY: number;
   readonly engineer: EngineerState;
-  readonly taskTargetX: number | null;
+  readonly blockedTiles: ReadonlySet<string>;
+  readonly taskStandTile: GridPoint | null;
+  readonly taskFaceTile: GridPoint | null;
   readonly taskTool: EngineerTool | null;
-  readonly patrolWaypoints: readonly number[];
+  readonly patrolTiles: readonly GridPoint[];
   readonly isPaused: boolean;
   readonly onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void;
+  readonly onRepairComplete: (targetTile: GridPoint) => void;
 }
 
-const WALK_SPEED = 72;
-const SPRINT_SPEED = 225;
-const ARRIVE_EPSILON = 6;
+const WALK_TILES_PER_SEC = 1.65;
+const SPRINT_TILES_PER_SEC = 4.6;
+const WAYPOINT_EPSILON = 0.06;
 
 /**
- * Chunky Jetpack Joyride-styled DevOps Engineer character with bold #111827 outlines.
- * Zero per-frame allocations: all body parts and props are pre-built once and animated via transforms.
+ * Chunky Jetpack Joyride-styled DevOps Engineer navigating the 2:1 isometric CPD grid
+ * with real depth sorting (zIndex = gx + gy + 0.15) and BFS corridor pathfinding.
+ * Zero per-frame allocations inside update().
  */
 export class DevOpsEngineerSprite {
   public readonly container = new Container();
@@ -45,25 +53,34 @@ export class DevOpsEngineerSprite {
   private readonly dizzyStars = new Container();
   private readonly repairBadge = new Container();
 
-  private x = 120;
-  private initializedX = false;
+  private gx: number = DESK_STAND_TILE.gx;
+  private gy: number = DESK_STAND_TILE.gy;
   private facing: 1 | -1 = 1;
   private clock = 0;
   private walkPhase = 0;
 
-  // Patrol state
-  private patrolIndex = 0;
-  private patrolPauseRemaining = 0.8;
+  // Corridor pathfinding state
+  private activePath: GridPoint[] = [];
+  private pathGoalKey = '';
 
-  // Interactive tap-to-repair visual command
+  // Idle patrol state
+  private patrolIndex = 0;
+  private patrolPauseRemaining = 0.9;
+
+  // Interactive tap-to-repair command state
   private tapCommand: {
-    targetX: number;
-    tool: EngineerTool;
+    readonly standTile: GridPoint;
+    readonly faceTile: GridPoint;
+    readonly tool: 'wrench' | 'laptop';
     workRemaining: number;
     arrived: boolean;
   } | null = null;
 
-  // Rate limiters for pooled FX emission
+  // Engine task completion tracking (fires green checkmark when task finishes)
+  private lastEngineTaskFaceTile: GridPoint | null = null;
+  private wasRunningEngineTask = false;
+
+  // Pooled FX emission rate limiters
   private dustCooldown = 0;
   private sparkCooldown = 0;
   private steamCooldown = 0;
@@ -71,124 +88,109 @@ export class DevOpsEngineerSprite {
   constructor() {
     this.buildCharacterRig();
     this.container.addChild(this.shadow, this.rig, this.repairBadge);
+    this.syncScreenTransform();
   }
 
   private buildCharacterRig(): void {
     // Ground contact shadow
     this.shadow
-      .ellipse(0, 0, 16, 5)
+      .ellipse(0, 0, 15, 6)
       .fill({ color: PALETTE.outline, alpha: 0.45 });
 
     // Back leg
     const backLegG = new Graphics();
     backLegG
-      .roundRect(-4.5, 0, 9, 13, 3.5)
+      .roundRect(-4.5, 0, 9, 12, 3.5)
       .fill({ color: 0x162033 })
       .stroke({ color: PALETTE.outline, width: 2.2 });
     backLegG
-      .roundRect(-5, 10, 12, 6, 3)
+      .roundRect(-5, 9, 12, 6, 3)
       .fill({ color: 0x334155 })
       .stroke({ color: PALETTE.outline, width: 2.2 });
     this.backLeg.addChild(backLegG);
-    this.backLeg.position.set(-3, -16);
+    this.backLeg.position.set(-3, -15);
 
     // Front leg
     const frontLegG = new Graphics();
     frontLegG
-      .roundRect(-4.5, 0, 9, 13, 3.5)
+      .roundRect(-4.5, 0, 9, 12, 3.5)
       .fill({ color: PALETTE.pants })
       .stroke({ color: PALETTE.outline, width: 2.2 });
     frontLegG
-      .roundRect(-4.5, 10, 13, 6, 3)
+      .roundRect(-4.5, 9, 13, 6, 3)
       .fill({ color: PALETTE.boots })
       .stroke({ color: PALETTE.outline, width: 2.2 });
     this.frontLeg.addChild(frontLegG);
-    this.frontLeg.position.set(3, -16);
+    this.frontLeg.position.set(3, -15);
 
     // Back arm
     const backArmG = new Graphics();
     backArmG
-      .roundRect(-4, 0, 8, 14, 3.5)
+      .roundRect(-4, 0, 8, 13, 3.5)
       .fill({ color: 0x0369a1 })
       .stroke({ color: PALETTE.outline, width: 2.2 });
     backArmG
-      .circle(0, 14, 3.6)
+      .circle(0, 13, 3.5)
       .fill({ color: PALETTE.skinShade })
       .stroke({ color: PALETTE.outline, width: 1.8 });
     this.backArm.addChild(backArmG);
-    this.backArm.position.set(-6, -32);
+    this.backArm.position.set(-6, -31);
 
-    // Torso + chunky DevOps tool backpack (Jetpack Joyride silhouette nod!)
+    // Torso + chunky DevOps tool backpack
     const torsoG = new Graphics();
-    // Tool backpack behind torso
     torsoG
-      .roundRect(-15, -33, 10, 18, 4)
+      .roundRect(-14, -32, 9.5, 17, 4)
       .fill({ color: PALETTE.chassisLight })
       .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
-    torsoG
-      .roundRect(-13, -30, 5, 4, 1.5)
-      .fill({ color: PALETTE.power });
-    torsoG
-      .circle(-10, -21, 2.2)
-      .fill({ color: PALETTE.ledGreen });
+    torsoG.roundRect(-12, -29, 4.5, 3.5, 1.5).fill({ color: PALETTE.power });
+    torsoG.circle(-9.5, -20.5, 2).fill({ color: PALETTE.ledGreen });
 
-    // Hoodie torso
+    // Tech hoodie torso
     torsoG
-      .roundRect(-9, -34, 19, 21, 6)
+      .roundRect(-9, -33, 19, 20, 6)
       .fill({ color: PALETTE.hoodie })
       .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
-    // Hoodie chest highlight & pocket stripe
     torsoG
-      .roundRect(-5, -31, 11, 6, 3)
+      .roundRect(-5, -30, 11, 5.5, 3)
       .fill({ color: PALETTE.hoodieLight, alpha: 0.45 });
+    torsoG.rect(-8, -18.5, 17, 3).fill({ color: PALETTE.outline });
     torsoG
-      .rect(-8, -19, 17, 3)
-      .fill({ color: PALETTE.outline });
-    // Tool belt buckle
-    torsoG
-      .roundRect(-1, -20, 6, 5, 1.5)
+      .roundRect(-1, -19.5, 6, 4.5, 1.5)
       .fill({ color: PALETTE.power })
       .stroke({ color: PALETTE.outline, width: 1.5 });
     this.torsoGroup.addChild(torsoG);
 
-    // Laptop prop held in front of torso when typing/diagnosing
+    // Laptop prop held in front of torso
     const laptopG = new Graphics();
-    // Base keyboard
     laptopG
-      .roundRect(7, -23, 15, 4, 1.5)
+      .roundRect(7, -22, 14, 4, 1.5)
       .fill({ color: PALETTE.chassisLight })
       .stroke({ color: PALETTE.outline, width: 1.8 });
-    // Glowing angled screen
     laptopG
-      .poly([18, -23, 24, -34, 21, -35, 15, -23])
+      .poly([17, -22, 23, -33, 20, -34, 14, -22])
       .fill({ color: PALETTE.visor })
       .stroke({ color: PALETTE.outline, width: 1.8 });
     this.laptopProp.addChild(laptopG);
     this.laptopProp.visible = false;
     this.torsoGroup.addChild(this.laptopProp);
 
-    // Head group (oversized chunky head + headset + glowing visor)
+    // Chunky head + visor + headset
     const headG = new Graphics();
-    // Head base
     headG
       .roundRect(-11, -15, 22, 19, 8)
       .fill({ color: PALETTE.skin })
       .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
-    // Messy hair tuft on top
     headG
       .poly([-11, -10, -8, -19, -1, -16, 4, -20, 9, -15, 11, -10])
       .fill({ color: PALETTE.hair })
       .stroke({ color: PALETTE.outline, width: 2.2 });
-    // Glowing DevOps visor/glasses
     headG
       .roundRect(-1, -10, 13, 7, 3)
       .fill({ color: PALETTE.visor })
       .stroke({ color: PALETTE.outline, width: 2 });
-    // Visor glint
     headG
       .roundRect(1.5, -8.5, 5, 2, 1)
       .fill({ color: 0xf8fafc, alpha: 0.75 });
-    // Headset band & earcup
     headG
       .arc(0, -10, 12, Math.PI * 1.05, Math.PI * 1.95)
       .stroke({ color: PALETTE.outline, width: 3.2 });
@@ -196,18 +198,15 @@ export class DevOpsEngineerSprite {
       .roundRect(-13, -10, 6, 9, 3)
       .fill({ color: PALETTE.chassisMid })
       .stroke({ color: PALETTE.outline, width: 2 });
-    headG
-      .circle(-10, -5.5, 1.8)
-      .fill({ color: PALETTE.compute });
-    // Boom mic
+    headG.circle(-10, -5.5, 1.8).fill({ color: PALETTE.compute });
     headG
       .moveTo(-9, -2)
       .lineTo(3, 1)
       .stroke({ color: PALETTE.outline, width: 1.8 });
     this.headGroup.addChild(headG);
-    this.headGroup.position.set(1, -35);
+    this.headGroup.position.set(1, -34);
 
-    // Sweat drops for fatigued / critical burnout (>= 50)
+    // Sweat drops when fatigued / critical
     const sweatG = new Graphics();
     sweatG
       .poly([-14, -14, -17, -7, -11, -7])
@@ -221,7 +220,7 @@ export class DevOpsEngineerSprite {
     this.sweatProp.visible = false;
     this.headGroup.addChild(this.sweatProp);
 
-    // Dizzy orbiting stars for burnout lockout
+    // Orbiting dizzy stars during burnout lockout
     for (let i = 0; i < 3; i++) {
       const angle = (i * Math.PI * 2) / 3;
       const star = new Graphics();
@@ -237,61 +236,55 @@ export class DevOpsEngineerSprite {
     // Front arm + wrench + coffee mug
     const frontArmG = new Graphics();
     frontArmG
-      .roundRect(-4, 0, 8, 14, 3.5)
+      .roundRect(-4, 0, 8, 13, 3.5)
       .fill({ color: PALETTE.hoodieLight })
       .stroke({ color: PALETTE.outline, width: 2.2 });
     frontArmG
-      .circle(0, 14, 3.8)
+      .circle(0, 13, 3.6)
       .fill({ color: PALETTE.skin })
       .stroke({ color: PALETTE.outline, width: 1.8 });
     this.frontArm.addChild(frontArmG);
-    this.frontArm.position.set(5, -31);
+    this.frontArm.position.set(5, -30);
 
-    // Chunky metallic wrench prop
+    // Metallic wrench prop
     const wrenchG = new Graphics();
     wrenchG
-      .roundRect(-2, 11, 16, 4.5, 2)
+      .roundRect(-2, 10, 16, 4.5, 2)
       .fill({ color: PALETTE.wrenchMetal })
       .stroke({ color: PALETTE.outline, width: 2 });
-    // C-jaw head of wrench
     wrenchG
-      .circle(15, 13.2, 5.5)
+      .circle(15, 12.2, 5.2)
       .fill({ color: PALETTE.wrenchMetal })
       .stroke({ color: PALETTE.outline, width: 2 });
-    wrenchG.rect(15, 10.7, 6, 5).fill({ color: PALETTE.bgDeep });
+    wrenchG.rect(15, 9.7, 6, 5).fill({ color: PALETTE.bgDeep });
     this.wrenchProp.addChild(wrenchG);
     this.wrenchProp.visible = false;
     this.frontArm.addChild(this.wrenchProp);
 
-    // Coffee mug prop for micro-breaks
+    // Coffee mug prop
     const coffeeG = new Graphics();
     coffeeG
-      .roundRect(1, 9, 9, 10, 2.5)
+      .roundRect(1, 8, 9, 10, 2.5)
       .fill({ color: PALETTE.coffeeCup })
       .stroke({ color: PALETTE.outline, width: 1.8 });
     coffeeG
-      .arc(10, 14, 3, -Math.PI / 2, Math.PI / 2)
+      .arc(10, 13, 3, -Math.PI / 2, Math.PI / 2)
       .stroke({ color: PALETTE.outline, width: 1.8 });
-    coffeeG.rect(2.5, 11, 6, 3).fill({ color: PALETTE.power });
+    coffeeG.rect(2.5, 10, 6, 3).fill({ color: PALETTE.power });
     this.coffeeProp.addChild(coffeeG);
     this.coffeeProp.visible = false;
     this.frontArm.addChild(this.coffeeProp);
 
-    // Floating compact action indicator pill above character when sprinting/repairing
+    // Floating compact working pill above head
     const badgeG = new Graphics();
     badgeG
-      .roundRect(-11, -11, 22, 18, 6)
+      .roundRect(-11, -11, 22, 17, 6)
       .fill({ color: PALETTE.outline, alpha: 0.88 })
       .stroke({ color: PALETTE.compute, width: 1.8 });
-    // Tiny vector bolt/gear dot
-    badgeG
-      .roundRect(-5, -4, 10, 4, 1.5)
-      .fill({ color: PALETTE.power });
-    badgeG
-      .circle(5, -2, 2.8)
-      .fill({ color: PALETTE.wrenchMetal });
+    badgeG.roundRect(-5, -4, 10, 3.8, 1.5).fill({ color: PALETTE.power });
+    badgeG.circle(5, -2, 2.6).fill({ color: PALETTE.wrenchMetal });
     this.repairBadge.addChild(badgeG);
-    this.repairBadge.position.set(0, -68);
+    this.repairBadge.position.set(0, -66);
     this.repairBadge.visible = false;
 
     this.rig.addChild(
@@ -305,44 +298,65 @@ export class DevOpsEngineerSprite {
   }
 
   /**
-   * Sends the DevOps engineer sprinting to a tapped machine to repair or inspect it.
+   * Sends the DevOps engineer sprinting along isometric aisles to the adjacent tile
+   * of a tapped machine to perform a quick repair animation with sparks & green checkmark.
    */
-  public commandGoToMachine(
-    targetX: number,
+  public commandRepairAt(
+    standTile: GridPoint,
+    faceTile: GridPoint,
     tool: 'wrench' | 'laptop',
-    workDurationSec = 2.6,
+    blockedTiles: ReadonlySet<string>,
+    workDurationSec = 1.45,
   ): void {
     this.tapCommand = {
-      targetX,
+      standTile,
+      faceTile,
       tool,
       workRemaining: workDurationSec,
       arrived: false,
     };
+    this.setPathTo(standTile, blockedTiles);
   }
 
-  public update(params: EngineerUpdateParams): void {
+  private setPathTo(
+    goal: GridPoint,
+    blockedTiles: ReadonlySet<string>,
+  ): void {
+    const key = `${Math.round(goal.gx)},${Math.round(goal.gy)}`;
+    if (this.pathGoalKey === key && this.activePath.length > 0) return;
+    this.pathGoalKey = key;
+    this.activePath = [
+      ...findIsoPath({ gx: this.gx, gy: this.gy }, goal, blockedTiles),
+    ];
+  }
+
+  private syncScreenTransform(): void {
+    const pos = isoToScreen(this.gx, this.gy);
+    this.container.position.set(pos.x, pos.y);
+    // Depth sorting invariant: zIndex = gx + gy (+0.15 so character cleanly layers in aisles)
+    this.container.zIndex = this.gx + this.gy + 0.15;
+  }
+
+  private faceTowardsTile(target: GridPoint): void {
+    const dScreenX = target.gx - this.gx - (target.gy - this.gy);
+    if (Math.abs(dScreenX) > 0.05) {
+      this.facing = dScreenX >= 0 ? 1 : -1;
+    }
+  }
+
+  public update(params: IsoEngineerUpdateParams): void {
     const {
       dt,
-      minX,
-      maxX,
-      floorY,
       engineer,
-      taskTargetX,
+      blockedTiles,
+      taskStandTile,
+      taskFaceTile,
       taskTool,
-      patrolWaypoints,
+      patrolTiles,
       isPaused,
       onEmitFx,
+      onRepairComplete,
     } = params;
-
-    const clampedMin = Math.min(minX, maxX);
-    const clampedMax = Math.max(minX, maxX);
-
-    if (!this.initializedX) {
-      this.x = (clampedMin + clampedMax) * 0.45;
-      this.initializedX = true;
-    } else {
-      this.x = Math.max(clampedMin, Math.min(clampedMax, this.x));
-    }
 
     const animDt = isPaused ? dt * 0.25 : dt;
     this.clock += animDt;
@@ -354,6 +368,15 @@ export class DevOpsEngineerSprite {
       engineer.lockoutRemainingTicks > 0 || engineer.stateId === 'lockout';
     const isStressed = engineer.burnout >= 50 && !isLockedOut;
 
+    // Fire green checkmark when an engine task just finished!
+    if (this.wasRunningEngineTask && engineer.activeTask === null) {
+      this.wasRunningEngineTask = false;
+      if (this.lastEngineTaskFaceTile !== null) {
+        onRepairComplete(this.lastEngineTaskFaceTile);
+        this.lastEngineTaskFaceTile = null;
+      }
+    }
+
     // Reset default prop visibility
     this.wrenchProp.visible = false;
     this.laptopProp.visible = false;
@@ -363,101 +386,134 @@ export class DevOpsEngineerSprite {
     this.repairBadge.visible = false;
 
     if (isStressed) {
-      const sweatBounce = Math.abs(Math.sin(this.clock * (engineer.burnout >= 80 ? 8 : 5)));
-      this.sweatProp.position.y = sweatBounce * 4;
-      this.sweatProp.alpha = 0.6 + sweatBounce * 0.4;
+      const bounce = Math.abs(
+        Math.sin(this.clock * (engineer.burnout >= 80 ? 8 : 5)),
+      );
+      this.sweatProp.position.y = bounce * 4;
+      this.sweatProp.alpha = 0.6 + bounce * 0.4;
     }
 
-    // 1. Priority 1: Burnout Lockout (slumped on floor with orbiting dizzy stars)
+    // 1. Priority 1: Burnout lockout
     if (isLockedOut) {
       this.tapCommand = null;
+      this.activePath = [];
       this.applyLockoutPose();
-      this.container.position.set(this.x, floorY);
+      this.syncScreenTransform();
       return;
     }
 
-    // 2. Priority 2: Engine Active Task (takes precedence over tap-inspect & patrol)
-    if (engineer.activeTask !== null && taskTool !== null) {
+    // 2. Priority 2: Engine active task (install / repair / clean logs / reboot / coffee)
+    if (engineer.activeTask !== null && taskTool !== null && taskStandTile) {
       this.tapCommand = null;
-      const targetX = Math.max(
-        clampedMin,
-        Math.min(clampedMax, taskTargetX ?? this.x),
-      );
-      const dx = targetX - this.x;
+      this.wasRunningEngineTask = taskTool !== 'coffee';
+      this.lastEngineTaskFaceTile = taskFaceTile ?? taskStandTile;
 
-      if (Math.abs(dx) > ARRIVE_EPSILON && !isPaused) {
-        this.moveTowards(targetX, SPRINT_SPEED, dt, true, floorY, onEmitFx);
-        this.repairBadge.visible = taskTool !== 'coffee';
-      } else {
-        this.applyWorkingPose(taskTool, floorY, onEmitFx);
-        this.repairBadge.visible = taskTool !== 'coffee';
+      this.setPathTo(taskStandTile, blockedTiles);
+      const arrived = this.stepAlongPath(
+        SPRINT_TILES_PER_SEC,
+        isPaused ? 0 : dt,
+        true,
+        onEmitFx,
+      );
+
+      if (arrived) {
+        this.faceTowardsTile(taskFaceTile ?? DESK_TILE);
+        this.applyWorkingPose(taskTool, onEmitFx);
       }
-      this.container.position.set(this.x, floorY);
+      this.repairBadge.visible = taskTool !== 'coffee';
+      this.syncScreenTransform();
       return;
     }
 
-    // 3. Priority 3: Player tapped a machine -> sprint & repair/inspect animation!
+    // 3. Priority 3: Player tapped a machine -> sprint, quick repair with sparks, green checkmark!
     if (this.tapCommand !== null) {
-      const targetX = Math.max(
-        clampedMin,
-        Math.min(clampedMax, this.tapCommand.targetX),
-      );
-      const dx = targetX - this.x;
-
-      if (!this.tapCommand.arrived && Math.abs(dx) > ARRIVE_EPSILON) {
-        this.moveTowards(targetX, SPRINT_SPEED, dt, true, floorY, onEmitFx);
+      const cmd = this.tapCommand;
+      if (!cmd.arrived) {
+        this.setPathTo(cmd.standTile, blockedTiles);
+        const reached = this.stepAlongPath(
+          SPRINT_TILES_PER_SEC,
+          dt,
+          true,
+          onEmitFx,
+        );
+        if (reached) {
+          cmd.arrived = true;
+        }
         this.repairBadge.visible = true;
       } else {
-        this.tapCommand.arrived = true;
-        this.tapCommand.workRemaining -= animDt;
-        this.applyWorkingPose(this.tapCommand.tool, floorY, onEmitFx);
+        cmd.workRemaining -= animDt;
+        this.faceTowardsTile(cmd.faceTile);
+        this.applyWorkingPose(cmd.tool, onEmitFx);
         this.repairBadge.visible = true;
-        if (this.tapCommand.workRemaining <= 0) {
+        if (cmd.workRemaining <= 0) {
+          onRepairComplete(cmd.faceTile);
           this.tapCommand = null;
+          this.activePath = [];
+          this.pathGoalKey = '';
         }
       }
-      this.container.position.set(this.x, floorY);
+      this.syncScreenTransform();
       return;
     }
 
-    // 4. Priority 4: Autonomous Patrol across room machines
-    if (patrolWaypoints.length > 0 && !isPaused) {
-      const safeIndex = this.patrolIndex % patrolWaypoints.length;
-      const targetX = Math.max(
-        clampedMin,
-        Math.min(clampedMax, patrolWaypoints[safeIndex]),
-      );
-      const dx = targetX - this.x;
+    // 4. Priority 4: Idle patrol between DevOps desk and installed equipment aisles
+    if (patrolTiles.length > 0 && !isPaused) {
+      const safeIndex = this.patrolIndex % patrolTiles.length;
+      const targetTile = patrolTiles[safeIndex];
+      this.setPathTo(targetTile, blockedTiles);
 
-      if (Math.abs(dx) > ARRIVE_EPSILON) {
-        this.moveTowards(targetX, WALK_SPEED, dt, false, floorY, onEmitFx);
-      } else {
+      const arrived = this.stepAlongPath(
+        WALK_TILES_PER_SEC,
+        dt,
+        false,
+        onEmitFx,
+      );
+      if (arrived) {
         this.patrolPauseRemaining -= dt;
         this.applyIdlePose();
         if (this.patrolPauseRemaining <= 0) {
-          this.patrolIndex = (safeIndex + 1) % patrolWaypoints.length;
-          this.patrolPauseRemaining = 1.2 + (this.patrolIndex % 3) * 0.4;
+          this.patrolIndex = (safeIndex + 1) % patrolTiles.length;
+          this.patrolPauseRemaining = 1.2 + (this.patrolIndex % 3) * 0.45;
+          this.pathGoalKey = '';
         }
       }
     } else {
       this.applyIdlePose();
     }
 
-    this.container.position.set(this.x, floorY);
+    this.syncScreenTransform();
   }
 
-  private moveTowards(
-    targetX: number,
-    speed: number,
+  private stepAlongPath(
+    tilesPerSec: number,
     dt: number,
     isSprinting: boolean,
-    floorY: number,
     onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void,
-  ): void {
-    const dx = targetX - this.x;
-    this.facing = dx >= 0 ? 1 : -1;
-    const step = Math.min(Math.abs(dx), speed * dt);
-    this.x += Math.sign(dx) * step;
+  ): boolean {
+    if (this.activePath.length === 0) return true;
+
+    const next = this.activePath[0];
+    const dgx = next.gx - this.gx;
+    const dgy = next.gy - this.gy;
+    const dist = Math.hypot(dgx, dgy);
+
+    if (dist <= WAYPOINT_EPSILON) {
+      this.gx = next.gx;
+      this.gy = next.gy;
+      this.activePath.shift();
+      return this.activePath.length === 0;
+    }
+
+    if (dt <= 0) return false;
+
+    const step = Math.min(dist, tilesPerSec * dt);
+    this.gx += (dgx / dist) * step;
+    this.gy += (dgy / dist) * step;
+
+    const dScreenX = dgx - dgy;
+    if (Math.abs(dScreenX) > 0.01) {
+      this.facing = dScreenX >= 0 ? 1 : -1;
+    }
 
     this.walkPhase += dt * (isSprinting ? 17 : 9.5);
     const swing = Math.sin(this.walkPhase);
@@ -472,14 +528,16 @@ export class DevOpsEngineerSprite {
     this.frontArm.rotation = -swing * (isSprinting ? 0.9 : 0.4);
     this.backArm.rotation = swing * (isSprinting ? 0.8 : 0.35);
     this.headGroup.rotation = isSprinting ? -0.08 : 0;
-    this.headGroup.position.y = -35 - bounce * 1.2;
-
+    this.headGroup.position.y = -34 - bounce * 1.2;
     this.shadow.scale.set(1 - bounce * 0.18, 1);
 
     if (isSprinting && this.dustCooldown <= 0) {
-      this.dustCooldown = 0.16;
-      onEmitFx('dust', this.x - this.facing * 10, floorY - 3);
+      this.dustCooldown = 0.15;
+      const worldPos = isoToScreen(this.gx, this.gy);
+      onEmitFx('dust', worldPos.x - this.facing * 8, worldPos.y - 2);
     }
+
+    return false;
   }
 
   private applyIdlePose(): void {
@@ -487,21 +545,20 @@ export class DevOpsEngineerSprite {
     this.rig.scale.x = this.facing;
     this.rig.rotation = 0;
     this.rig.position.y = breath * 1.2;
-
     this.frontLeg.rotation = 0;
     this.backLeg.rotation = 0;
     this.frontArm.rotation = breath * 0.06;
     this.backArm.rotation = -breath * 0.06;
     this.headGroup.rotation = Math.sin(this.clock * 1.2) * 0.07;
-    this.headGroup.position.y = -35 + breath * 0.8;
+    this.headGroup.position.y = -34 + breath * 0.8;
     this.shadow.scale.set(1, 1);
   }
 
   private applyWorkingPose(
     tool: EngineerTool,
-    floorY: number,
     onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void,
   ): void {
+    const worldPos = isoToScreen(this.gx, this.gy);
     this.rig.scale.x = this.facing;
     this.rig.position.y = 0;
     this.frontLeg.rotation = -0.12;
@@ -510,40 +567,44 @@ export class DevOpsEngineerSprite {
 
     if (tool === 'wrench') {
       this.wrenchProp.visible = true;
-      const swing = Math.sin(this.clock * 15);
+      const swing = Math.sin(this.clock * 16);
       this.rig.rotation = 0.06 + swing * 0.04;
-      this.frontArm.rotation = -1.15 + swing * 0.65;
+      this.frontArm.rotation = -1.15 + swing * 0.68;
       this.backArm.rotation = -0.4;
       this.headGroup.rotation = -0.08 + swing * 0.05;
-      this.headGroup.position.y = -35;
-      this.repairBadge.position.y = -68 + Math.sin(this.clock * 8) * 3;
+      this.headGroup.position.y = -34;
+      this.repairBadge.position.y = -66 + Math.sin(this.clock * 8) * 3;
 
-      if (swing > 0.85 && this.sparkCooldown <= 0) {
-        this.sparkCooldown = 0.24;
-        onEmitFx('spark', this.x + this.facing * 18, floorY - 34);
+      if (swing > 0.8 && this.sparkCooldown <= 0) {
+        this.sparkCooldown = 0.2;
+        onEmitFx('spark', worldPos.x + this.facing * 18, worldPos.y - 32);
       }
     } else if (tool === 'laptop') {
       this.laptopProp.visible = true;
-      const typeTap = Math.sin(this.clock * 24);
+      const tap = Math.sin(this.clock * 24);
       this.rig.rotation = 0.04;
-      this.frontArm.rotation = -0.78 + typeTap * 0.16;
-      this.backArm.rotation = -0.72 - typeTap * 0.16;
+      this.frontArm.rotation = -0.78 + tap * 0.16;
+      this.backArm.rotation = -0.72 - tap * 0.16;
       this.headGroup.rotation = 0.14;
-      this.headGroup.position.y = -34.5 + Math.abs(typeTap) * 0.6;
-      this.repairBadge.position.y = -68 + Math.sin(this.clock * 6) * 2.5;
+      this.headGroup.position.y = -33.5 + Math.abs(tap) * 0.6;
+      this.repairBadge.position.y = -66 + Math.sin(this.clock * 6) * 2.5;
+
+      if (this.sparkCooldown <= 0) {
+        this.sparkCooldown = 0.32;
+        onEmitFx('spark', worldPos.x + this.facing * 16, worldPos.y - 30);
+      }
     } else {
-      // Coffee micro-break
       this.coffeeProp.visible = true;
       const sip = Math.sin(this.clock * 2.4);
       this.rig.rotation = -0.04;
       this.frontArm.rotation = -0.7 - Math.max(0, sip) * 0.45;
       this.backArm.rotation = 0.1;
       this.headGroup.rotation = -0.05 + Math.max(0, sip) * 0.1;
-      this.headGroup.position.y = -35 + sip * 0.8;
+      this.headGroup.position.y = -34 + sip * 0.8;
 
       if (this.steamCooldown <= 0) {
         this.steamCooldown = 0.35;
-        onEmitFx('steam', this.x + this.facing * 10, floorY - 34);
+        onEmitFx('steam', worldPos.x + this.facing * 10, worldPos.y - 34);
       }
     }
   }
@@ -551,19 +612,15 @@ export class DevOpsEngineerSprite {
   private applyLockoutPose(): void {
     const slumpBreath = Math.sin(this.clock * 3.5);
     this.rig.scale.x = this.facing;
-    this.rig.position.y = 10;
+    this.rig.position.y = 9;
     this.rig.rotation = 0.35;
     this.frontLeg.rotation = -0.9;
     this.backLeg.rotation = -0.7;
     this.frontArm.rotation = 0.4;
     this.backArm.rotation = 0.3;
     this.headGroup.rotation = 0.25 + slumpBreath * 0.08;
-    this.headGroup.position.y = -33 + slumpBreath * 1.2;
+    this.headGroup.position.y = -32 + slumpBreath * 1.2;
     this.dizzyStars.rotation = this.clock * 3.2;
     this.shadow.scale.set(1.25, 1);
-  }
-
-  public destroy(): void {
-    this.container.destroy({ children: true });
   }
 }
