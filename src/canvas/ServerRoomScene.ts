@@ -13,6 +13,7 @@ import {
   buildIsoUpsSprite,
   buildIsoWallAcSprite,
   createGreenCheckmarkBadge,
+  createPillBadge,
 } from './hardwareSprites.ts';
 import type {
   IsoMachineHandle,
@@ -24,6 +25,7 @@ import {
   DESK_STAND_TILE,
   DESK_TILE,
   DOOR_WALL_GY,
+  drawDashedIsoDiamond,
   drawIsoDiamond,
   findAdjacentWalkableTile,
   GRID_SIZE,
@@ -85,7 +87,8 @@ const POP_DURATION_SEC = 0.46;
 
 /**
  * 2.5D Isometric (2:1) CPD Server Room Scene in PixiJS 8.
- * Features raised technical floor grid, two industrial back walls, depth-sorted racks & engineer
+ * Features an illuminated high-contrast diorama (light steel-blue raised floor, medium-light
+ * metallic walls with top LED strips over a dark exterior), depth-sorted racks & engineer
  * (zIndex = gridX + gridY), pop squash-and-stretch spawn animations, fluid touch pan/pinch-zoom
  * without accidental taps, and strict <= 32 pooled particles with zero per-frame allocations.
  */
@@ -124,8 +127,8 @@ export class ServerRoomScene {
   // Isometric camera state (pan + zoom)
   private camX = 0;
   private camY = 0;
-  private camZoom = 0.7;
-  private defaultZoom = 0.7;
+  private camZoom = 0.72;
+  private defaultZoom = 0.72;
   private cameraUserMoved = false;
 
   // Multi-touch / mouse camera gesture tracking
@@ -168,8 +171,8 @@ export class ServerRoomScene {
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       fontSize: 10.5,
       fontWeight: '700',
-      fill: 0xcbd5e1,
-      letterSpacing: 0.7,
+      fill: PALETTE.pillText,
+      letterSpacing: 0.6,
     });
 
     this.spriteStyles = {
@@ -177,20 +180,32 @@ export class ServerRoomScene {
         fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
         fontSize: 11,
         fontWeight: '700',
-        fill: 0xf8fafc,
+        fill: PALETTE.pillText,
       }),
       mono: new TextStyle({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: 9.5,
-        fill: 0x94a3b8,
+        fill: 0x475569,
       }),
       smallMono: new TextStyle({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: 9,
+        fontSize: 8.5,
         fontWeight: '700',
-        fill: 0x94a3b8,
+        fill: 0x475569,
       }),
       dangerMono: new TextStyle({
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: 9.5,
+        fontWeight: '700',
+        fill: PALETTE.dangerSoft,
+      }),
+      pillMono: new TextStyle({
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: 9.5,
+        fontWeight: '700',
+        fill: PALETTE.pillText,
+      }),
+      pillDangerMono: new TextStyle({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: 9.5,
         fontWeight: '700',
@@ -566,21 +581,25 @@ export class ServerRoomScene {
   public resetCamera(): void {
     if (this.destroyed) return;
     const isCompact = this.viewportW < 700;
-    const topSafe = isCompact ? 128 : 116;
+    const topSafe = isCompact ? 132 : 116;
     const bottomSafe = isCompact ? 86 : 78;
-    const usableW = Math.max(240, this.viewportW - 16);
+    const usableW = Math.max(240, this.viewportW - 12);
     const usableH = Math.max(240, this.viewportH - topSafe - bottomSafe);
 
-    // 8x8 isometric CPD world span: width ~710px, height ~485px (center at world x=0, y=110)
-    const fitW = usableW / 710;
+    // 8x8 isometric CPD world span: width ~710px, height ~485px.
+    // On mobile portrait, zoom closer so the active CPD island fills the screen width crisply without clipping corners.
+    const fitW = usableW / (isCompact ? 595 : 700);
     const fitH = usableH / 490;
     this.defaultZoom = Math.max(
       MIN_ZOOM,
-      Math.min(isCompact ? 0.72 : 1.15, Math.min(fitW, fitH) * (isCompact ? 1.06 : 0.98)),
+      Math.min(
+        isCompact ? 0.78 : 1.18,
+        isCompact ? Math.min(fitW, fitH * 1.15) : Math.min(fitW, fitH) * 1.02,
+      ),
     );
     this.camZoom = this.defaultZoom;
     this.camX = this.viewportW / 2;
-    this.camY = topSafe + usableH * 0.5 - 102 * this.camZoom;
+    this.camY = topSafe + usableH * 0.5 - 104 * this.camZoom;
     this.cameraUserMoved = false;
     this.applyCameraTransform();
   }
@@ -690,27 +709,39 @@ export class ServerRoomScene {
     const w = this.viewportW;
     const h = this.viewportH;
     this.bgFill.clear();
+    // Deep steel-navy exterior backdrop so the lit CPD island pops like a diorama
     this.bgFill.rect(0, 0, w, h).fill({ color: PALETTE.bgDeep });
 
-    // Subtle deep isometric background grid lines
-    const step = 48;
+    // Subtle concentric studio spotlight bands behind the diorama island (zero filters!)
+    this.bgFill
+      .ellipse(w * 0.5, h * 0.52, Math.max(w, h) * 0.56, Math.max(w, h) * 0.42)
+      .fill({ color: PALETTE.bgMid, alpha: 0.72 });
+    this.bgFill
+      .ellipse(w * 0.5, h * 0.52, Math.max(w, h) * 0.36, Math.max(w, h) * 0.27)
+      .fill({ color: 0x1e3352, alpha: 0.45 });
+
+    // Subtle deep isometric exterior grid lines
+    const step = 52;
     for (let x = -h; x < w + h; x += step) {
       this.bgFill
         .moveTo(x, 0)
         .lineTo(x + h * 2, h)
-        .stroke({ color: 0x162033, width: 1, alpha: 0.45 });
+        .stroke({ color: 0x243b5e, width: 1, alpha: 0.28 });
     }
 
     const thermal = getThermalVisual(this.state?.room.temperatureC ?? 22);
     this.thermalOverlay.clear();
-    this.thermalOverlay
-      .rect(0, 0, w, h)
-      .fill({ color: thermal.tintColor, alpha: thermal.tintAlpha });
+    if (thermal.tintAlpha > 0) {
+      this.thermalOverlay
+        .rect(0, 0, w, h)
+        .fill({ color: thermal.tintColor, alpha: thermal.tintAlpha });
+    }
   }
 
   /**
-   * Draws the 2:1 isometric CPD shell: raised floor concrete slab, 8x8 perforated tiles,
-   * two riveted industrial back walls, access blast door, overhead cable trays & ventilation ducts.
+   * Draws the illuminated 2:1 isometric CPD shell: bright steel-blue raised technical floor,
+   * medium-light metallic back walls with glowing overhead LED light strips, blast door,
+   * overhead cable trays & ventilation ducts.
    */
   private drawIsometricRoomShell(): void {
     const g = this.roomLayer;
@@ -726,7 +757,19 @@ export class ServerRoomScene {
 
     const slabDepth = 22;
 
-    // 1. Raised technical floor 3D slab sides (front-left & front-right aprons)
+    // 0. Soft ambient drop shadow beneath the floating diorama island
+    g.poly([
+      topCorner.x,
+      topCorner.y + slabDepth + 14,
+      rightCorner.x + 12,
+      rightCorner.y + slabDepth + 16,
+      bottomCorner.x,
+      bottomCorner.y + slabDepth + 20,
+      leftCorner.x - 12,
+      leftCorner.y + slabDepth + 16,
+    ]).fill({ color: 0x020617, alpha: 0.48 });
+
+    // 1. Raised technical floor 3D slab sides (mid-steel grounding the bright floor)
     g.poly([
       leftCorner.x,
       leftCorner.y,
@@ -737,7 +780,7 @@ export class ServerRoomScene {
       leftCorner.x,
       leftCorner.y + slabDepth,
     ])
-      .fill({ color: 0x1e293b })
+      .fill({ color: PALETTE.floorSlabLeft })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
 
     g.poly([
@@ -750,10 +793,10 @@ export class ServerRoomScene {
       bottomCorner.x,
       bottomCorner.y + slabDepth,
     ])
-      .fill({ color: 0x111827 })
+      .fill({ color: PALETTE.floorSlabRight })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
 
-    // 2. Back-Left Industrial Wall (gx = -0.5, gy = -0.5 .. 7.5)
+    // 2. Back-Left Metallic Wall (gx = -0.5, gy = -0.5 .. 7.5)
     g.poly([
       topCorner.x,
       topCorner.y - WALL_HEIGHT,
@@ -764,10 +807,10 @@ export class ServerRoomScene {
       topCorner.x,
       topCorner.y,
     ])
-      .fill({ color: PALETTE.wallBase })
+      .fill({ color: PALETTE.wallLeft })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
 
-    // 3. Back-Right Industrial Wall (gy = -0.5, gx = -0.5 .. 7.5)
+    // 3. Back-Right Metallic Wall (gy = -0.5, gx = -0.5 .. 7.5)
     g.poly([
       topCorner.x,
       topCorner.y - WALL_HEIGHT,
@@ -778,65 +821,101 @@ export class ServerRoomScene {
       topCorner.x,
       topCorner.y,
     ])
-      .fill({ color: PALETTE.wallPanel })
+      .fill({ color: PALETTE.wallRight })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
 
-    // Industrial riveted wall panel dividers along both back walls
+    // Soft overhead LED light wash falling down the upper third of both back walls
+    const washH = 38;
+    g.poly([
+      topCorner.x,
+      topCorner.y - WALL_HEIGHT + 4,
+      leftCorner.x,
+      leftCorner.y - WALL_HEIGHT + 4,
+      leftCorner.x,
+      leftCorner.y - WALL_HEIGHT + washH,
+      topCorner.x,
+      topCorner.y - WALL_HEIGHT + washH,
+    ]).fill({ color: PALETTE.wallLedCore, alpha: 0.22 });
+
+    g.poly([
+      topCorner.x,
+      topCorner.y - WALL_HEIGHT + 4,
+      rightCorner.x,
+      rightCorner.y - WALL_HEIGHT + 4,
+      rightCorner.x,
+      rightCorner.y - WALL_HEIGHT + washH,
+      topCorner.x,
+      topCorner.y - WALL_HEIGHT + washH,
+    ]).fill({ color: PALETTE.wallLedCore, alpha: 0.26 });
+
+    // Industrial riveted metallic wall panel dividers along both back walls
     for (let i = 1; i < GRID_SIZE; i++) {
       const bl = isoToScreen(-0.5, i - 0.5);
-      g.moveTo(bl.x, bl.y - WALL_HEIGHT + 10)
-        .lineTo(bl.x, bl.y - 8)
-        .stroke({ color: PALETTE.outline, width: 1.6, alpha: 0.7 });
+      g.moveTo(bl.x, bl.y - WALL_HEIGHT + 12)
+        .lineTo(bl.x, bl.y - 10)
+        .stroke({ color: PALETTE.wallLeftSeam, width: 1.6, alpha: 0.85 });
 
       const br = isoToScreen(i - 0.5, -0.5);
-      g.moveTo(br.x, br.y - WALL_HEIGHT + 10)
-        .lineTo(br.x, br.y - 8)
-        .stroke({ color: PALETTE.outline, width: 1.6, alpha: 0.7 });
+      g.moveTo(br.x, br.y - WALL_HEIGHT + 12)
+        .lineTo(br.x, br.y - 10)
+        .stroke({ color: PALETTE.wallRightSeam, width: 1.6, alpha: 0.85 });
     }
 
-    // Yellow-black hazard baseboard stripe along both walls
+    // Glowing Overhead LED Lighting Strips crowning both back walls!
+    const drawWallLedStrip = (p0: Point2D, p1: Point2D): void => {
+      g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
+        .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
+        .stroke({ color: PALETTE.wallLedGlow, width: 8, alpha: 0.35 });
+      g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
+        .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
+        .stroke({ color: PALETTE.wallLedCore, width: 3.8, alpha: 0.96 });
+    };
+    drawWallLedStrip(topCorner, leftCorner);
+    drawWallLedStrip(topCorner, rightCorner);
+
+    // Yellow-black hazard baseboard stripe anchoring walls to floor
     const drawWallStripe = (p0: Point2D, p1: Point2D, h: number): void => {
       g.poly([p0.x, p0.y - h, p1.x, p1.y - h, p1.x, p1.y, p0.x, p0.y])
         .fill({ color: PALETTE.hazardYellow })
-        .stroke({ color: PALETTE.outline, width: 1.8 });
+        .stroke({ color: PALETTE.outline, width: 2 });
     };
     drawWallStripe(topCorner, leftCorner, 8);
     drawWallStripe(topCorner, rightCorner, 8);
 
-    // Overhead ventilation duct & cable tray along Back-Right Wall (thickens with hardware progress!)
-    const ductTop0 = isoToScreen(-0.4, -0.5, WALL_HEIGHT - 12);
-    const ductTop1 = isoToScreen(GRID_SIZE - 0.6, -0.5, WALL_HEIGHT - 12);
+    // Overhead ventilation duct along Back-Right Wall
+    const ductTop0 = isoToScreen(-0.4, -0.5, WALL_HEIGHT - 16);
+    const ductTop1 = isoToScreen(GRID_SIZE - 0.6, -0.5, WALL_HEIGHT - 16);
     g.moveTo(ductTop0.x, ductTop0.y)
       .lineTo(ductTop1.x, ductTop1.y)
-      .stroke({ color: PALETTE.outline, width: 12 });
+      .stroke({ color: PALETTE.outline, width: 11 });
     g.moveTo(ductTop0.x, ductTop0.y)
       .lineTo(ductTop1.x, ductTop1.y)
-      .stroke({ color: PALETTE.chassisLight, width: 7 });
+      .stroke({ color: 0xe2e8f0, width: 6.5 });
 
-    // Overhead cable ladder along Back-Left Wall (gains extra glowing cables as CPD grows!)
-    const tray0 = isoToScreen(-0.5, -0.4, WALL_HEIGHT - 16);
-    const tray1 = isoToScreen(-0.5, GRID_SIZE - 0.8, WALL_HEIGHT - 16);
+    // Overhead cable ladder along Back-Left Wall (gains extra vibrant cables as CPD grows!)
+    const tray0 = isoToScreen(-0.5, -0.4, WALL_HEIGHT - 19);
+    const tray1 = isoToScreen(-0.5, GRID_SIZE - 0.8, WALL_HEIGHT - 19);
     g.moveTo(tray0.x, tray0.y)
       .lineTo(tray1.x, tray1.y)
-      .stroke({ color: PALETTE.outline, width: 10 });
+      .stroke({ color: PALETTE.outline, width: 9.5 });
     g.moveTo(tray0.x, tray0.y)
       .lineTo(tray1.x, tray1.y)
-      .stroke({ color: PALETTE.compute, width: 3.2, alpha: 0.8 });
+      .stroke({ color: PALETTE.compute, width: 3.4, alpha: 0.92 });
     if (installedCount >= 4) {
       g.moveTo(tray0.x, tray0.y + 4)
         .lineTo(tray1.x, tray1.y + 4)
-        .stroke({ color: PALETTE.networkBright, width: 2.4, alpha: 0.8 });
+        .stroke({ color: PALETTE.network, width: 2.6, alpha: 0.92 });
     }
     if (installedCount >= 6) {
       g.moveTo(tray0.x, tray0.y + 8)
         .lineTo(tray1.x, tray1.y + 8)
-        .stroke({ color: PALETTE.power, width: 2.2, alpha: 0.8 });
+        .stroke({ color: PALETTE.power, width: 2.4, alpha: 0.92 });
     }
 
     // Armored Fiber Ingress bulkhead pipe entering Back-Left Wall at (gx = -0.5, gy = 1)
     const fiberWall = isoToScreen(-0.5, 1, 46);
     g.circle(fiberWall.x, fiberWall.y, 11)
-      .fill({ color: PALETTE.chassisMid })
+      .fill({ color: 0x475569 })
       .stroke({ color: PALETTE.outline, width: 2.5 });
     g.circle(fiberWall.x, fiberWall.y, 5)
       .fill({ color: PALETTE.networkBright })
@@ -857,23 +936,22 @@ export class ServerRoomScene {
       doorRight.x,
       doorRight.y,
     ])
-      .fill({ color: 0x334155 })
+      .fill({ color: 0x64748b })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
-    // Door inner steel plate & porthole window
     const midDoorX = (doorLeft.x + doorRight.x) / 2;
     const midDoorY = (doorLeft.y + doorRight.y) / 2;
     g.circle(midDoorX, midDoorY - 46, 9)
-      .fill({ color: 0x0ea5e9, alpha: 0.5 })
+      .fill({ color: PALETTE.computeBright })
       .stroke({ color: PALETTE.outline, width: 2 });
     // Keycard reader LED beside door
     g.roundRect(doorRight.x + 5, doorRight.y - 42, 7, 11, 2)
       .fill({ color: PALETTE.rackInner })
-      .stroke({ color: PALETTE.outline, width: 1.5 });
-    g.circle(doorRight.x + 8.5, doorRight.y - 38, 2).fill({
+      .stroke({ color: PALETTE.outline, width: 1.6 });
+    g.circle(doorRight.x + 8.5, doorRight.y - 38, 2.2).fill({
       color: PALETTE.ledGreen,
     });
 
-    // Wall A/C mounting bracket outlines on Back-Right Wall
+    // Subtle Wall A/C mounting bracket outlines on Back-Right Wall
     for (const slot of COOLING_SLOTS) {
       const acMount = isoToScreen(slot.gx, slot.gy - 0.46, 62);
       g.poly([
@@ -886,11 +964,11 @@ export class ServerRoomScene {
         acMount.x - 24,
         acMount.y,
       ])
-        .fill({ color: PALETTE.wallShadow, alpha: 0.35 })
-        .stroke({ color: 0x475569, width: 1.5 });
+        .fill({ color: PALETTE.wallShadow, alpha: 0.22 })
+        .stroke({ color: 0x64748b, width: 1.4, alpha: 0.65 });
     }
 
-    // 4. 8x8 Raised Technical Floor Tile Grid (2:1 diamonds!)
+    // 4. 8x8 Illuminated Raised Technical Floor Tile Grid (bright lab steel-blue checkerboard!)
     for (let gx = 0; gx < GRID_SIZE; gx++) {
       for (let gy = 0; gy < GRID_SIZE; gy++) {
         const center = isoToScreen(gx, gy);
@@ -898,28 +976,26 @@ export class ServerRoomScene {
         const checker = (gx + gy) % 2 === 0;
         const fillColor = isAisle
           ? checker
-            ? 0x243349
-            : 0x1f2d42
+            ? PALETTE.floorAisleA
+            : PALETTE.floorAisleB
           : checker
-            ? 0x1c283b
-            : 0x182334;
+            ? PALETTE.floorZoneA
+            : PALETTE.floorZoneB;
 
         drawIsoDiamond(g, center.x, center.y, HALF_TILE_W, HALF_TILE_H)
           .fill({ color: fillColor })
-          .stroke({ color: PALETTE.outline, width: 1.3, alpha: 0.72 });
+          .stroke({ color: PALETTE.floorGridLine, width: 1.2, alpha: 0.85 });
 
-        // Perforated cooling vents on central aisle tiles (gy = 3)
+        // Perforated cooling aisle floor vents (gy = 3)
         if (gy === 3 && gx >= 3 && gx <= 6) {
-          drawIsoDiamond(g, center.x, center.y, 12, 6).stroke({
-            color: PALETTE.compute,
-            width: 1,
-            alpha: 0.25,
-          });
+          drawIsoDiamond(g, center.x, center.y, 13, 6.5)
+            .fill({ color: PALETTE.compute, alpha: 0.12 })
+            .stroke({ color: 0x0284c7, width: 1.1, alpha: 0.42 });
         }
       }
     }
 
-    // Bold outer perimeter border around the 8x8 floor diamond
+    // Crisp dark outer perimeter border around the illuminated 8x8 floor diamond
     g.poly([
       topCorner.x,
       topCorner.y,
@@ -934,7 +1010,7 @@ export class ServerRoomScene {
 
   /**
    * Maps every purchased HardwareInstance & PendingDelivery onto its deterministic isometric slot,
-   * marks empty slots subtly, tracks pop/squash-stretch spawns, and draws isometric cables.
+   * marks empty slots with clean subtle dashed lines, tracks pop/squash-stretch spawns, and draws cables.
    */
   private drawMachinesAndCables(): void {
     // Keep persistent engineerSprite safe while rebuilding dynamic hardware nodes
@@ -960,26 +1036,23 @@ export class ServerRoomScene {
 
     const state = this.state;
 
-    // Wall-mounted CPD header & live temperature sign on Back-Right Wall
+    // Crisp dark pill header sign above the back corner
     const tempC = state?.room.temperatureC ?? 22;
     const thermal = getThermalVisual(tempC);
     const usedU = state?.room.usedRackUnits ?? 0;
     const maxU = state?.room.maxRackUnits ?? 12;
     const powerW = Math.round(state?.room.currentPowerWatts ?? 0);
 
-    const wallTitlePos = isoToScreen(0.2, -0.5, WALL_HEIGHT + 16);
-    const roomTitle = new Text({
+    const wallTitlePos = isoToScreen(0.1, -0.5, WALL_HEIGHT + 22);
+    const headerPill = createPillBadge({
       text: `CPD ERA 1 · ${usedU}/${maxU}U · ${powerW}W · ${tempC.toFixed(1)}°C ${thermal.label}`,
-      style: new TextStyle({
-        fontFamily: this.titleStyle.fontFamily,
-        fontSize: 10.5,
-        fontWeight: '700',
-        fill: thermal.isHot ? thermal.badgeColor : 0xe2e8f0,
-      }),
+      style: thermal.isHot ? this.spriteStyles.pillDangerMono : this.titleStyle,
+      borderColor: thermal.isHot ? thermal.badgeColor : PALETTE.compute,
+      padX: 10,
+      padY: 4,
     });
-    roomTitle.anchor.set(0.5, 0.5);
-    roomTitle.position.set(wallTitlePos.x, wallTitlePos.y);
-    this.roomLabelLayer.addChild(roomTitle);
+    headerPill.position.set(wallTitlePos.x, wallTitlePos.y);
+    this.roomLabelLayer.addChild(headerPill);
 
     // 1. Always render starter DevOps Desk at DESK_TILE (1, 6) with environmental progress details
     const installedCount = state?.hardware.length ?? 0;
@@ -1209,7 +1282,7 @@ export class ServerRoomScene {
     }
     this.hasInitializedKnownEntities = true;
 
-    // 6. Subtly mark empty slots on the technical floor (emphasizing empty-to-full progression!)
+    // 6. Subtly mark empty slots with clean dashed outlines so installed hardware pops
     const hintGraphics = new Graphics();
     const visibleEmptySlots = [
       ...COMPUTE_SLOTS.slice(0, 8),
@@ -1218,18 +1291,32 @@ export class ServerRoomScene {
     for (const slot of visibleEmptySlots) {
       if (occupiedSlotKeys.has(tileKey(slot.gx, slot.gy))) continue;
       const p = isoToScreen(slot.gx, slot.gy);
-      const accent =
-        slot.zone === 'power' ? PALETTE.power : PALETTE.compute;
-      drawIsoDiamond(hintGraphics, p.x, p.y, HALF_TILE_W - 10, HALF_TILE_H - 5)
-        .fill({ color: accent, alpha: 0.05 })
-        .stroke({ color: accent, width: 1.4, alpha: 0.3 });
+      const strokeColor = slot.zone === 'power' ? 0xb45309 : 0x64748b;
+      drawIsoDiamond(
+        hintGraphics,
+        p.x,
+        p.y,
+        HALF_TILE_W - 11,
+        HALF_TILE_H - 5.5,
+      ).fill({ color: 0xf8fafc, alpha: 0.2 });
+      drawDashedIsoDiamond({
+        g: hintGraphics,
+        cx: p.x,
+        cy: p.y,
+        halfW: HALF_TILE_W - 11,
+        halfH: HALF_TILE_H - 5.5,
+        color: strokeColor,
+        width: 1.4,
+        alpha: 0.52,
+        dashesPerEdge: 4,
+      });
 
       const slotTag = new Text({
         text: slot.label,
         style: this.spriteStyles.smallMono,
       });
       slotTag.anchor.set(0.5, 0.5);
-      slotTag.alpha = 0.38;
+      slotTag.alpha = 0.52;
       slotTag.position.set(p.x, p.y);
       this.slotHintLayer.addChild(slotTag);
     }
@@ -1457,6 +1544,11 @@ export class ServerRoomScene {
       } else {
         m.visualRoot.scale.set(1, 1);
         m.visualRoot.position.y = 0;
+      }
+
+      // Luminous selection halo gentle pulse at slot base
+      if (m.selectionHalo) {
+        m.selectionHalo.alpha = 0.78 + Math.sin(this.animClock * 5) * 0.22;
       }
 
       // Rotating tower intake fan

@@ -92,10 +92,13 @@ export class DevOpsEngineerSprite {
   }
 
   private buildCharacterRig(): void {
-    // Ground contact shadow
+    // Soft directional projected shadow + tight contact shadow on bright technical floor
     this.shadow
-      .ellipse(0, 0, 15, 6)
-      .fill({ color: PALETTE.outline, alpha: 0.45 });
+      .ellipse(5, 3, 18, 7.5)
+      .fill({ color: PALETTE.outline, alpha: 0.16 });
+    this.shadow
+      .ellipse(0, 0.5, 14, 5.5)
+      .fill({ color: PALETTE.outline, alpha: 0.34 });
 
     // Back leg
     const backLegG = new Graphics();
