@@ -32,6 +32,7 @@ export interface IsoHitBox {
 
 export interface IsoMachineHandle {
   readonly kind:
+    | 'desk'
     | 'tower'
     | 'rack1u'
     | 'rack2u'
@@ -283,12 +284,15 @@ export function buildDevOpsDeskSprite(params: {
   readonly gy: number;
   readonly installedCount: number;
   readonly styles: SpriteTextStyles;
-}): Container {
+}): IsoMachineHandle {
   const { gx, gy, installedCount, styles } = params;
   const pos = isoToScreen(gx, gy);
   const container = new Container();
   container.position.set(pos.x, pos.y);
   container.zIndex = gx + gy;
+
+  const visualRoot = new Container();
+  container.addChild(visualRoot);
 
   const g = new Graphics();
   drawProjectedIsoShadow(g, 32, 16, 11);
@@ -454,7 +458,7 @@ export function buildDevOpsDeskSprite(params: {
     });
   }
 
-  container.addChild(g);
+  visualRoot.addChild(g);
 
   const pill = createPillBadge({
     text: 'DEVOPS DESK',
@@ -462,9 +466,30 @@ export function buildDevOpsDeskSprite(params: {
     borderColor: PALETTE.compute,
   });
   pill.position.set(0, 24);
-  container.addChild(pill);
+  visualRoot.addChild(pill);
 
-  return container;
+  return {
+    kind: 'desk',
+    entityKey: 'devops_desk',
+    hardwareInstanceId: null,
+    gx,
+    gy,
+    zIndex: gx + gy,
+    container,
+    visualRoot,
+    hitBox: {
+      x: pos.x - 42,
+      y: pos.y - 46,
+      w: 84,
+      h: 82,
+    },
+    packetAnchor: { x: pos.x, y: pos.y - 24 },
+    fxOrigin: { x: pos.x, y: pos.y - 48 },
+    isOperational: true,
+    loadRatio: 0,
+    hasIncident: false,
+    incidentKind: null,
+  };
 }
 
 /**

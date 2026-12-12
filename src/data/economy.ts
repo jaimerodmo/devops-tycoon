@@ -3,6 +3,7 @@ import type {
   ComputeResourceConfig,
   EconomyConfig,
   InitialHardwarePlacement,
+  MaintenanceConfig,
   SimulationConfig,
   SlaConfig,
   ThermalConfig,
@@ -244,4 +245,32 @@ export const COMPUTE_RESOURCE_CONFIG: ComputeResourceConfig = {
   error503LogMultiplier: 3.0,
   diskWarningThresholdRatio: 0.85,
   diskFullThresholdRatio: 1.0,
+} as const;
+
+/**
+ * Tactical basic maintenance parameters executed via smart canvas tap or Node inspector.
+ * Every equipment type has a short per-unit cooldown (5 ticks) to prevent spam while
+ * rewarding active hands-on DevOps operations.
+ */
+export const MAINTENANCE_CONFIG: MaintenanceConfig = {
+  computeCooldownTicks: 5,
+  computeEfficiencyBonusRatio: 0.12,
+  computeBoostDurationTicks: 12,
+  computeBurnoutCost: 2,
+  coolingCooldownTicks: 5,
+  coolingTempDropC: 4.0,
+  coolingBonusRatio: 0.35,
+  coolingBoostDurationTicks: 15,
+  coolingBurnoutCost: 2,
+  networkCooldownTicks: 5,
+  networkCapacityBonusRatio: 0.2,
+  networkSpikeDampingRatio: 0.25,
+  networkBoostDurationTicks: 15,
+  networkBurnoutCost: 2,
+  powerCooldownTicks: 5,
+  powerDrawReductionRatio: 0.1,
+  powerBoostDurationTicks: 15,
+  powerBurnoutCost: 2,
+  deskRestCooldownTicks: 5,
+  deskRestBurnoutReduction: 10,
 } as const;

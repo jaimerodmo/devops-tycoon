@@ -6,7 +6,7 @@ import {
   createInitialState,
   stepTick,
 } from './engine/index.ts';
-import type { GameAction, GameState } from './engine/index.ts';
+import type { GameAction, GameState, SmartTapTarget } from './engine/index.ts';
 import { HudOverlay } from './ui/HudOverlay.tsx';
 
 export function App() {
@@ -40,6 +40,12 @@ export function App() {
     setGameState((prev) => applyAction(prev, action));
   }, []);
 
+  const handleSmartMaintain = useCallback((target: SmartTapTarget) => {
+    setGameState((prev) =>
+      applyAction(prev, { type: 'SMART_MAINTAIN', target }),
+    );
+  }, []);
+
   const handleReset = useCallback(() => {
     const fresh = createInitialState();
     setGameState(fresh);
@@ -61,6 +67,7 @@ export function App() {
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
         onSelectHardware={setSelectedHardwareId}
+        onSmartMaintain={handleSmartMaintain}
       />
       <HudOverlay
         gameState={gameState}

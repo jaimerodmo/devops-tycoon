@@ -1,6 +1,7 @@
 import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
+  MAINTENANCE_CONFIG,
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type { ThermalBand } from '../data/index.ts';
@@ -62,8 +63,14 @@ export function simulateThermalStep(params: {
 
     if (spec.category === 'cooling') {
       if (isHardwareOperational(unit.status)) {
+        const boostMultiplier =
+          unit.maintenanceBoostRemainingTicks > 0
+            ? 1 + MAINTENANCE_CONFIG.coolingBonusRatio
+            : 1.0;
         activeCoolingUnits +=
-          spec.coolingCapacityUnits * modifiers.coolingCapacityMultiplier;
+          spec.coolingCapacityUnits *
+          modifiers.coolingCapacityMultiplier *
+          boostMultiplier;
       }
       continue;
     }

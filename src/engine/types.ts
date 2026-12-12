@@ -70,6 +70,8 @@ export interface HardwareInstance {
   readonly rebootRemainingTicks: number;
   readonly diskWarningLogged: boolean;
   readonly ramWarningLogged: boolean;
+  readonly maintenanceCooldownRemaining: number;
+  readonly maintenanceBoostRemainingTicks: number;
 }
 
 /**
@@ -133,6 +135,7 @@ export interface EngineerState {
   readonly lastManualActionTick: number | null;
   readonly lockoutRemainingTicks: number;
   readonly microBreakCooldownRemaining: number;
+  readonly deskRestCooldownRemaining: number;
   readonly activeTask: EngineerTask | null;
 }
 
@@ -254,6 +257,30 @@ export interface LogEntry {
 }
 
 /**
+ * Visual tone for floating canvas maintenance / resolution feedback events.
+ */
+export type FeedbackTone = 'success' | 'info' | 'cooling' | 'warning';
+
+/**
+ * Target of an interactive canvas tap in the isometric CPD.
+ */
+export type SmartTapTarget =
+  | { readonly kind: 'hardware'; readonly instanceId: string }
+  | { readonly kind: 'desk' };
+
+/**
+ * Structured, JSON-serializable effect feedback emitted when maintenance or an incident fix completes.
+ */
+export interface MaintenanceFeedback {
+  readonly id: number;
+  readonly tick: number;
+  readonly targetKind: 'hardware' | 'desk' | 'room';
+  readonly targetHardwareId: string | null;
+  readonly text: string;
+  readonly tone: FeedbackTone;
+}
+
+/**
  * Outcome metadata for the most recent applyAction call.
  */
 export interface ActionResult {
@@ -277,6 +304,7 @@ export interface GameState {
   readonly nextEntitySeq: number;
   readonly nextLogId: number;
   readonly maxLogEntries: number;
+  readonly nextFeedbackId: number;
   readonly hardware: readonly HardwareInstance[];
   readonly pendingDeliveries: readonly PendingDelivery[];
   readonly activeIncidents: readonly ActiveIncident[];
@@ -289,6 +317,7 @@ export interface GameState {
   readonly research: ResearchState;
   readonly era2Progress: Era2ProgressState;
   readonly logs: readonly LogEntry[];
+  readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly lastActionResult: ActionResult | null;
 }
 
@@ -331,6 +360,9 @@ export type GameAction =
   | { readonly type: 'RESOLVE_INCIDENT'; readonly incidentInstanceId: string }
   | { readonly type: 'REBOOT_SERVER'; readonly instanceId: string }
   | { readonly type: 'CLEAN_LOGS'; readonly instanceId: string }
+  | { readonly type: 'MAINTAIN_HARDWARE'; readonly instanceId: string }
+  | { readonly type: 'DESK_QUICK_REST' }
+  | { readonly type: 'SMART_MAINTAIN'; readonly target: SmartTapTarget }
   | { readonly type: 'TAKE_MICRO_BREAK' }
   | { readonly type: 'START_RESEARCH'; readonly techId: TechId }
   | { readonly type: 'ENABLE_RATE_LIMIT' }

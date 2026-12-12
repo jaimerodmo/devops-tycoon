@@ -26,7 +26,7 @@ export interface IsoEngineerUpdateParams {
 }
 
 const WALK_TILES_PER_SEC = 1.65;
-const SPRINT_TILES_PER_SEC = 4.6;
+const SPRINT_TILES_PER_SEC = 5.4;
 const WAYPOINT_EPSILON = 0.06;
 
 /**
@@ -67,11 +67,12 @@ export class DevOpsEngineerSprite {
   private patrolIndex = 0;
   private patrolPauseRemaining = 0.9;
 
-  // Interactive tap-to-repair command state
+  // Interactive tap-to-maintain command state
   private tapCommand: {
     readonly standTile: GridPoint;
     readonly faceTile: GridPoint;
-    readonly tool: 'wrench' | 'laptop';
+    readonly tool: EngineerTool;
+    readonly onWorkComplete?: () => void;
     workRemaining: number;
     arrived: boolean;
   } | null = null;
@@ -302,19 +303,21 @@ export class DevOpsEngineerSprite {
 
   /**
    * Sends the DevOps engineer sprinting along isometric aisles to the adjacent tile
-   * of a tapped machine to perform a quick repair animation with sparks & green checkmark.
+   * of a tapped machine or desk, then invokes onWorkComplete to dispatch the real engine action.
    */
   public commandRepairAt(
     standTile: GridPoint,
     faceTile: GridPoint,
-    tool: 'wrench' | 'laptop',
+    tool: EngineerTool,
     blockedTiles: ReadonlySet<string>,
-    workDurationSec = 1.45,
+    workDurationSec = 0.34,
+    onWorkComplete?: () => void,
   ): void {
     this.tapCommand = {
       standTile,
       faceTile,
       tool,
+      onWorkComplete,
       workRemaining: workDurationSec,
       arrived: false,
     };
@@ -428,7 +431,7 @@ export class DevOpsEngineerSprite {
       return;
     }
 
-    // 3. Priority 3: Player tapped a machine -> sprint, quick repair with sparks, green checkmark!
+    // 3. Priority 3: Player tapped a machine or desk -> sprint, work briefly, trigger real engine action!
     if (this.tapCommand !== null) {
       const cmd = this.tapCommand;
       if (!cmd.arrived) {
@@ -442,17 +445,23 @@ export class DevOpsEngineerSprite {
         if (reached) {
           cmd.arrived = true;
         }
-        this.repairBadge.visible = true;
+        this.repairBadge.visible = cmd.tool !== 'coffee';
       } else {
-        cmd.workRemaining -= animDt;
+        cmd.workRemaining -= dt;
         this.faceTowardsTile(cmd.faceTile);
         this.applyWorkingPose(cmd.tool, onEmitFx);
-        this.repairBadge.visible = true;
+        this.repairBadge.visible = cmd.tool !== 'coffee';
         if (cmd.workRemaining <= 0) {
-          onRepairComplete(cmd.faceTile);
+          const callback = cmd.onWorkComplete;
+          const faceTile = cmd.faceTile;
           this.tapCommand = null;
           this.activePath = [];
           this.pathGoalKey = '';
+          if (callback) {
+            callback();
+          } else {
+            onRepairComplete(faceTile);
+          }
         }
       }
       this.syncScreenTransform();

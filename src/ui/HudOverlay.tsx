@@ -240,6 +240,9 @@ export function HudOverlay({
                       {selectedUnit.effectiveRps.toFixed(1)} · RAM:{' '}
                       {Math.round(selectedUnit.ramUsedRatio * 100)}% · Disco:{' '}
                       {Math.round(selectedUnit.diskUsedRatio * 100)}%
+                      {selectedUnit.maintenanceBoostRemainingTicks > 0
+                        ? ` · Boost ${selectedUnit.maintenanceBoostRemainingTicks}t`
+                        : ''}
                     </span>
                   </div>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -256,7 +259,42 @@ export function HudOverlay({
                       >
                         Instalar
                       </button>
-                    ) : null}
+                    ) : (
+                      <button
+                        type="button"
+                        className="hud-btn hud-btn-active"
+                        disabled={
+                          selectedUnit.maintenanceCooldownRemaining > 0 &&
+                          !gameState.activeIncidents.some(
+                            (inc) =>
+                              inc.targetHardwareId === selectedUnit.id ||
+                              (selectedUnit.category === 'cooling' &&
+                                inc.incidentId === 'inc_overheating') ||
+                              (selectedUnit.category === 'network' &&
+                                inc.incidentId === 'inc_traffic_spike'),
+                          )
+                        }
+                        onClick={() =>
+                          onDispatch({
+                            type: 'SMART_MAINTAIN',
+                            target: {
+                              kind: 'hardware',
+                              instanceId: selectedUnit.id,
+                            },
+                          })
+                        }
+                      >
+                        {selectedUnit.maintenanceCooldownRemaining > 0
+                          ? `Mantenimiento (${selectedUnit.maintenanceCooldownRemaining}t)`
+                          : selectedUnit.category === 'cooling'
+                            ? 'Limpiar Filtros'
+                            : selectedUnit.category === 'network'
+                              ? 'Purgar Caché'
+                              : selectedUnit.category === 'power'
+                                ? 'Test UPS'
+                                : 'Mantener'}
+                      </button>
+                    )}
                     {selectedUnit.category === 'compute' ? (
                       <>
                         <button

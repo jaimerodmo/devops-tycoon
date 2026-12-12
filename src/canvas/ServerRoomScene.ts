@@ -1,7 +1,12 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import type { Application } from 'pixi.js';
 import { HARDWARE_BY_ID } from '../data/index.ts';
-import type { GameState } from '../engine/index.ts';
+import type {
+  FeedbackTone,
+  GameState,
+  MaintenanceFeedback,
+  SmartTapTarget,
+} from '../engine/index.ts';
 import { DevOpsEngineerSprite } from './DevOpsEngineerSprite.ts';
 import type { EngineerFxKind, EngineerTool } from './DevOpsEngineerSprite.ts';
 import {
@@ -73,11 +78,23 @@ interface FloatingCheckmark {
   maxLife: number;
 }
 
+interface FloatingTextSlot {
+  readonly container: Container;
+  readonly bg: Graphics;
+  readonly label: Text;
+  active: boolean;
+  baseX: number;
+  baseY: number;
+  life: number;
+  maxLife: number;
+}
+
 // Strict mobile GPU cap: 18 traffic + 14 FX = 32 total particles max
 const MAX_TRAFFIC_PARTICLES = 18;
 const MAX_FX_PARTICLES = 14;
 const HEAT_WAVE_COUNT = 4;
 const MAX_CHECKMARKS = 2;
+const MAX_FLOATING_TEXTS = 5;
 
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 1.85;
@@ -90,11 +107,13 @@ const POP_DURATION_SEC = 0.46;
  * Features an illuminated high-contrast diorama (light steel-blue raised floor, medium-light
  * metallic walls with top LED strips over a dark exterior), depth-sorted racks & engineer
  * (zIndex = gridX + gridY), pop squash-and-stretch spawn animations, fluid touch pan/pinch-zoom
- * without accidental taps, and strict <= 32 pooled particles with zero per-frame allocations.
+ * without accidental taps, smart tap maintenance dispatch with animated floating text,
+ * and strict <= 32 pooled particles with zero per-frame allocations.
  */
 export class ServerRoomScene {
   private readonly app: Application;
   private readonly onSelectHardware: (id: string | null) => void;
+  private readonly onSmartMaintain: (target: SmartTapTarget) => void;
 
   private readonly root = new Container();
   private readonly bgFill = new Graphics();
@@ -115,9 +134,11 @@ export class ServerRoomScene {
   private readonly fxParticles: FxParticle[] = [];
   private readonly heatWaves: Graphics[] = [];
   private readonly checkmarks: FloatingCheckmark[] = [];
+  private readonly floatingTexts: FloatingTextSlot[] = [];
 
   private readonly titleStyle: TextStyle;
   private readonly spriteStyles: SpriteTextStyles;
+  private readonly floatingTextStyle: TextStyle;
 
   private state: GameState | null = null;
   private selectedHardwareId: string | null = null;
@@ -141,6 +162,7 @@ export class ServerRoomScene {
   private isDraggingGesture = false;
 
   // Dynamic room entities & routing anchors
+  private deskHandle: IsoMachineHandle | null = null;
   private machineHandles: IsoMachineHandle[] = [];
   private machineById = new Map<string, IsoMachineHandle>();
   private blockedTiles = new Set<string>();
@@ -154,6 +176,10 @@ export class ServerRoomScene {
   private readonly knownEntityKeys = new Set<string>();
   private readonly spawnPopTimers = new Map<string, number>();
 
+  // Floating feedback deduplication across state updates
+  private hasInitializedFeedback = false;
+  private lastSeenFeedbackId = 0;
+
   private animClock = 0;
   private acEmitClock = 0;
   private smokeEmitClock = 0;
@@ -163,9 +189,11 @@ export class ServerRoomScene {
   constructor(
     app: Application,
     onSelectHardware: (id: string | null) => void,
+    onSmartMaintain: (target: SmartTapTarget) => void,
   ) {
     this.app = app;
     this.onSelectHardware = onSelectHardware;
+    this.onSmartMaintain = onSmartMaintain;
 
     this.titleStyle = new TextStyle({
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -173,6 +201,13 @@ export class ServerRoomScene {
       fontWeight: '700',
       fill: PALETTE.pillText,
       letterSpacing: 0.6,
+    });
+
+    this.floatingTextStyle = new TextStyle({
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: 11.5,
+      fontWeight: '800',
+      fill: PALETTE.pillText,
     });
 
     this.spriteStyles = {
@@ -303,6 +338,30 @@ export class ServerRoomScene {
         maxLife: 1.05,
       });
     }
+
+    // 5. Pre-allocated floating feedback text pills (zero per-frame allocations in handleTick)
+    for (let i = 0; i < MAX_FLOATING_TEXTS; i++) {
+      const container = new Container();
+      const bg = new Graphics();
+      const label = new Text({
+        text: '',
+        style: this.floatingTextStyle,
+      });
+      label.anchor.set(0.5, 0.5);
+      container.addChild(bg, label);
+      container.visible = false;
+      this.overlayLayer.addChild(container);
+      this.floatingTexts.push({
+        container,
+        bg,
+        label,
+        active: false,
+        baseX: 0,
+        baseY: 0,
+        life: 0,
+        maxLife: 1.85,
+      });
+    }
   }
 
   private nextPseudoRand(): number {
@@ -394,6 +453,92 @@ export class ServerRoomScene {
     slot.container.alpha = 1;
     slot.container.visible = true;
   };
+
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    tone: FeedbackTone,
+  ): void {
+    const slot =
+      this.floatingTexts.find((f) => !f.active) ??
+      this.floatingTexts.reduce((oldest, curr) =>
+        curr.life > oldest.life ? curr : oldest,
+      );
+    if (!slot) return;
+
+    const accentColor =
+      tone === 'success'
+        ? PALETTE.networkBright
+        : tone === 'cooling'
+          ? PALETTE.coolingCold
+          : tone === 'warning'
+            ? PALETTE.powerBright
+            : PALETTE.computeBright;
+
+    slot.label.text = text;
+    slot.label.tint = accentColor;
+    const width = Math.max(46, Math.ceil(slot.label.width) + 16);
+    const height = Math.max(20, Math.ceil(slot.label.height) + 8);
+    slot.bg.clear();
+    slot.bg
+      .roundRect(-width / 2, -height / 2, width, height, height / 2)
+      .fill({ color: PALETTE.pillBg, alpha: 0.95 })
+      .stroke({ color: accentColor, width: 2, alpha: 0.96 });
+
+    slot.active = true;
+    slot.baseX = x;
+    slot.baseY = y;
+    slot.life = 0;
+    slot.maxLife = tone === 'warning' ? 1.25 : 1.85;
+    slot.container.position.set(x, y);
+    slot.container.scale.set(0.45);
+    slot.container.alpha = 1;
+    slot.container.visible = true;
+  }
+
+  private processNewFeedback(state: GameState): void {
+    if (!this.hasInitializedFeedback) {
+      this.hasInitializedFeedback = true;
+      const latest = state.recentFeedback[state.recentFeedback.length - 1];
+      this.lastSeenFeedbackId = latest?.id ?? 0;
+      return;
+    }
+
+    for (const fb of state.recentFeedback) {
+      if (fb.id <= this.lastSeenFeedbackId) continue;
+      this.lastSeenFeedbackId = fb.id;
+      this.displayFeedbackOnCanvas(fb);
+    }
+  }
+
+  private displayFeedbackOnCanvas(fb: MaintenanceFeedback): void {
+    let anchorPos: Point2D;
+    let checkTile: GridPoint | null = null;
+
+    if (fb.targetKind === 'desk') {
+      anchorPos = isoToScreen(DESK_TILE.gx, DESK_TILE.gy, 66);
+      checkTile = DESK_TILE;
+    } else if (fb.targetKind === 'hardware' && fb.targetHardwareId !== null) {
+      const handle = this.machineById.get(fb.targetHardwareId);
+      if (handle) {
+        anchorPos = {
+          x: handle.fxOrigin.x,
+          y: handle.fxOrigin.y - 16,
+        };
+        checkTile = { gx: handle.gx, gy: handle.gy };
+      } else {
+        anchorPos = isoToScreen(3.5, 3, 72);
+      }
+    } else {
+      anchorPos = isoToScreen(3.5, 3, 78);
+    }
+
+    this.spawnFloatingText(anchorPos.x, anchorPos.y, fb.text, fb.tone);
+    if (fb.tone !== 'warning' && checkTile !== null) {
+      this.triggerRepairCheckmark(checkTile);
+    }
+  }
 
   // ===========================================================================
   // Touch / Mouse Camera Controls (Pan + Pinch-to-Zoom + Wheel + Tap Precision)
@@ -626,16 +771,29 @@ export class ServerRoomScene {
 
   /**
    * Accurate camera-aware hit test guaranteeing >= 44x44 CSS px touch targets
-   * and selecting the front-most machine by depth-sorted zIndex.
+   * across both hardware units and the DevOps Desk, selecting the front-most entity by zIndex
+   * and sending the DevOps engineer to execute real smart maintenance upon arrival.
    */
   private handleCanvasTap(screenX: number, screenY: number): void {
+    const state = this.state;
+    if (!state) return;
+
     const worldX = (screenX - this.camX) / this.camZoom;
     const worldY = (screenY - this.camY) / this.camZoom;
     const minWorldTarget = MIN_SCREEN_TOUCH_PX / Math.max(MIN_ZOOM, this.camZoom);
 
-    let bestMatch: IsoMachineHandle | null = null;
+    const candidates: IsoMachineHandle[] = [];
+    if (this.deskHandle) {
+      candidates.push(this.deskHandle);
+    }
     for (const handle of this.machineHandles) {
-      if (handle.hardwareInstanceId === null) continue;
+      if (handle.hardwareInstanceId !== null) {
+        candidates.push(handle);
+      }
+    }
+
+    let bestMatch: IsoMachineHandle | null = null;
+    for (const handle of candidates) {
       const hb = handle.hitBox;
       const padX = Math.max(0, (minWorldTarget - hb.w) / 2);
       const padY = Math.max(0, (minWorldTarget - hb.h) / 2);
@@ -650,32 +808,142 @@ export class ServerRoomScene {
       }
     }
 
-    if (!bestMatch || !bestMatch.hardwareInstanceId) return;
+    if (!bestMatch) return;
 
-    this.onSelectHardware(bestMatch.hardwareInstanceId);
+    // Keep hardware node selection always up-to-date so the "Nodo" panel shows its details
+    if (bestMatch.hardwareInstanceId !== null) {
+      this.onSelectHardware(bestMatch.hardwareInstanceId);
+    }
+
+    if (state.status === 'game_over' || state.status === 'era_2_unlocked') {
+      return;
+    }
+
+    const target: SmartTapTarget =
+      bestMatch.kind === 'desk' || bestMatch.hardwareInstanceId === null
+        ? { kind: 'desk' }
+        : { kind: 'hardware', instanceId: bestMatch.hardwareInstanceId };
+
+    const floatAnchor: Point2D = {
+      x: bestMatch.fxOrigin.x,
+      y: bestMatch.fxOrigin.y - 16,
+    };
+
+    // Fast visual feedback if engineer is currently locked out or busy on another task
+    if (state.engineer.lockoutRemainingTicks > 0) {
+      this.onSmartMaintain(target);
+      this.spawnFloatingText(
+        floatAnchor.x,
+        floatAnchor.y,
+        `Burnout (${state.engineer.lockoutRemainingTicks}t)`,
+        'warning',
+      );
+      return;
+    }
+    if (state.engineer.activeTask !== null) {
+      this.onSmartMaintain(target);
+      this.spawnFloatingText(
+        floatAnchor.x,
+        floatAnchor.y,
+        'DevOps ocupado',
+        'warning',
+      );
+      return;
+    }
+
+    if (target.kind === 'desk') {
+      if (state.engineer.deskRestCooldownRemaining > 0) {
+        this.onSmartMaintain(target);
+        this.spawnFloatingText(
+          floatAnchor.x,
+          floatAnchor.y,
+          `Cooldown ${state.engineer.deskRestCooldownRemaining}t`,
+          'warning',
+        );
+        return;
+      }
+      this.engineerSprite.commandRepairAt(
+        DESK_STAND_TILE,
+        DESK_TILE,
+        'coffee',
+        this.blockedTiles,
+        0.34,
+        () => this.onSmartMaintain(target),
+      );
+      return;
+    }
+
+    const unit = state.hardware.find((u) => u.id === target.instanceId);
+    if (!unit) return;
+
+    const hasDirectIncident = state.activeIncidents.some(
+      (inc) => inc.targetHardwareId === unit.id,
+    );
+    const hasCoolingIncident =
+      unit.category === 'cooling' &&
+      state.activeIncidents.some((inc) => inc.incidentId === 'inc_overheating');
+    const hasNetworkIncident =
+      unit.category === 'network' &&
+      state.traffic.rateLimitRemainingTicks === 0 &&
+      state.activeIncidents.some(
+        (inc) => inc.incidentId === 'inc_traffic_spike',
+      );
+    const hasPriorityIncident =
+      hasDirectIncident || hasCoolingIncident || hasNetworkIncident;
+    const isAwaitingInstall = unit.status === 'AWAITING_INSTALL';
+
+    // If no incident/install and equipment is cooling down, show cooldown pill immediately
+    if (
+      !hasPriorityIncident &&
+      !isAwaitingInstall &&
+      unit.maintenanceCooldownRemaining > 0
+    ) {
+      this.onSmartMaintain(target);
+      this.spawnFloatingText(
+        floatAnchor.x,
+        floatAnchor.y,
+        `Cooldown ${unit.maintenanceCooldownRemaining}t`,
+        'warning',
+      );
+      return;
+    }
+
+    // If offline manually / rebooting / broken without active incident, dispatch immediately for clear reason toast
+    if (
+      !hasPriorityIncident &&
+      !isAwaitingInstall &&
+      unit.status !== 'ONLINE' &&
+      unit.status !== 'DEGRADED' &&
+      unit.status !== 'THERMAL_THROTTLED'
+    ) {
+      this.onSmartMaintain(target);
+      return;
+    }
 
     const standTile = findAdjacentWalkableTile(
       bestMatch.gx,
       bestMatch.gy,
       this.blockedTiles,
     );
-    const unit = this.state?.hardware.find(
-      (u) => u.id === bestMatch.hardwareInstanceId,
-    );
-    const needsWrench =
-      bestMatch.hasIncident ||
-      unit?.status === 'AWAITING_INSTALL' ||
-      unit?.status === 'OFFLINE_BROKEN' ||
-      unit?.status === 'NETWORK_ISOLATED' ||
-      unit?.status === 'THERMAL_THROTTLED' ||
-      unit?.status === 'THERMAL_SHUTDOWN';
+    const tool: EngineerTool =
+      hasPriorityIncident ||
+      isAwaitingInstall ||
+      unit.category === 'cooling' ||
+      unit.category === 'power'
+        ? 'wrench'
+        : 'laptop';
+
+    // Priority 1 incident/install dispatches right on arrival so the timed task runs seamlessly at the machine;
+    // Priority 2 basic maintenance plays a crisp 0.34s work burst before applying the real engine effect.
+    const workDuration = hasPriorityIncident || isAwaitingInstall ? 0.06 : 0.34;
 
     this.engineerSprite.commandRepairAt(
       standTile,
       { gx: bestMatch.gx, gy: bestMatch.gy },
-      needsWrench ? 'wrench' : 'laptop',
+      tool,
       this.blockedTiles,
-      1.4,
+      workDuration,
+      () => this.onSmartMaintain(target),
     );
   }
 
@@ -696,6 +964,7 @@ export class ServerRoomScene {
     this.state = state;
     this.selectedHardwareId = selectedHardwareId;
     this.redrawAll();
+    this.processNewFeedback(state);
   }
 
   private redrawAll(): void {
@@ -1056,13 +1325,13 @@ export class ServerRoomScene {
 
     // 1. Always render starter DevOps Desk at DESK_TILE (1, 6) with environmental progress details
     const installedCount = state?.hardware.length ?? 0;
-    const deskSprite = buildDevOpsDeskSprite({
+    this.deskHandle = buildDevOpsDeskSprite({
       gx: DESK_TILE.gx,
       gy: DESK_TILE.gy,
       installedCount,
       styles: this.spriteStyles,
     });
-    this.sortableLayer.addChild(deskSprite);
+    this.sortableLayer.addChild(this.deskHandle.container);
     this.blockedTiles.add(tileKey(DESK_TILE.gx, DESK_TILE.gy));
 
     if (!state) return;
@@ -1739,6 +2008,29 @@ export class ServerRoomScene {
       c.container.scale.set(popScale);
       c.container.position.set(c.baseX, c.baseY - u * 26);
       c.container.alpha = u > 0.65 ? Math.max(0, 1 - (u - 0.65) / 0.35) : 1;
+    }
+
+    // 5b. Advance Pooled Floating Maintenance Feedback Texts (zero allocations!)
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const f = this.floatingTexts[i];
+      if (!f.active) continue;
+      f.life += dt;
+      if (f.life >= f.maxLife) {
+        f.active = false;
+        f.container.visible = false;
+        continue;
+      }
+      const u = f.life / f.maxLife;
+      const popScale =
+        u < 0.14
+          ? 0.45 + (u / 0.14) * 0.67
+          : u < 0.26
+            ? 1.12 - ((u - 0.14) / 0.12) * 0.12
+            : 1.0;
+      const easeOutLift = 1 - (1 - u) * (1 - u);
+      f.container.scale.set(popScale);
+      f.container.position.set(f.baseX, f.baseY - easeOutLift * 38);
+      f.container.alpha = u > 0.68 ? Math.max(0, 1 - (u - 0.68) / 0.32) : 1;
     }
 
     // 6. Thermal shimmer waves when room >= 36°C
