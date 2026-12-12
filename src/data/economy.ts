@@ -3,7 +3,10 @@ import type {
   ComputeResourceConfig,
   EconomyConfig,
   InitialHardwarePlacement,
+  InitialRackSetup,
   MaintenanceConfig,
+  PowerGridConfig,
+  RackArchitectureConfig,
   SimulationConfig,
   SlaConfig,
   ThermalConfig,
@@ -30,7 +33,33 @@ export const SIMULATION_CONFIG: SimulationConfig = {
 } as const;
 
 /**
- * Starting physical inventory installed and powered on at tick 0.
+ * Era 1 modular 4U rack cabinet architecture.
+ * Players place 4U cabinets on CPD floor slots and mount 1U/2U servers, switches, and UPS units inside them.
+ */
+export const RACK_ARCHITECTURE_CONFIG: RackArchitectureConfig = {
+  defaultCabinetId: 'hw_rack_cabinet_4u',
+  cabinetCapacityU: 4,
+  initialCabinetsInstalled: 1,
+  maxCabinetsEra1: 4,
+  mountableCategories: ['compute', 'network', 'power'] as const,
+} as const;
+
+/**
+ * Target starting rack setup for the 4U cabinet system at tick 0:
+ * 1x 4U Rack Cabinet (4U capacity) housing 1x 1U Server (1U, 80 RPS) + 1x Basic Switch (1U, 120 RPS),
+ * leaving 2U free inside Cabinet #1 for immediate expansion while starting cashflow-positive and thermally optimal.
+ */
+export const ERA1_RACK_INITIAL_SETUP: InitialRackSetup = {
+  cabinets: [{ cabinetId: 'hw_rack_cabinet_4u', quantity: 1 }] as const,
+  mountedHardware: [
+    { hardwareId: 'hw_rack_1u', quantity: 1 },
+    { hardwareId: 'hw_switch_basic', quantity: 1 },
+  ] as const,
+} as const;
+
+/**
+ * Legacy starting physical inventory kept for current headless engine compatibility until
+ * 03-engine-dev migrates createInitialState to ERA1_RACK_INITIAL_SETUP.
  * Fits within initialRackUnits (5U / 12U) and initialMaxPowerWatts (325 W / 3000 W).
  */
 export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
@@ -53,6 +82,20 @@ export const ECONOMY_CONFIG: EconomyConfig = {
   salvageRefundRate: 0.4,
   overdraftLimit: -500,
   bankruptcyGraceTicks: 30,
+} as const;
+
+/**
+ * Era 1 electrical power grid limits, tariff, overload penalties, and UPS integration.
+ */
+export const POWER_CONFIG: PowerGridConfig = {
+  electricityCostPerKwTick: ECONOMY_CONFIG.electricityCostPerKwTick,
+  baseGridLimitWatts: SIMULATION_CONFIG.initialMaxPowerWatts,
+  upgradedGridLimitWatts: SIMULATION_CONFIG.upgradedMaxPowerWatts,
+  warningLoadRatio: 0.85,
+  overloadThresholdRatio: 1.0,
+  overloadTariffMultiplier: 1.5,
+  overloadPsuFailureMultiplier: 2.5,
+  upsPeakShavingEnabled: true,
 } as const;
 
 /**
