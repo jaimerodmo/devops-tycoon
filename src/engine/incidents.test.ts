@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { INCIDENTS_BY_ID } from '../data/index.ts';
+import {
+  HARDWARE_BY_ID,
+  INCIDENTS_BY_ID,
+  RACK_CABINETS_BY_ID,
+} from '../data/index.ts';
 import { applyAction, createInitialState, stepTick } from './index.ts';
 import type { GameState } from './index.ts';
 
@@ -9,12 +13,14 @@ const ALWAYS_RNG = () => 0.0;
 describe('Era 1 realistic incident triggering, resolution, and automation', () => {
   it('triggers inc_disk_full_logs deterministically at 100% disk and resolves via RESOLVE_INCIDENT', () => {
     let state = createInitialState();
-    const tower = state.hardware.find((h) => h.category === 'compute')!;
+    const server = state.hardware.find((h) => h.category === 'compute')!;
+    const spec = HARDWARE_BY_ID[server.hardwareId];
+    const diskGb = spec.specs.kind === 'compute' ? spec.specs.diskGb : 500;
     state = {
       ...state,
       hardware: state.hardware.map((u) =>
-        u.id === tower.id
-          ? { ...u, diskUsedGb: 119.99, diskUsedRatio: 119.99 / 120 }
+        u.id === server.id
+          ? { ...u, diskUsedGb: diskGb - 0.01, diskUsedRatio: (diskGb - 0.01) / diskGb }
           : u,
       ),
     };
@@ -24,7 +30,7 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
       (i) => i.incidentId === 'inc_disk_full_logs',
     );
     expect(inc).toBeDefined();
-    expect(state.hardware.find((h) => h.id === tower.id)?.status).toBe(
+    expect(state.hardware.find((h) => h.id === server.id)?.status).toBe(
       'DISK_FULL',
     );
 
@@ -38,6 +44,7 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
       incidentInstanceId: inc!.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
+
     for (
       let i = 0;
       i < INCIDENTS_BY_ID.inc_disk_full_logs.resolution.durationTicks;
@@ -47,14 +54,14 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
     }
 
     expect(state.activeIncidents.length).toBe(0);
-    const recovered = state.hardware.find((h) => h.id === tower.id)!;
+    const recovered = state.hardware.find((h) => h.id === server.id)!;
     expect(recovered.status).toBe('ONLINE');
     expect(recovered.diskUsedRatio).toBeLessThan(0.5);
   });
 
   it('triggers inc_psu_burnout, respects UPS mitigation, and repairs with spare parts cost', () => {
     const base = createInitialState({ initialBudget: 1000 });
-    const tower = base.hardware.find((h) => h.category === 'compute')!;
+    const server = base.hardware.find((h) => h.category === 'compute')!;
 
     // Trigger PSU burnout at tick 60 with ALWAYS_RNG
     let state = stepTick({ ...base, tick: 60 }, ALWAYS_RNG);
@@ -62,11 +69,14 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
       (i) => i.incidentId === 'inc_psu_burnout',
     );
     expect(psuInc).toBeDefined();
-    expect(state.hardware.find((h) => h.id === tower.id)?.status).toBe(
+    expect(state.hardware.find((h) => h.id === server.id)?.status).toBe(
       'OFFLINE_BROKEN',
     );
-    // Broken PSU draws 0 watts
-    expect(state.room.currentPowerWatts).toBe(45);
+    // Broken PSU draws 0 watts; remaining draw is starter switch (45W) + 4U cabinet PDU/fans (25W)
+    expect(state.room.currentPowerWatts).toBe(
+      HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
+        RACK_CABINETS_BY_ID.hw_rack_cabinet_4u.powerDrawWatts,
+    );
 
     const moneyBefore = state.money;
     state = applyAction(state, {
@@ -86,7 +96,7 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
     ) {
       state = stepTick(state, NEVER_RNG);
     }
-    expect(state.hardware.find((h) => h.id === tower.id)?.status).toBe('ONLINE');
+    expect(state.hardware.find((h) => h.id === server.id)?.status).toBe('ONLINE');
     expect(
       state.activeIncidents.some((i) => i.incidentId === 'inc_psu_burnout'),
     ).toBe(false);

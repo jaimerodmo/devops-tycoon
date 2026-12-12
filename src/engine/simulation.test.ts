@@ -73,6 +73,17 @@ function assertStateInvariants(state: GameState): void {
   );
   expect(state.room.usedRackUnits).toBeGreaterThanOrEqual(0);
   expect(state.room.usedRackUnits).toBeLessThanOrEqual(state.room.maxRackUnits);
+  expect(state.totalPowerWatts).toBeCloseTo(state.room.currentPowerWatts, 6);
+  expect(state.maxPowerWatts).toBe(state.room.maxPowerWatts);
+  expect(state.energyCostPerTick).toBeCloseTo(
+    state.economy.lastTickElectricity,
+    6,
+  );
+  for (const rack of state.racks) {
+    expect(rack.usedU).toBeGreaterThanOrEqual(0);
+    expect(rack.usedU).toBeLessThanOrEqual(rack.totalU);
+    expect(rack.usedU + rack.freeU).toBe(rack.totalU);
+  }
   expect(state.room.currentPowerWatts).toBeGreaterThanOrEqual(0);
   expect(state.room.currentPowerWatts).toBeLessThanOrEqual(
     state.room.maxPowerWatts + 1e-6,
@@ -98,7 +109,8 @@ function assertStateInvariants(state: GameState): void {
 
 /**
  * Simple headless Era 1 bot that plays DevOps Tycoon strictly via applyAction():
- * - Installs delivered hardware and retires obsolete Tower/Basic Switch when upgrading
+ * - Buys 4U rack cabinets whenever free U space is needed before ordering rack-mounted servers
+ * - Installs delivered hardware and retires obsolete Basic Switch when upgrading
  * - Resolves incidents by priority and takes micro-breaks before burning out
  * - Purchases compute, Gigabit networking, A/C cooling, and UPS ahead of demand
  * - Researches the Era 1 tech tree and launches the Era 2 Capstone when milestones are met
@@ -122,8 +134,22 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
     s.pendingDeliveries.filter((d) => d.hardwareId === id).length;
 
   const tryBuy = (s: GameState, id: HardwareId): GameState => {
-    const next = applyAction(s, { type: 'BUY_HARDWARE', hardwareId: id });
-    return next.lastActionResult?.accepted ? next : s;
+    const item = HARDWARE_BY_ID[id];
+    let current = s;
+    // Purchase a 4U rack cabinet first if this rack-mounted equipment has no free bay
+    if (
+      item.mountType === 'rack' &&
+      !current.racks.some((rack) => rack.freeU >= item.rackUnits)
+    ) {
+      const withRack = applyAction(current, { type: 'BUY_RACK_CABINET' });
+      if (withRack.lastActionResult?.accepted) {
+        current = withRack;
+      } else {
+        return s;
+      }
+    }
+    const next = applyAction(current, { type: 'BUY_HARDWARE', hardwareId: id });
+    return next.lastActionResult?.accepted ? next : current;
   };
 
   for (let i = 0; i < maxTicks && state.status === 'running'; i++) {
@@ -405,6 +431,7 @@ describe('Full Headless Era 1 Simulation (Bot Progression & Serialization)', () 
     );
     expect(finalState.tick).toBeLessThanOrEqual(1800);
     expect(finalState.money).toBeGreaterThan(0);
+    expect(finalState.racks.length).toBeGreaterThanOrEqual(2);
     expect(finalState.logs.length).toBeGreaterThan(10);
     expect(finalState.logs.length).toBeLessThanOrEqual(finalState.maxLogEntries);
 

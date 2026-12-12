@@ -121,13 +121,12 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     };
 
     const next = stepTick(swappedState, NEUTRAL_RNG);
-    const tower = next.hardware.find((h) => h.category === 'compute')!;
+    const starter = next.hardware.find((h) => h.category === 'compute')!;
+    const starterSpec = HARDWARE_BY_ID[starter.hardwareId];
     const nominal =
-      HARDWARE_BY_ID.hw_tower_recycled.specs.kind === 'compute'
-        ? HARDWARE_BY_ID.hw_tower_recycled.specs.nominalRps
-        : 25;
+      starterSpec.specs.kind === 'compute' ? starterSpec.specs.nominalRps : 80;
 
-    expect(tower.effectiveRps).toBeCloseTo(
+    expect(starter.effectiveRps).toBeCloseTo(
       nominal * COMPUTE_RESOURCE_CONFIG.ramSwapThroughputMultiplier,
       6,
     );
@@ -150,21 +149,30 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
         ...state.research,
         completedTechIds: ['tech_bash_logrotate' as const],
       },
-      hardware: state.hardware.map((u) =>
-        u.category === 'compute'
-          ? {
-              ...u,
-              diskUsedGb: 120 * 0.799,
-              diskUsedRatio: 0.799,
-            }
-          : u,
-      ),
+      hardware: state.hardware.map((u) => {
+        if (u.category !== 'compute') return u;
+        const unitSpec = HARDWARE_BY_ID[u.hardwareId];
+        const diskGb =
+          unitSpec.specs.kind === 'compute' ? unitSpec.specs.diskGb : 500;
+        return {
+          ...u,
+          diskUsedGb: diskGb * 0.7999,
+          diskUsedRatio: 0.7999,
+        };
+      }),
     };
 
     const rotated = stepTick(nearFullWithLogrotate, NEUTRAL_RNG);
-    const tower = rotated.hardware.find((h) => h.category === 'compute')!;
-    expect(tower.effectiveRps).toBeCloseTo(25 * 0.98, 6);
-    expect(tower.diskUsedRatio).toBeCloseTo(0.25, 6);
+    const starter = rotated.hardware.find((h) => h.category === 'compute')!;
+    const starterSpec = HARDWARE_BY_ID[starter.hardwareId];
+    const nominal =
+      starterSpec.specs.kind === 'compute' ? starterSpec.specs.nominalRps : 80;
+    const baseDiskRatio =
+      starterSpec.specs.kind === 'compute'
+        ? starterSpec.specs.baseDiskUsedRatio
+        : 0.2;
+    expect(starter.effectiveRps).toBeCloseTo(nominal * 0.98, 6);
+    expect(starter.diskUsedRatio).toBeCloseTo(baseDiskRatio, 6);
     expect(
       rotated.activeIncidents.some(
         (inc) => inc.incidentId === 'inc_disk_full_logs',

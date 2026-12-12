@@ -2,31 +2,55 @@ import { describe, expect, it } from 'vitest';
 import {
   ECONOMY_CONFIG,
   HARDWARE_BY_ID,
-  SIMULATION_CONFIG,
+  POWER_CONFIG,
+  RACK_CABINETS_BY_ID,
 } from '../data/index.ts';
 import { applyAction, createInitialState, stepTick } from './index.ts';
+import type { GameState } from './index.ts';
 
 const QUIET_RNG = () => 0.9999;
 
-describe('Hardware purchase, delivery, installation & decommissioning', () => {
-  it('initializes with starter inventory fitting rack and electrical limits', () => {
+describe('Hardware purchase, 4U rack cabinets, delivery, installation & decommissioning', () => {
+  it('initializes with 1x 4U rack cabinet, 1x 1U server, and 1x basic switch fitting room limits', () => {
     const state = createInitialState();
 
     expect(state.tick).toBe(0);
     expect(state.money).toBe(ECONOMY_CONFIG.initialBudget);
+    expect(state.racks.length).toBe(1);
+    expect(state.racks[0].totalU).toBe(4);
+    expect(state.racks[0].usedU).toBe(2);
+    expect(state.racks[0].freeU).toBe(2);
+    expect(state.racks[0].installedHardwareIds.length).toBe(2);
+
     expect(state.hardware.length).toBe(2);
-    expect(state.hardware.some((h) => h.hardwareId === 'hw_tower_recycled')).toBe(
-      true,
+    const starterServer = state.hardware.find(
+      (h) => h.hardwareId === 'hw_rack_1u',
     );
-    expect(state.hardware.some((h) => h.hardwareId === 'hw_switch_basic')).toBe(
-      true,
+    const starterSwitch = state.hardware.find(
+      (h) => h.hardwareId === 'hw_switch_basic',
     );
-    expect(state.room.usedRackUnits).toBe(5);
-    expect(state.room.maxRackUnits).toBe(SIMULATION_CONFIG.initialRackUnits);
-    expect(state.room.currentPowerWatts).toBe(325);
+    expect(starterServer).toBeDefined();
+    expect(starterSwitch).toBeDefined();
+    expect(starterServer!.rackId).toBe(state.racks[0].id);
+    expect(starterSwitch!.rackId).toBe(state.racks[0].id);
+
+    expect(state.room.usedRackUnits).toBe(2);
+    expect(state.room.maxRackUnits).toBe(4);
+    // At t=0 cpuLoadRatio=0 -> idle 1U (190W) + switch (45W) + 4U cabinet (25W) = 260W
+    expect(state.room.currentPowerWatts).toBe(
+      HARDWARE_BY_ID.hw_rack_1u.idlePowerDrawWatts +
+        HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
+        RACK_CABINETS_BY_ID.hw_rack_cabinet_4u.powerDrawWatts,
+    );
+    expect(state.totalPowerWatts).toBe(state.room.currentPowerWatts);
+    expect(state.maxPowerWatts).toBe(state.room.maxPowerWatts);
+    expect(state.energyCostPerTick).toBeCloseTo(
+      (state.totalPowerWatts / 1000) * POWER_CONFIG.electricityCostPerKwTick,
+      6,
+    );
   });
 
-  it('orders hardware, counts down deliveryTicks, arrives as AWAITING_INSTALL, and installs online', () => {
+  it('orders hardware into a 4U cabinet, counts down deliveryTicks, arrives as AWAITING_INSTALL, and installs online', () => {
     let state = createInitialState();
     const rack1u = HARDWARE_BY_ID.hw_rack_1u;
 
@@ -39,6 +63,9 @@ describe('Hardware purchase, delivery, installation & decommissioning', () => {
     expect(state.money).toBe(ECONOMY_CONFIG.initialBudget - rack1u.purchaseCost);
     expect(state.pendingDeliveries.length).toBe(1);
     expect(state.pendingDeliveries[0].remainingTicks).toBe(rack1u.deliveryTicks);
+    expect(state.pendingDeliveries[0].targetRackId).toBe(state.racks[0].id);
+    expect(state.racks[0].usedU).toBe(3);
+    expect(state.racks[0].freeU).toBe(1);
 
     // Step until 1 tick before arrival
     for (let i = 0; i < rack1u.deliveryTicks - 1; i++) {
@@ -52,9 +79,12 @@ describe('Hardware purchase, delivery, installation & decommissioning', () => {
     expect(state.pendingDeliveries.length).toBe(0);
     expect(state.hardware.length).toBe(3);
 
-    const delivered = state.hardware.find((h) => h.hardwareId === 'hw_rack_1u');
+    const delivered = state.hardware.find(
+      (h) => h.hardwareId === 'hw_rack_1u' && h.status === 'AWAITING_INSTALL',
+    );
     expect(delivered).toBeDefined();
-    expect(delivered!.status).toBe('AWAITING_INSTALL');
+    expect(delivered!.rackId).toBe(state.racks[0].id);
+    expect(state.racks[0].installedHardwareIds).toContain(delivered!.id);
 
     // Start manual installation
     state = applyAction(state, {
@@ -115,80 +145,283 @@ describe('Hardware purchase, delivery, installation & decommissioning', () => {
     expect(state.lastActionResult?.accepted).toBe(false);
     expect(state.lastActionResult?.reason).toContain('Cooling');
 
-    // Rack unit cap (starter uses 5U of 12U; 1 tower = +4U -> 9U; 2nd tower = +4U -> 13U > 12U)
+    // Rack space cap: starter 4U rack has 2U free -> 2x 1U fill it; 3rd 1U is rejected with [WARN]
     let rackState = createInitialState({ initialBudget: 10000 });
     rackState = applyAction(rackState, {
       type: 'BUY_HARDWARE',
-      hardwareId: 'hw_tower_recycled',
+      hardwareId: 'hw_rack_1u',
     });
     expect(rackState.lastActionResult?.accepted).toBe(true);
     rackState = applyAction(rackState, {
       type: 'BUY_HARDWARE',
-      hardwareId: 'hw_tower_recycled',
+      hardwareId: 'hw_rack_1u',
+    });
+    expect(rackState.lastActionResult?.accepted).toBe(true);
+    rackState = applyAction(rackState, {
+      type: 'BUY_HARDWARE',
+      hardwareId: 'hw_rack_1u',
     });
     expect(rackState.lastActionResult?.accepted).toBe(false);
-    expect(rackState.lastActionResult?.reason).toContain('rack space');
+    expect(rackState.lastActionResult?.reason).toContain('Armario 4U');
+    const lastWarn = rackState.logs[rackState.logs.length - 1];
+    expect(lastWarn.level).toBe('WARN');
+    expect(lastWarn.message).toContain('Sin espacio en racks');
 
-    // Power cap (3000W: starter 325W + 6x Rack 1U (2520W) = 2845W; 7th Rack 1U = 3265W > 3000W)
-    let powerState = createInitialState({ initialBudget: 20000 });
-    for (let i = 0; i < 6; i++) {
+    // Power cap (3000W): buy 2 extra 4U racks (12U total) and fill with 1U servers until 3000W cap triggers
+    let powerState = createInitialState({ initialBudget: 30000 });
+    powerState = applyAction(powerState, { type: 'BUY_RACK_CABINET' });
+    powerState = applyAction(powerState, { type: 'BUY_RACK_CABINET' });
+    let rejectedByPower = false;
+    for (let i = 0; i < 10; i++) {
       powerState = applyAction(powerState, {
         type: 'BUY_HARDWARE',
         hardwareId: 'hw_rack_1u',
       });
-      expect(powerState.lastActionResult?.accepted).toBe(true);
+      if (!powerState.lastActionResult?.accepted) {
+        expect(powerState.lastActionResult?.reason).toContain('electrical limit');
+        rejectedByPower = true;
+        break;
+      }
     }
-    powerState = applyAction(powerState, {
-      type: 'BUY_HARDWARE',
-      hardwareId: 'hw_rack_1u',
-    });
-    expect(powerState.lastActionResult?.accepted).toBe(false);
-    expect(powerState.lastActionResult?.reason).toContain('electrical limit');
+    expect(rejectedByPower).toBe(true);
   });
 
-  it('sells hardware for salvage refund and supports manual power toggling', () => {
+  it('validates 4U rack cabinet packing: 4x 1U, 2x 2U, and 1x 2U + 2x 1U fit; +1U fails cleanly', () => {
+    const createEmptySingleRackState = (): GameState => {
+      const base = createInitialState({ initialBudget: 50000 });
+      const withEnterprise: GameState = {
+        ...base,
+        research: {
+          ...base.research,
+          completedTechIds: [
+            'tech_cable_management',
+            'tech_gigabit_networking',
+            'tech_ups_surge_protection',
+            'tech_enterprise_hardware',
+          ],
+        },
+        // Keep only a fresh empty 4U rack to test exact 4U packing combinations
+        racks: [
+          {
+            ...base.racks[0],
+            usedU: 0,
+            freeU: 4,
+            installedHardwareIds: [],
+          },
+        ],
+        hardware: [],
+      };
+      return withEnterprise;
+    };
+
+    // Case A: 4x 1U fits exactly (4U / 4U), 5th 1U fails
+    let state4x1u = createEmptySingleRackState();
+    for (let i = 0; i < 4; i++) {
+      state4x1u = applyAction(state4x1u, {
+        type: 'BUY_SERVER',
+        hardwareId: 'hw_rack_1u',
+        rackId: state4x1u.racks[0].id,
+      });
+      expect(state4x1u.lastActionResult?.accepted).toBe(true);
+    }
+    expect(state4x1u.racks[0].usedU).toBe(4);
+    expect(state4x1u.racks[0].freeU).toBe(0);
+
+    state4x1u = applyAction(state4x1u, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+    });
+    expect(state4x1u.lastActionResult?.accepted).toBe(false);
+    expect(state4x1u.logs[state4x1u.logs.length - 1].level).toBe('WARN');
+
+    // Case B: 2x 2U fits exactly (4U / 4U), +1U fails
+    let state2x2u = createEmptySingleRackState();
+    for (let i = 0; i < 2; i++) {
+      state2x2u = applyAction(state2x2u, {
+        type: 'BUY_SERVER',
+        hardwareId: 'hw_rack_2u_ent',
+      });
+      expect(state2x2u.lastActionResult?.accepted).toBe(true);
+    }
+    expect(state2x2u.racks[0].usedU).toBe(4);
+    expect(state2x2u.racks[0].freeU).toBe(0);
+
+    state2x2u = applyAction(state2x2u, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+    });
+    expect(state2x2u.lastActionResult?.accepted).toBe(false);
+
+    // Case C: 1x 2U + 2x 1U fits exactly (4U / 4U), +1U fails
+    let stateMixed = createEmptySingleRackState();
+    stateMixed = applyAction(stateMixed, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_2u_ent',
+    });
+    expect(stateMixed.lastActionResult?.accepted).toBe(true);
+    stateMixed = applyAction(stateMixed, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+    });
+    expect(stateMixed.lastActionResult?.accepted).toBe(true);
+    stateMixed = applyAction(stateMixed, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+    });
+    expect(stateMixed.lastActionResult?.accepted).toBe(true);
+    expect(stateMixed.racks[0].usedU).toBe(4);
+    expect(stateMixed.racks[0].freeU).toBe(0);
+
+    stateMixed = applyAction(stateMixed, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+    });
+    expect(stateMixed.lastActionResult?.accepted).toBe(false);
+
+    // Buying a 2nd 4U cabinet unlocks 4U more immediately and allows the server purchase
+    stateMixed = applyAction(stateMixed, { type: 'BUY_RACK_CABINET' });
+    expect(stateMixed.lastActionResult?.accepted).toBe(true);
+    expect(stateMixed.racks.length).toBe(2);
+    expect(stateMixed.room.maxRackUnits).toBe(8);
+
+    stateMixed = applyAction(stateMixed, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+    });
+    expect(stateMixed.lastActionResult?.accepted).toBe(true);
+    expect(stateMixed.pendingDeliveries[stateMixed.pendingDeliveries.length - 1].targetRackId).toBe(
+      stateMixed.racks[1].id,
+    );
+  });
+
+  it('proves 2U servers consume less power, cost less energy per tick, and generate less heat than 1U at equal RPS', () => {
+    const base = createInitialState({ initialBudget: 50000 });
+    const switchTemplate = base.hardware.find((h) => h.category === 'network')!;
+    const serverTemplate = base.hardware.find((h) => h.category === 'compute')!;
+    const gigSwitch = {
+      ...switchTemplate,
+      id: 'sw_gig',
+      hardwareId: 'hw_switch_gigabit' as const,
+      hostname: 'sw-gbe-01',
+    };
+
+    // High traffic tick (tick 600 -> ~340 req/s base) so both setups serve identical RPS
+    // Setup 1U: 2x 4U cabinets + 5x 1U servers (400 RPS nominal)
+    const rack2 = {
+      ...base.racks[0],
+      id: 'rack_99',
+      name: 'Rack-02 (4U)',
+      usedU: 0,
+      freeU: 4,
+      installedHardwareIds: [],
+    };
+    const five1u = Array.from({ length: 5 }, (_, idx) => ({
+      ...serverTemplate,
+      id: `srv_1u_${idx}`,
+      hardwareId: 'hw_rack_1u' as const,
+      rackId: idx < 3 ? base.racks[0].id : rack2.id,
+      hostname: `srv-rack1u-${idx + 1}`,
+    }));
+    const state1u = stepTick(
+      {
+        ...base,
+        tick: 600,
+        racks: [base.racks[0], rack2],
+        hardware: [gigSwitch, ...five1u],
+      },
+      () => 0.5,
+    );
+
+    // Setup 2U: 1x 4U cabinet + 2x 2U Enterprise servers (400 RPS nominal)
+    const two2u = Array.from({ length: 2 }, (_, idx) => ({
+      ...serverTemplate,
+      id: `srv_2u_${idx}`,
+      hardwareId: 'hw_rack_2u_ent' as const,
+      rackId: base.racks[0].id,
+      hostname: `srv-ent2u-${idx + 1}`,
+    }));
+    const state2u = stepTick(
+      {
+        ...base,
+        tick: 600,
+        racks: [base.racks[0]],
+        hardware: [gigSwitch, ...two2u],
+      },
+      () => 0.5,
+    );
+
+    // Both serve the exact same incoming traffic
+    expect(state1u.traffic.servedRps).toBeGreaterThan(250);
+    expect(state2u.traffic.servedRps).toBeCloseTo(state1u.traffic.servedRps, 6);
+
+    // 2U consumes strictly fewer Watts, costs less energy per tick, and generates less heat
+    expect(state2u.totalPowerWatts).toBeLessThan(state1u.totalPowerWatts);
+    expect(state2u.energyCostPerTick).toBeLessThan(state1u.energyCostPerTick);
+    expect(state2u.economy.lastTickElectricity).toBeCloseTo(
+      state2u.energyCostPerTick,
+      6,
+    );
+    expect(state2u.room.heatOutputUnits).toBeLessThan(
+      state1u.room.heatOutputUnits,
+    );
+    expect(state2u.room.temperatureC).toBeLessThan(state1u.room.temperatureC);
+  });
+
+  it('sells hardware for salvage refund, frees rack U, and supports manual power toggling & maintenance', () => {
     let state = createInitialState();
-    const tower = state.hardware.find(
-      (h) => h.hardwareId === 'hw_tower_recycled',
-    )!;
+    const server = state.hardware.find((h) => h.hardwareId === 'hw_rack_1u')!;
+
+    // Smart maintenance works on a server mounted inside a 4U rack
+    state = applyAction(state, {
+      type: 'SMART_MAINTAIN',
+      target: { kind: 'hardware', instanceId: server.id },
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(
+      state.hardware.find((h) => h.id === server.id)
+        ?.maintenanceBoostRemainingTicks,
+    ).toBeGreaterThan(0);
 
     // Power off manually
     state = applyAction(state, {
       type: 'TOGGLE_HARDWARE_POWER',
-      instanceId: tower.id,
+      instanceId: server.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
-    expect(state.hardware.find((h) => h.id === tower.id)?.status).toBe(
+    expect(state.hardware.find((h) => h.id === server.id)?.status).toBe(
       'OFFLINE_MANUAL',
     );
     expect(state.room.currentPowerWatts).toBe(
-      HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts,
+      HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
+        RACK_CABINETS_BY_ID.hw_rack_cabinet_4u.powerDrawWatts,
     );
 
     // Power back on
     state = applyAction(state, {
       type: 'TOGGLE_HARDWARE_POWER',
-      instanceId: tower.id,
+      instanceId: server.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
-    expect(state.hardware.find((h) => h.id === tower.id)?.status).toBe('ONLINE');
+    expect(state.hardware.find((h) => h.id === server.id)?.status).toBe('ONLINE');
 
-    // Sell tower and verify 40% salvage refund + rack space freed
+    // Sell server and verify 40% salvage refund + rack U freed inside rack_1
     const moneyBefore = state.money;
     state = applyAction(state, {
       type: 'SELL_HARDWARE',
-      instanceId: tower.id,
+      instanceId: server.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.money).toBeCloseTo(
       moneyBefore +
-        HARDWARE_BY_ID.hw_tower_recycled.purchaseCost *
+        HARDWARE_BY_ID.hw_rack_1u.purchaseCost *
           ECONOMY_CONFIG.salvageRefundRate,
       6,
     );
-    expect(state.hardware.some((h) => h.id === tower.id)).toBe(false);
+    expect(state.hardware.some((h) => h.id === server.id)).toBe(false);
     expect(state.room.usedRackUnits).toBe(
       HARDWARE_BY_ID.hw_switch_basic.rackUnits,
     );
+    expect(state.racks[0].usedU).toBe(1);
+    expect(state.racks[0].freeU).toBe(3);
   });
 });

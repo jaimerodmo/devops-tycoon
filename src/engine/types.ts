@@ -4,6 +4,7 @@ import type {
   HardwareCategory,
   HardwareId,
   IncidentId,
+  RackCabinetId,
   SlaTierId,
   TechId,
   ThermalStateId,
@@ -48,12 +49,27 @@ export type HardwareStatus =
   | 'OFFLINE_MANUAL';
 
 /**
+ * A 4U physical rack cabinet placed on a CPD floor slot that houses mountable 1U/2U hardware.
+ */
+export interface RackCabinetInstance {
+  readonly id: string;
+  readonly cabinetId: RackCabinetId;
+  readonly name: string;
+  readonly totalU: number;
+  readonly usedU: number;
+  readonly freeU: number;
+  readonly installedHardwareIds: readonly string[];
+  readonly purchasedAtTick: number;
+}
+
+/**
  * A physical hardware item present in the server room (compute, network, cooling, or power).
  */
 export interface HardwareInstance {
   readonly id: string;
   readonly hardwareId: HardwareId;
   readonly category: HardwareCategory;
+  readonly rackId: string | null;
   readonly hostname: string;
   readonly status: HardwareStatus;
   readonly purchasedAtTick: number;
@@ -80,6 +96,7 @@ export interface HardwareInstance {
 export interface PendingDelivery {
   readonly id: string;
   readonly hardwareId: HardwareId;
+  readonly targetRackId: string | null;
   readonly orderedAtTick: number;
   readonly totalDeliveryTicks: number;
   readonly remainingTicks: number;
@@ -148,7 +165,10 @@ export interface RoomState {
   readonly pendingRackUnits: number;
   readonly maxPowerWatts: number;
   readonly currentPowerWatts: number;
+  readonly totalPowerWatts: number;
   readonly pendingPowerWatts: number;
+  readonly powerLoadRatio: number;
+  readonly powerOverloadActive: boolean;
   readonly temperatureC: number;
   readonly thermalState: ThermalStateId;
   readonly thermalShutdownActive: boolean;
@@ -183,6 +203,7 @@ export interface EconomyState {
   readonly lastTickRevenue: number;
   readonly lastTickMaintenance: number;
   readonly lastTickElectricity: number;
+  readonly energyCostPerTick: number;
   readonly lastTickOpex: number;
   readonly lastTickNetIncome: number;
   readonly cycleRevenue: number;
@@ -300,11 +321,15 @@ export interface GameState {
   readonly gameOverReason: GameOverReason | null;
   readonly speed: SimulationSpeed;
   readonly money: number;
+  readonly totalPowerWatts: number;
+  readonly maxPowerWatts: number;
+  readonly energyCostPerTick: number;
   readonly rngState: number;
   readonly nextEntitySeq: number;
   readonly nextLogId: number;
   readonly maxLogEntries: number;
   readonly nextFeedbackId: number;
+  readonly racks: readonly RackCabinetInstance[];
   readonly hardware: readonly HardwareInstance[];
   readonly pendingDeliveries: readonly PendingDelivery[];
   readonly activeIncidents: readonly ActiveIncident[];
@@ -353,7 +378,17 @@ export interface DerivedModifiers {
  * Discriminated union of all player actions accepted by applyAction().
  */
 export type GameAction =
-  | { readonly type: 'BUY_HARDWARE'; readonly hardwareId: HardwareId }
+  | { readonly type: 'BUY_RACK_CABINET'; readonly cabinetId?: RackCabinetId }
+  | {
+      readonly type: 'BUY_HARDWARE';
+      readonly hardwareId: HardwareId;
+      readonly rackId?: string;
+    }
+  | {
+      readonly type: 'BUY_SERVER';
+      readonly hardwareId: HardwareId;
+      readonly rackId?: string;
+    }
   | { readonly type: 'INSTALL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'SELL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'TOGGLE_HARDWARE_POWER'; readonly instanceId: string }
