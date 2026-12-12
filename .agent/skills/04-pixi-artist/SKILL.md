@@ -44,13 +44,20 @@ Eres el **Artista Técnico 2.5D y Animador en PixiJS 8** de **DevOps Tycoon**. T
      - **Switches & Firewall (`hw_switch_basic` / `hw_switch_gigabit`)**: rack de comunicaciones/firewall junto a la acometida de red en la pared trasera con escudo, barra escáner animada, puertos RJ45 parpadeantes y escudo energético activo con *Rate Limit*.
      - **Aire Acondicionado (`hw_cooling_ac_basic`)**: unidades split montadas en las paredes traseras con rejillas/lamas animadas y partículas sutiles de aire frío.
      - **UPS (`hw_ups_basic`)**: banco de baterías industrial con franja de seguridad y barra de carga ámbar-verde pulsante.
-4. **Personaje DevOps Animado en el Grid Isométrico**:
-   - Un ingeniero DevOps chunky con contorno `#111827` (sudadera tech, auriculares, visor cian, mochila de herramientas, portátil/llave inglesa) que navega por los pasillos transitables del grid con *depth sorting* real (`zIndex = gridX + gridY`):
-     - **Idle / Patrulla**: patrulla entre su escritorio básico y los equipos instalados.
-     - **Acción (`activeTask` o *tap* en máquina)**: corre por los pasillos hasta la baldosa adyacente al equipo, ejecuta animación rápida de reparación con llave inglesa/portátil + chispas y muestra un **check verde (`✓`)** al completar.
-     - **Fatigado / Al límite (`burnout >= 50` / `>= 80`)**: gotas de sudor y postura tensa.
-     - **Colapso (`lockout`)**: animación de agotamiento con estrellas girando.
-     - **Micro-descanso (`micro_break`)**: tomando café con vapor suave cerca del escritorio.
+4. **Personaje DevOps Modular y Articulado en el Grid Isométrico (`DevOpsEngineerSprite.ts`)**:
+   - Construido como un **`PIXI.Container` jerárquico articulado** estilo *cartoon chunky* (*Jetpack Joyride*), con contornos oscuros nítidos `#0f172a`, sombreado plano de 2 tonos y escala proporcional a los racks (~`56–58px` de altura total para protagonismo claro sin tapar LEDs ni badges de alerta de los servidores) con *depth sorting* real (`zIndex = gridX + gridY + 0.15`):
+     - **Cabeza expresiva (`headGroup` + `faceGroup`)**: pelo estilizado barrido al frente en 2 tonos, ojos con parpadeo periódico natural, mirada desplazable hacia los racks, auriculares de diadema con micrófono (puestos en trabajo/patrulla y apoyados en el cuello al relajarse/tomar café) y expresiones faciales por estado (`neutral`, `focused`, `happy` con mejillas sonrosadas, `stressed` con sudor animado si `burnout >= 50`, `lockout` con ojos `X X` y estrellas girando).
+     - **Torso y ropa tech (`torsoGroup`)**: sudadera 2 tonos con capucha, cordones y logo minimalista de terminal (`>_`), mochila técnica de herramientas con LED y cable, cinturón de herramientas con hebilla ámbar y acreditación (*badge* colgante con péndulo dinámico).
+     - **Brazos articulados (hombro + codo) y herramientas contextuales**:
+       - **Portátil abierto (`laptop`)**: al limpiar logs, revisar firewall/*Rate Limit*, reiniciar o resolver OOM/pico de tráfico; pantalla luminosa con barras de código animadas y partículas binarias (`0`/`1`) saliendo del equipo.
+       - **Llave inglesa (`wrench`)**: al instalar hardware, reparar PSU, cable de red o aire acondicionado/sobrecalentamiento; movimiento en arco con chispas doradas saliendo del equipo.
+       - **Taza de café (`coffee`)**: durante *micro-descanso* (`micro_break`) y pausas relajadas junto al escritorio DevOps, con vapor suave ascendente.
+     - **Piernas y zapatillas articuladas (cadera + rodilla)**: ciclo real de caminata y sprint sincronizado con la velocidad real de desplazamiento por el grid (`STRIDE_RAD_PER_TILE`), volteo horizontal limpio según dirección (`scale.x = ±1`), rebote vertical (*bobbing*), *squash & stretch* sutil y sombra dinámica proyectada en el suelo.
+     - **Animaciones obligatorias**:
+       - **Idle**: respiración suave en torso/hombros, parpadeo periódico, giro/mirada sutil hacia los racks (o sorbo de café en el escritorio).
+       - **Walk / Run**: ciclo de piernas y brazos sincronizado con el desplazamiento real por pasillos BFS + polvo al esprintar.
+       - **Working / Repair**: tecleo rápido en portátil (`0`/`1` desde el equipo) o golpe de llave inglesa (chispas desde el equipo).
+       - **Feedback de éxito**: salto de celebración con *squash & stretch*, expresión feliz (`^ ^`), destellos y **check verde brillante (`✓`)** al completar cualquier mantenimiento.
 5. **Feedback Visual de Incidentes y Tráfico**:
    - Paquetes de datos cian/verdes (OK), dorados (pico viral) y rojos (503/bloqueados) viajando desde la acometida/Firewall hacia los servidores en coordenadas isométricas.
    - Incidentes legibles sin texto largo: chispas/humo en PSU quemada, ondas de calor/tintado cálido en sobrecalentamiento, cable colgando en corte de red, cilindro lleno en `DISK_FULL`, reloj de arena en `HUNG`.
@@ -62,10 +69,10 @@ Eres el **Artista Técnico 2.5D y Animador en PixiJS 8** de **DevOps Tycoon**. T
 Archivos en `src/canvas/`:
 - `src/canvas/PixiCanvas.tsx` — Wrapper React que monta `Application` de PixiJS 8 de forma segura bajo `React.StrictMode` (`cancelled`, `preference: ['webgl', 'canvas']`, `resolution: Math.min(window.devicePixelRatio || 1, 2)`, `autoDensity: true`, `ResizeObserver`, listeners de `webglcontextlost`/`webglcontextrestored`, `touch-action: none` y controles táctiles rápidos de zoom `+ / - / ⌖` de `>= 44x44px`).
 - `src/canvas/isoMath.ts` — Proyección isométrica 2:1 (`TILE_W = 84`, `TILE_H = 42`), conversión pantalla↔grid, layout de zonas/slots del CPD 8×8, utilidades de prismas isométricos y *pathfinding* ligero BFS sobre pasillos transitables.
-- `src/canvas/palette.ts` — Paleta *Jetpack Joyride* chunky (`#111827`), acentos por categoría y helpers de LEDs/estado térmico.
+- `src/canvas/palette.ts` — Paleta *Jetpack Joyride* chunky (`#0f172a`), tonos planos de 2 tonos para personaje y hardware, acentos por categoría y helpers de LEDs/estado térmico.
 - `src/canvas/hardwareSprites.ts` — Sprites isométricos procedurales con animación propia, animación *pop / squash & stretch*, escritorio DevOps, props ambientales progresivos y check verde de reparación.
-- `src/canvas/DevOpsEngineerSprite.ts` — Personaje DevOps chunky con desplazamiento por el grid isométrico, *depth sorting* dinámico, herramientas contextuales y estados de burnout.
-- `src/canvas/ServerRoomScene.ts` — Orquestador de la escena isométrica 2.5D del CPD con cámara táctil (*pan/drag*, *pinch-to-zoom* y *wheel zoom* sin falsos toques), pool estricto de partículas (`<= 32`) y limpieza completa en `destroy()`.
+- `src/canvas/DevOpsEngineerSprite.ts` — Personaje DevOps modular articulado (`PIXI.Container` jerárquico con cadera/rodilla, hombro/codo, expresiones faciales, parpadeo, auriculares cabeza/cuello, badge colgante, herramientas contextuales, ciclo de caminata sincronizado y salto de celebración).
+- `src/canvas/ServerRoomScene.ts` — Orquestador de la escena isométrica 2.5D del CPD con cámara táctil (*pan/drag*, *pinch-to-zoom* y *wheel zoom* sin falsos toques), pool estricto de partículas (`<= 32`: 16 tráfico + 12 FX + 4 código `0`/`1`) y limpieza completa en `destroy()`.
 
 ---
 

@@ -64,6 +64,17 @@ interface FxParticle {
   endScale: number;
 }
 
+interface CodeParticle {
+  readonly label: Text;
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingCheckmark {
   readonly container: Container;
   active: boolean;
@@ -73,9 +84,10 @@ interface FloatingCheckmark {
   maxLife: number;
 }
 
-// Strict mobile GPU cap: 18 traffic + 14 FX = 32 total particles max
-const MAX_TRAFFIC_PARTICLES = 18;
-const MAX_FX_PARTICLES = 14;
+// Strict mobile GPU cap: 16 traffic + 12 FX + 4 code (0/1) = 32 total particles max
+const MAX_TRAFFIC_PARTICLES = 16;
+const MAX_FX_PARTICLES = 12;
+const MAX_CODE_PARTICLES = 4;
 const HEAT_WAVE_COUNT = 4;
 const MAX_CHECKMARKS = 2;
 
@@ -113,10 +125,12 @@ export class ServerRoomScene {
   private readonly engineerSprite = new DevOpsEngineerSprite();
   private readonly trafficParticles: TrafficParticle[] = [];
   private readonly fxParticles: FxParticle[] = [];
+  private readonly codeParticles: CodeParticle[] = [];
   private readonly heatWaves: Graphics[] = [];
   private readonly checkmarks: FloatingCheckmark[] = [];
 
   private readonly titleStyle: TextStyle;
+  private readonly codeStyle: TextStyle;
   private readonly spriteStyles: SpriteTextStyles;
 
   private state: GameState | null = null;
@@ -173,6 +187,14 @@ export class ServerRoomScene {
       fontWeight: '700',
       fill: PALETTE.pillText,
       letterSpacing: 0.6,
+    });
+
+    this.codeStyle = new TextStyle({
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: 11,
+      fontWeight: '800',
+      fill: PALETTE.visor,
+      stroke: { color: PALETTE.outline, width: 3 },
     });
 
     this.spriteStyles = {
@@ -278,6 +300,27 @@ export class ServerRoomScene {
       });
     }
 
+    // 2b. Pooled binary code particles ('0' / '1') emitted when working on laptop
+    for (let i = 0; i < MAX_CODE_PARTICLES; i++) {
+      const label = new Text({
+        text: i % 2 === 0 ? '0' : '1',
+        style: this.codeStyle,
+      });
+      label.anchor.set(0.5, 0.5);
+      label.visible = false;
+      this.particleLayer.addChild(label);
+      this.codeParticles.push({
+        label,
+        active: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        life: 0,
+        maxLife: 0.72,
+      });
+    }
+
     // 3. Pre-allocated heat shimmer waves for >= 36°C room overheating
     for (let i = 0; i < HEAT_WAVE_COUNT; i++) {
       const wave = new Graphics();
@@ -338,6 +381,22 @@ export class ServerRoomScene {
     slot.graphic.visible = true;
   }
 
+  private spawnCodeParticle(x: number, y: number): void {
+    const slot = this.codeParticles.find((p) => !p.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.x = x + (this.nextPseudoRand() - 0.5) * 14;
+    slot.y = y + (this.nextPseudoRand() - 0.5) * 6;
+    slot.vx = (this.nextPseudoRand() - 0.5) * 18;
+    slot.vy = -26 - this.nextPseudoRand() * 16;
+    slot.life = 0;
+    slot.maxLife = 0.72;
+    slot.label.position.set(slot.x, slot.y);
+    slot.label.scale.set(0.85);
+    slot.label.alpha = 0.96;
+    slot.label.visible = true;
+  }
+
   private readonly emitEngineerFx = (
     kind: EngineerFxKind,
     x: number,
@@ -359,12 +418,45 @@ export class ServerRoomScene {
       this.spawnFxParticle({
         x,
         y,
-        vx: jitter * 2.5,
+        vx: jitter * 2.6,
         vy: -44 - this.nextPseudoRand() * 28,
         tint: PALETTE.gold,
         maxLife: 0.34,
         startScale: 0.65,
         endScale: 0.1,
+      });
+      this.spawnFxParticle({
+        x: x + (this.nextPseudoRand() - 0.5) * 6,
+        y: y + (this.nextPseudoRand() - 0.5) * 4,
+        vx: -jitter * 1.9,
+        vy: -32 - this.nextPseudoRand() * 22,
+        tint: PALETTE.powerBright,
+        maxLife: 0.28,
+        startScale: 0.48,
+        endScale: 0.08,
+      });
+    } else if (kind === 'code') {
+      this.spawnCodeParticle(x, y);
+    } else if (kind === 'success') {
+      this.spawnFxParticle({
+        x: x - 8,
+        y,
+        vx: -26,
+        vy: -42,
+        tint: PALETTE.ledGreen,
+        maxLife: 0.48,
+        startScale: 0.72,
+        endScale: 0.12,
+      });
+      this.spawnFxParticle({
+        x: x + 8,
+        y,
+        vx: 26,
+        vy: -42,
+        tint: PALETTE.gold,
+        maxLife: 0.48,
+        startScale: 0.72,
+        endScale: 0.12,
       });
     } else {
       this.spawnFxParticle({
@@ -663,7 +755,8 @@ export class ServerRoomScene {
       (u) => u.id === bestMatch.hardwareInstanceId,
     );
     const needsWrench =
-      bestMatch.hasIncident ||
+      bestMatch.kind === 'ac' ||
+      bestMatch.kind === 'ups' ||
       unit?.status === 'AWAITING_INSTALL' ||
       unit?.status === 'OFFLINE_BROKEN' ||
       unit?.status === 'NETWORK_ISOLATED' ||
@@ -1446,16 +1539,23 @@ export class ServerRoomScene {
       };
     }
 
+    const targetInc =
+      task.targetIncidentId !== null
+        ? state.activeIncidents.find((inc) => inc.id === task.targetIncidentId)
+        : null;
+
     const handle =
       task.targetHardwareId !== null
         ? (this.machineById.get(task.targetHardwareId) ?? null)
         : null;
 
     if (handle) {
-      const tool: EngineerTool =
-        task.kind === 'clean_logs' || task.kind === 'reboot_server'
-          ? 'laptop'
-          : 'wrench';
+      const isSoftwareTask =
+        task.kind === 'clean_logs' ||
+        task.kind === 'reboot_server' ||
+        targetInc?.incidentId === 'inc_disk_full_logs' ||
+        targetInc?.incidentId === 'inc_memory_leak_hang';
+      const tool: EngineerTool = isSoftwareTask ? 'laptop' : 'wrench';
       return {
         standTile: findAdjacentWalkableTile(
           handle.gx,
@@ -1468,10 +1568,6 @@ export class ServerRoomScene {
     }
 
     // Room/global incidents (e.g. overheating or traffic spike)
-    const targetInc =
-      task.targetIncidentId !== null
-        ? state.activeIncidents.find((inc) => inc.id === task.targetIncidentId)
-        : null;
     if (targetInc?.incidentId === 'inc_overheating') {
       const acSlot = COOLING_SLOTS[0];
       return {
@@ -1722,6 +1818,24 @@ export class ServerRoomScene {
       const sc = p.startScale + (p.endScale - p.startScale) * t;
       p.graphic.scale.set(sc);
       p.graphic.alpha = (1 - t) * 0.88;
+    }
+
+    // 4b. Advance Pooled Binary Code Particles ('0' / '1')
+    for (let i = 0; i < this.codeParticles.length; i++) {
+      const cp = this.codeParticles[i];
+      if (!cp.active) continue;
+      cp.life += animDt;
+      if (cp.life >= cp.maxLife) {
+        cp.active = false;
+        cp.label.visible = false;
+        continue;
+      }
+      const t = cp.life / cp.maxLife;
+      cp.x += cp.vx * animDt;
+      cp.y += cp.vy * animDt;
+      cp.label.position.set(cp.x, cp.y);
+      cp.label.scale.set(0.85 + t * 0.25);
+      cp.label.alpha = (1 - t) * 0.96;
     }
 
     // 5. Advance Floating Green Checkmarks (✓)

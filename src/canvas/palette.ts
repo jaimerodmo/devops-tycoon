@@ -79,17 +79,33 @@ export const PALETTE = {
   ledRed: 0xef4444,
   ledOff: 0x64748b,
 
-  // Character colors
+  // Character colors (flat 2-tone Jetpack Joyride cartoon shading)
   skin: 0xfdba74,
-  skinShade: 0xfb923c,
-  hair: 0x3f2e21,
+  skinShade: 0xf09451,
+  skinHighlight: 0xffedd5,
+  cheekBlush: 0xfb7185,
+  hair: 0x3b2618,
+  hairHighlight: 0x6b462b,
   hoodie: 0x0284c7,
   hoodieLight: 0x38bdf8,
+  hoodieShade: 0x0369a1,
+  hoodieCuff: 0x0c4a6e,
   pants: 0x1e293b,
+  pantsLight: 0x334155,
+  pantsShade: 0x0f172a,
   boots: 0x475569,
+  sneakerSole: 0xf8fafc,
+  backpackMain: 0x475569,
+  backpackShade: 0x334155,
+  backpackHighlight: 0x64748b,
+  headphoneCup: 0x334155,
+  headphoneBand: 0x1e293b,
   visor: 0x22d3ee,
-  wrenchMetal: 0xe2e8f0,
-  coffeeCup: 0xffffff,
+  wrenchMetal: 0xf1f5f9,
+  wrenchShade: 0x94a3b8,
+  coffeeCup: 0xf8fafc,
+  coffeeShade: 0xcbd5e1,
+  coffeeLiquid: 0x451a03,
 } as const;
 
 export const STROKE_CHUNKY = 2.5;
