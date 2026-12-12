@@ -16,6 +16,9 @@ export function App() {
   const [selectedHardwareId, setSelectedHardwareId] = useState<string | null>(
     () => gameState.hardware[0]?.id ?? null,
   );
+  const [selectedRackId, setSelectedRackId] = useState<string | null>(
+    () => gameState.racks[0]?.id ?? null,
+  );
 
   useEffect(() => {
     if (gameState.status !== 'running' || gameState.speed <= 0) {
@@ -50,6 +53,7 @@ export function App() {
     const fresh = createInitialState();
     setGameState(fresh);
     setSelectedHardwareId(fresh.hardware[0]?.id ?? null);
+    setSelectedRackId(fresh.racks[0]?.id ?? null);
   }, []);
 
   return (
@@ -66,13 +70,17 @@ export function App() {
       <PixiCanvas
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
+        selectedRackId={selectedRackId}
         onSelectHardware={setSelectedHardwareId}
+        onSelectRack={setSelectedRackId}
         onSmartMaintain={handleSmartMaintain}
       />
       <HudOverlay
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
+        selectedRackId={selectedRackId}
         onSelectHardware={setSelectedHardwareId}
+        onSelectRack={setSelectedRackId}
         onDispatch={handleDispatch}
         onReset={handleReset}
       />

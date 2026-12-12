@@ -6,7 +6,9 @@ import { ServerRoomScene } from './ServerRoomScene.ts';
 interface PixiCanvasProps {
   readonly gameState: GameState;
   readonly selectedHardwareId: string | null;
+  readonly selectedRackId: string | null;
   readonly onSelectHardware: (id: string | null) => void;
+  readonly onSelectRack: (rackId: string | null) => void;
   readonly onSmartMaintain: (target: SmartTapTarget) => void;
 }
 
@@ -21,14 +23,18 @@ interface RendererFailure {
 export function PixiCanvas({
   gameState,
   selectedHardwareId,
+  selectedRackId,
   onSelectHardware,
+  onSelectRack,
   onSmartMaintain,
 }: PixiCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ServerRoomScene | null>(null);
   const latestStateRef = useRef<GameState>(gameState);
   const latestSelectedRef = useRef<string | null>(selectedHardwareId);
+  const latestSelectedRackRef = useRef<string | null>(selectedRackId);
   const onSelectRef = useRef<(id: string | null) => void>(onSelectHardware);
+  const onSelectRackRef = useRef<(rackId: string | null) => void>(onSelectRack);
   const onSmartMaintainRef =
     useRef<(target: SmartTapTarget) => void>(onSmartMaintain);
 
@@ -39,9 +45,18 @@ export function PixiCanvas({
   useEffect(() => {
     latestStateRef.current = gameState;
     latestSelectedRef.current = selectedHardwareId;
+    latestSelectedRackRef.current = selectedRackId;
     onSelectRef.current = onSelectHardware;
+    onSelectRackRef.current = onSelectRack;
     onSmartMaintainRef.current = onSmartMaintain;
-  }, [gameState, selectedHardwareId, onSelectHardware, onSmartMaintain]);
+  }, [
+    gameState,
+    selectedHardwareId,
+    selectedRackId,
+    onSelectHardware,
+    onSelectRack,
+    onSmartMaintain,
+  ]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -136,10 +151,17 @@ export function PixiCanvas({
           (target) => {
             onSmartMaintainRef.current(target);
           },
+          (rackId) => {
+            onSelectRackRef.current(rackId);
+          },
         );
         sceneRef.current = scene;
         scene.resize(initialWidth, initialHeight);
-        scene.updateState(latestStateRef.current, latestSelectedRef.current);
+        scene.updateState(
+          latestStateRef.current,
+          latestSelectedRef.current,
+          latestSelectedRackRef.current,
+        );
 
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver(() => {
@@ -189,8 +211,8 @@ export function PixiCanvas({
   }, [retryToken]);
 
   useEffect(() => {
-    sceneRef.current?.updateState(gameState, selectedHardwareId);
-  }, [gameState, selectedHardwareId]);
+    sceneRef.current?.updateState(gameState, selectedHardwareId, selectedRackId);
+  }, [gameState, selectedHardwareId, selectedRackId]);
 
   if (initError) {
     return (
