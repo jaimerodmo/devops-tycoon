@@ -6,12 +6,17 @@ import {
   ERA1_HARDWARE,
   ERA1_INCIDENTS,
   ERA1_INITIAL_INVENTORY,
+  ERA1_RACK_CABINETS,
+  ERA1_RACK_INITIAL_SETUP,
   ERA1_TECH_TREE,
   ERA1_TRAFFIC_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   ERAS,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
+  POWER_CONFIG,
+  RACK_ARCHITECTURE_CONFIG,
+  RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -1190,5 +1195,221 @@ describe('Era 1 → Era 2 Progression Reachability Simulation', () => {
     );
     expect(stressedRun.minBudget).toBeGreaterThan(ECONOMY_CONFIG.overdraftLimit);
     expect(stressedRun.exceededPowerBudget).toBe(false);
+  });
+});
+
+describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
+  it('validates 4U rack cabinet capacity, mount types, and valid server packing combinations', () => {
+    expect(ERA1_RACK_CABINETS.length).toBeGreaterThanOrEqual(1);
+    const cabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_4u;
+
+    expect(cabinet.capacityU).toBe(4);
+    expect(cabinet.nominalRps).toBe(0);
+    expect(cabinet.floorSlotCost).toBe(1);
+    expect(cabinet.maxCabinetsInRoom).toBe(
+      RACK_ARCHITECTURE_CONFIG.maxCabinetsEra1,
+    );
+    expect(cabinet.purchaseCost).toBeGreaterThan(0);
+    expect(cabinet.maintenanceCostPerTick).toBeGreaterThan(0);
+    expect(cabinet.idlePowerDrawWatts).toBeGreaterThan(0);
+    expect(cabinet.idlePowerDrawWatts).toBeLessThanOrEqual(
+      cabinet.powerDrawWatts,
+    );
+
+    const srv1u = HARDWARE_BY_ID.hw_rack_1u;
+    const srv2u = HARDWARE_BY_ID.hw_rack_2u_ent;
+    expect(srv1u.mountType).toBe('rack');
+    expect(srv1u.rackUnits).toBe(1);
+    expect(srv2u.mountType).toBe('rack');
+    expect(srv2u.rackUnits).toBe(2);
+
+    // Valid packing combinations inside a single 4U cabinet
+    expect(4 * srv1u.rackUnits).toBe(cabinet.capacityU);
+    expect(2 * srv2u.rackUnits).toBe(cabinet.capacityU);
+    expect(1 * srv2u.rackUnits + 2 * srv1u.rackUnits).toBe(cabinet.capacityU);
+
+    // Total max Era 1 U capacity across cabinets covers at least initialRackUnits
+    expect(cabinet.capacityU * cabinet.maxCabinetsInRoom).toBeGreaterThanOrEqual(
+      SIMULATION_CONFIG.initialRackUnits,
+    );
+  });
+
+  it('validates idle vs peak power draw across all hardware and CPD power grid limits', () => {
+    for (const item of ERA1_HARDWARE) {
+      expect(item.idlePowerDrawWatts).toBeGreaterThan(0);
+      expect(item.idlePowerDrawWatts).toBeLessThanOrEqual(item.powerDrawWatts);
+    }
+
+    expect(POWER_CONFIG.electricityCostPerKwTick).toBe(
+      ECONOMY_CONFIG.electricityCostPerKwTick,
+    );
+    expect(POWER_CONFIG.baseGridLimitWatts).toBe(
+      SIMULATION_CONFIG.initialMaxPowerWatts,
+    );
+    expect(POWER_CONFIG.upgradedGridLimitWatts).toBeGreaterThan(
+      POWER_CONFIG.baseGridLimitWatts,
+    );
+    expect(POWER_CONFIG.warningLoadRatio).toBeGreaterThan(0);
+    expect(POWER_CONFIG.warningLoadRatio).toBeLessThan(
+      POWER_CONFIG.overloadThresholdRatio,
+    );
+    expect(POWER_CONFIG.overloadTariffMultiplier).toBeGreaterThan(1);
+    expect(POWER_CONFIG.overloadPsuFailureMultiplier).toBeGreaterThan(1);
+    expect(POWER_CONFIG.upsPeakShavingEnabled).toBe(true);
+
+    // UPS backup capacity meaningfully covers starter/mid-game overload spikes
+    const ups = HARDWARE_BY_ID.hw_ups_basic;
+    expect(ups.specs.kind).toBe('power');
+    if (ups.specs.kind === 'power') {
+      expect(ups.specs.backupCapacityWatts).toBeGreaterThanOrEqual(1500);
+      expect(ups.specs.backupDurationTicks).toBeGreaterThanOrEqual(20);
+    }
+  });
+
+  it('ensures ERA1_RACK_INITIAL_SETUP (1x 4U Cabinet + 1x 1U Server + 1x Switch) starts viable at tick 0', () => {
+    const totalCapacityU = ERA1_RACK_INITIAL_SETUP.cabinets.reduce(
+      (sum, entry) =>
+        sum + RACK_CABINETS_BY_ID[entry.cabinetId].capacityU * entry.quantity,
+      0,
+    );
+    const usedU = ERA1_RACK_INITIAL_SETUP.mountedHardware.reduce(
+      (sum, entry) =>
+        sum + HARDWARE_BY_ID[entry.hardwareId].rackUnits * entry.quantity,
+      0,
+    );
+    expect(totalCapacityU).toBe(4);
+    expect(usedU).toBeLessThan(totalCapacityU); // leaves room to expand before buying cabinet #2
+
+    const starterCompute = HARDWARE_BY_ID.hw_rack_1u;
+    const starterSwitch = HARDWARE_BY_ID.hw_switch_basic;
+    const starterCabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_4u;
+    const starterRps = getComputeSpecs(starterCompute).nominalRps;
+    const starterLoad = ERA1_TRAFFIC_CONFIG.initialBaseRps / starterRps;
+
+    // Dynamic power draw at t = 0
+    const dynamicServerWatts =
+      starterCompute.idlePowerDrawWatts +
+      (starterCompute.powerDrawWatts - starterCompute.idlePowerDrawWatts) *
+        starterLoad;
+    const dynamicSwitchWatts =
+      starterSwitch.idlePowerDrawWatts +
+      (starterSwitch.powerDrawWatts - starterSwitch.idlePowerDrawWatts) *
+        (ERA1_TRAFFIC_CONFIG.initialBaseRps /
+          getNetworkSpecs(starterSwitch).maxRps);
+    const totalDynamicWatts =
+      starterCabinet.powerDrawWatts + dynamicServerWatts + dynamicSwitchWatts;
+    const totalPeakWatts =
+      starterCabinet.powerDrawWatts +
+      starterCompute.powerDrawWatts +
+      starterSwitch.powerDrawWatts;
+
+    expect(totalPeakWatts).toBeLessThan(
+      POWER_CONFIG.baseGridLimitWatts * POWER_CONFIG.warningLoadRatio,
+    );
+
+    const tickMaintenance =
+      starterCabinet.maintenanceCostPerTick +
+      starterCompute.maintenanceCostPerTick +
+      starterSwitch.maintenanceCostPerTick;
+    const tickElectricity =
+      (totalDynamicWatts / 1000) * POWER_CONFIG.electricityCostPerKwTick;
+    const tickRevenue =
+      ECONOMY_CONFIG.baseContractRevenuePerTick +
+      ERA1_TRAFFIC_CONFIG.initialBaseRps * ECONOMY_CONFIG.revenuePerRequest;
+
+    // Positive net margin from tick 1
+    expect(tickRevenue - (tickMaintenance + tickElectricity)).toBeGreaterThan(
+      4.0,
+    );
+
+    // Thermally optimal at t = 0
+    const initialHeat =
+      starterCabinet.heatOutputUnits +
+      starterSwitch.heatOutputUnits +
+      starterCompute.heatOutputUnits *
+        (THERMAL_CONFIG.computeIdleHeatRatio +
+          THERMAL_CONFIG.computeLoadHeatRatio * starterLoad);
+    expect(initialHeat).toBeLessThanOrEqual(THERMAL_CONFIG.passiveCoolingUnits);
+  });
+
+  it('proves 2U servers outperform 1U servers on electricity bill and medium-term ROI inside 4U cabinets', () => {
+    const cabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_4u;
+    const srv1u = HARDWARE_BY_ID.hw_rack_1u;
+    const srv2u = HARDWARE_BY_ID.hw_rack_2u_ent;
+    const rps1u = getComputeSpecs(srv1u).nominalRps;
+    const rps2u = getComputeSpecs(srv2u).nominalRps;
+
+    // Per-RPS efficiency: 2U beats 1U on idle W/RPS, peak W/RPS, and heat/RPS
+    expect(srv2u.idlePowerDrawWatts / rps2u).toBeLessThan(
+      srv1u.idlePowerDrawWatts / rps1u,
+    );
+    expect(srv2u.powerDrawWatts / rps2u).toBeLessThan(
+      srv1u.powerDrawWatts / rps1u,
+    );
+    expect(srv2u.heatOutputUnits / rps2u).toBeLessThan(
+      srv1u.heatOutputUnits / rps1u,
+    );
+
+    // Comparison 1: Full 4U cabinet (2x 2U vs 4x 1U)
+    const capexFull1u = cabinet.purchaseCost + 4 * srv1u.purchaseCost;
+    const capexFull2u = cabinet.purchaseCost + 2 * srv2u.purchaseCost;
+    const wattsFull1u = cabinet.powerDrawWatts + 4 * srv1u.powerDrawWatts;
+    const wattsFull2u = cabinet.powerDrawWatts + 2 * srv2u.powerDrawWatts;
+    const elecFull1u =
+      (wattsFull1u / 1000) * POWER_CONFIG.electricityCostPerKwTick;
+    const elecFull2u =
+      (wattsFull2u / 1000) * POWER_CONFIG.electricityCostPerKwTick;
+    const opexFull1u =
+      cabinet.maintenanceCostPerTick +
+      4 * srv1u.maintenanceCostPerTick +
+      elecFull1u;
+    const opexFull2u =
+      cabinet.maintenanceCostPerTick +
+      2 * srv2u.maintenanceCostPerTick +
+      elecFull2u;
+    const netFull1u = 4 * rps1u * ECONOMY_CONFIG.revenuePerRequest - opexFull1u;
+    const netFull2u = 2 * rps2u * ECONOMY_CONFIG.revenuePerRequest - opexFull2u;
+
+    expect(2 * rps2u).toBeGreaterThan(4 * rps1u);
+    expect(wattsFull2u).toBeLessThan(wattsFull1u);
+    expect(elecFull2u).toBeLessThan(elecFull1u);
+    expect(netFull2u).toBeGreaterThan(netFull1u);
+    // Upfront premium of 2x 2U over 4x 1U pays back rapidly (< 100 ticks at full load)
+    const fullCabinetPremiumPaybackTicks =
+      (capexFull2u - capexFull1u) / (netFull2u - netFull1u);
+    expect(fullCabinetPremiumPaybackTicks).toBeGreaterThan(0);
+    expect(fullCabinetPremiumPaybackTicks).toBeLessThan(100);
+
+    // Comparison 2: Equivalent 400 req/s capacity (1x Cabinet + 2x 2U vs 2x Cabinets + 5x 1U)
+    expect(5 * rps1u).toBe(2 * rps2u);
+    const capex400With1u = 2 * cabinet.purchaseCost + 5 * srv1u.purchaseCost;
+    const capex400With2uPlusTech =
+      capexFull2u + TECH_BY_ID.tech_enterprise_hardware.moneyCost;
+    const watts400With1u =
+      2 * cabinet.powerDrawWatts + 5 * srv1u.powerDrawWatts;
+    const elec400With1u =
+      (watts400With1u / 1000) * POWER_CONFIG.electricityCostPerKwTick;
+    const opex400With1u =
+      2 * cabinet.maintenanceCostPerTick +
+      5 * srv1u.maintenanceCostPerTick +
+      elec400With1u;
+
+    // Electricity & total OPEX savings at equal 400 RPS
+    expect(elecFull2u).toBeLessThan(elec400With1u);
+    expect(opexFull2u).toBeLessThan(opex400With1u);
+
+    // Even including the full $1,100 tech_enterprise_hardware cost, 2U breaks even within Era 1
+    const opexSavingsPerTick = opex400With1u - opexFull2u;
+    const breakEvenTicksIncludingTech =
+      (capex400With2uPlusTech - capex400With1u) / opexSavingsPerTick;
+    expect(breakEvenTicksIncludingTech).toBeGreaterThan(0);
+    expect(breakEvenTicksIncludingTech).toBeLessThan(
+      SIMULATION_CONFIG.era1TargetDurationMinTicks,
+    );
+
+    // Net margin after electricity bills stays healthy (> 85%) to fund Era 2 progression
+    const gross400 = 400 * ECONOMY_CONFIG.revenuePerRequest;
+    expect((gross400 - opexFull2u) / gross400).toBeGreaterThan(0.85);
+    expect((gross400 - opex400With1u) / gross400).toBeGreaterThan(0.85);
   });
 });

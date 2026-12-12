@@ -1,4 +1,43 @@
-import type { HardwareId, HardwareItem } from './types.ts';
+import type {
+  HardwareId,
+  HardwareItem,
+  RackCabinetDefinition,
+  RackCabinetId,
+} from './types.ts';
+
+/**
+ * Era 1 (Bare Metal) structural rack cabinets placed on CPD floor slots.
+ * Cabinets do not process traffic themselves (nominalRps = 0); they provide mountable U bays
+ * for 1U/2U servers, switches, and rackmount UPS modules.
+ */
+export const ERA1_RACK_CABINETS: readonly RackCabinetDefinition[] = [
+  {
+    id: 'hw_rack_cabinet_4u',
+    era: 1,
+    name: 'Armario Rack 4U Industrial',
+    description:
+      'Armario técnico de suelo con 4U útiles, regleta PDU y ventilación de chasis. No procesa tráfico por sí solo, pero aloja servidores 1U/2U, switches y SAI.',
+    capacityU: 4,
+    floorSlotCost: 1,
+    maxCabinetsInRoom: 4,
+    purchaseCost: 350,
+    maintenanceCostPerTick: 0.15,
+    deliveryTicks: 15,
+    installTicks: 4,
+    installBurnoutCost: 6,
+    idlePowerDrawWatts: 25,
+    powerDrawWatts: 25,
+    heatOutputUnits: 0.3,
+    nominalRps: 0,
+    requiredTechId: null,
+  },
+] as const;
+
+export const RACK_CABINETS_BY_ID: Readonly<
+  Record<RackCabinetId, RackCabinetDefinition>
+> = Object.fromEntries(
+  ERA1_RACK_CABINETS.map((cabinet) => [cabinet.id, cabinet]),
+) as Readonly<Record<RackCabinetId, RackCabinetDefinition>>;
 
 /**
  * Balanced Era 1 (Bare Metal) hardware catalog.
@@ -9,15 +48,17 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_tower_recycled',
     era: 1,
     category: 'compute',
+    mountType: 'floor',
     name: 'Servidor Torre Reciclado',
     description:
-      'Equipo de oficina reacondicionado. Barato y de entrega rápida, pero ruidoso, voluminoso (4U), con disco pequeño y mayor tasa de fallos.',
+      'Equipo de oficina reacondicionado. Barato y de entrega rápida, pero ruidoso, voluminoso (4U en suelo), con disco pequeño y mayor tasa de fallos.',
     rackUnits: 4,
     purchaseCost: 300,
     maintenanceCostPerTick: 0.4,
     deliveryTicks: 15,
     installTicks: 4,
     installBurnoutCost: 6,
+    idlePowerDrawWatts: 140,
     powerDrawWatts: 280,
     heatOutputUnits: 3.5,
     coolingCapacityUnits: 0,
@@ -37,15 +78,17 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_rack_1u',
     era: 1,
     category: 'compute',
+    mountType: 'rack',
     name: 'Servidor Rack 1U Estándar',
     description:
-      'Caballo de batalla de Bare Metal. Ofrece 3.2x más capacidad que una torre en un cuarto del espacio, con 50% menor OPEX y calor por req/s.',
+      'Caballo de batalla montable en 1U dentro de cualquier armario 4U. Barato de arrancar, pero con menor eficiencia energética (5.25 W/RPS) que un 2U.',
     rackUnits: 1,
     purchaseCost: 750,
     maintenanceCostPerTick: 0.65,
     deliveryTicks: 35,
     installTicks: 4,
     installBurnoutCost: 6,
+    idlePowerDrawWatts: 190,
     powerDrawWatts: 420,
     heatOutputUnits: 5.5,
     coolingCapacityUnits: 0,
@@ -65,15 +108,17 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_rack_2u_ent',
     era: 1,
     category: 'compute',
+    mountType: 'rack',
     name: 'Servidor Rack 2U Enterprise',
     description:
-      'Nodo de alta densidad con RAID-1 y doble NIC Gigabit. Máxima eficiencia térmica, energética y de fiabilidad; base futura para hipervisores.',
+      'Nodo de 2U montable en armario 4U con RAID-1 y doble NIC Gigabit. Mayor inversión inicial, pero 33% más eficiente en W/RPS y 35% menos calor por RPS.',
     rackUnits: 2,
     purchaseCost: 1800,
     maintenanceCostPerTick: 1.35,
     deliveryTicks: 60,
     installTicks: 4,
     installBurnoutCost: 6,
+    idlePowerDrawWatts: 245,
     powerDrawWatts: 700,
     heatOutputUnits: 9.0,
     coolingCapacityUnits: 0,
@@ -93,15 +138,17 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_switch_basic',
     era: 1,
     category: 'network',
+    mountType: 'rack',
     name: 'Switch Fast Ethernet 8p',
     description:
-      'Switch no gestionado de 8 puertos 100 Mbps incluido en el arranque. Impone un techo de red de 120 req/s sobre toda la sala.',
+      'Switch montable en 1U de 8 puertos 100 Mbps incluido en el arranque. Impone un techo de red de 120 req/s sobre toda la sala.',
     rackUnits: 1,
     purchaseCost: 200,
     maintenanceCostPerTick: 0.1,
     deliveryTicks: 10,
     installTicks: 4,
     installBurnoutCost: 6,
+    idlePowerDrawWatts: 30,
     powerDrawWatts: 45,
     heatOutputUnits: 0.6,
     coolingCapacityUnits: 0,
@@ -119,15 +166,17 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_switch_gigabit',
     era: 1,
     category: 'network',
+    mountType: 'rack',
     name: 'Switch Gigabit Gestionado 24p',
     description:
-      'Switch L2/L3 de 24 puertos Gigabit. Eleva el techo agregado de la sala a 600 req/s y reduce un 35% los fallos de enlace.',
+      'Switch L2/L3 montable en 1U de 24 puertos Gigabit. Eleva el techo agregado de la sala a 600 req/s y reduce un 35% los fallos de enlace.',
     rackUnits: 1,
     purchaseCost: 650,
     maintenanceCostPerTick: 0.3,
     deliveryTicks: 25,
     installTicks: 4,
     installBurnoutCost: 6,
+    idlePowerDrawWatts: 65,
     powerDrawWatts: 110,
     heatOutputUnits: 1.5,
     coolingCapacityUnits: 0,
@@ -145,15 +194,17 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_cooling_ac_basic',
     era: 1,
     category: 'cooling',
+    mountType: 'wall',
     name: 'Aire Acondicionado Split Básico',
     description:
-      'Unidad mural de climatización activa (-14.0 heatUnits). No ocupa espacio en rack (máx. 2 unidades en pared), pero consume 600 W del circuito.',
+      'Unidad mural de climatización activa (-14.0 heatUnits). No ocupa espacio en rack (máx. 2 unidades en pared), consume 180 W en reposo y hasta 600 W bajo carga térmica.',
     rackUnits: 0,
     purchaseCost: 500,
     maintenanceCostPerTick: 0.45,
     deliveryTicks: 30,
     installTicks: 4,
     installBurnoutCost: 6,
+    idlePowerDrawWatts: 180,
     powerDrawWatts: 600,
     heatOutputUnits: 0,
     coolingCapacityUnits: 14.0,
@@ -169,15 +220,17 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_ups_basic',
     era: 1,
     category: 'power',
+    mountType: 'rack',
     name: 'SAI / UPS Rack 2000VA',
     description:
-      'Sistema de alimentación ininterrumpida en rack 2U. Filtra picos eléctricos y reduce en un 70% la probabilidad de fuentes PSU quemadas.',
+      'Sistema de alimentación ininterrumpida en rack 2U. Filtra picos eléctricos, absorbe sobrecargas breves (2000 W / 30t) y reduce un 70% las fuentes PSU quemadas.',
     rackUnits: 2,
     purchaseCost: 450,
     maintenanceCostPerTick: 0.25,
     deliveryTicks: 20,
     installTicks: 4,
     installBurnoutCost: 6,
+    idlePowerDrawWatts: 45,
     powerDrawWatts: 60,
     heatOutputUnits: 1.0,
     coolingCapacityUnits: 0,

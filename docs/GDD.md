@@ -24,8 +24,9 @@
 | `billingCycleTicks` | `60` | ticks | Ventana de evaluación de SLA, bonos/penalizaciones y resumen económico (1 ciclo = 1 minuto a `1x`). |
 | `slaRollingWindowTicks` | `60` | ticks | Ventana deslizante usada para calcular `rollingSla` en tiempo real. |
 | `initialBudget` | `1000` | `$` | Presupuesto líquido inicial (alineado con `INITIAL_STATE` en `src/engine/tick.ts`). |
-| `initialRackUnits` | `12` | U | Capacidad física del primer armario rack del cuarto de servidores. |
-| `initialMaxPowerWatts` | `3000` | W | Límite del circuito eléctrico inicial de la sala (ampliable vía Tech Tree). |
+| `initialRackUnits` | `12` (`3 × 4U`) | U | Capacidad total equivalente de 3 armarios 4U estándar (máx. `4` armarios = `16U` en sala Era 1). |
+| `rackCabinetCapacityU` | `4` | U | Capacidad útil de cada **Armario Rack 4U** (`hw_rack_cabinet_4u`) colocado en un slot de suelo. |
+| `initialMaxPowerWatts` | `3000` | W | Límite de acometida eléctrica inicial del CPD (ampliable a `5000 W` vía Tech Tree). |
 
 > **Nota para el agente de Economía y Balanceo:** Todos los valores numéricos de este documento son **valores semilla coherentes** pensados para definir órdenes de magnitud y relaciones entre sistemas. Deben modelarse como constantes en `src/data/` para facilitar su calibración iterativa mediante simulaciones *headless*.
 
@@ -34,14 +35,15 @@
 ## 2. Vertical Slice — Era 1: Bare Metal (Servidores Físicos)
 
 ### 2.1 Fantasía y Situación Inicial
-El jugador es el único ingeniero de sistemas en una startup incipiente. Empieza en un cuarto técnico modesto equipado con:
-- **1 Rack básico de 12U** y espacio auxiliar en suelo para torres.
-- **1 Servidor Torre Reciclado** (`hw_tower_recycled`) ya encendido y sirviendo tráfico inicial.
-- **1 Switch Fast Ethernet 8p** (`hw_switch_basic`) conectado al enlace de entrada.
-- **Presupuesto inicial:** `$1,000` líquidos, **Reputación:** `50/100`, **Burnout:** `0/100`, **Temperatura ambiente:** `22.0 °C`.
-- **Tráfico inicial:** `15 req/s` base (dentro de los `25 req/s` de la torre inicial, generando flujo de caja positivo desde el tick 1).
+El jugador es el único ingeniero de sistemas en una startup incipiente. Empieza en un cuarto técnico modesto equipado con (**configuración objetivo de armarios `ERA1_RACK_INITIAL_SETUP`**):
+- **1 Armario Rack 4U (`hw_rack_cabinet_4u`)** ya instalado en el primer slot de suelo del CPD (`4U` de capacidad total, `0 req/s` propios).
+- **1 Servidor Rack 1U Estándar (`hw_rack_1u`, `1U`)** montado dentro del armario y sirviendo tráfico desde el tick 1 (`80 req/s` nominales).
+- **1 Switch Fast Ethernet 8p (`hw_switch_basic`, `1U`)** montado en el mismo armario (dejando **`2U` libres inmediatos** para montar dos servidores `1U` o un futuro `2U` antes de necesitar un segundo armario).
+- **Presupuesto inicial:** `$1,000` líquidos, **Reputación:** `50/100`, **Burnout:** `0/100`, **Temperatura ambiente:** `22.0 °C`, **Acometida eléctrica:** `3,000 W`.
+- **Tráfico inicial:** `15 req/s` base (flujo de caja positivo y temperatura óptima `22.0 °C` desde el tick 1).
+- *Nota de transición del motor actual:* Hasta que `03-engine-dev` migre `createInitialState` al modelo multi-armario, el inventario heredado (`ERA1_INITIAL_INVENTORY`: 1 Torre Reciclada + 1 Switch) permanece como referencia retrocompatible.
 
-El jugador siente inmediatamente la fricción física de la era *Bare Metal*: todo se instala a mano, los envíos de hardware tardan en llegar, los discos se llenan de logs, la sala se calienta y cada apagafuegos manual desgasta al ingeniero.
+El jugador siente inmediatamente la fricción física de la era *Bare Metal*: los armarios se llenan rápido (`4U` por armario), cada servidor consume vatios que suben la factura eléctrica y presionan la acometida del CPD, los envíos tardan en llegar, los discos se llenan de logs, la sala se calienta y cada apagafuegos manual desgasta al ingeniero.
 
 ---
 
@@ -168,52 +170,52 @@ Mecánica central para evitar que el jugador haga clic infinito sin estrategia y
 
 ---
 
-### 2.4 Catálogo de Hardware (Era 1)
+### 2.4 Catálogo de Hardware, Armarios Rack 4U y Potencia Eléctrica (Era 1)
 
-Definición pensada para mapearse 1:1 en `src/data/hardware.json`.
+Definición *data-driven* materializada en `src/data/hardware.ts` y `src/data/economy.ts`.
 
-| ID (`id`) | Nombre | Categoría | Espacio | Coste (`$`) | Mantenimiento (`$/tick`) | Capacidad Clave | Energía (`W`) | Calor (`heatUnits`) | Entrega Física (`ticks`) | Desbloqueo |
+#### A. Arquitectura de Armarios Rack 4U (`ERA1_RACK_CABINETS`)
+Para reflejar la planificación espacial real de un CPD físico en Era 1, el espacio en rack se construye mediante **Armarios Rack 4U** colocados sobre los slots libres del suelo técnico:
+
+| ID (`id`) | Nombre | Montaje | Capacidad útil | Máx. en Sala | Coste (`$`) | Mantenimiento (`$/tick`) | Potencia Base (`W`) | Calor (`heatUnits`) | Entrega + Montaje | Desbloqueo |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `hw_rack_cabinet_4u` | **Armario Rack 4U Industrial** | Suelo (`1 slot`) | **`4U`** (`0 req/s`) | `4` (`16U` máx.) | `$350` | `$0.15` | `25 W` (PDU + ventiladores) | `+0.3` | `15t + 4t` (`+6` burnout) | Inicial (`1` instalado) |
+
+- **Regla de alojamiento:** Un armario `hw_rack_cabinet_4u` **no procesa tráfico por sí solo**, pero habilita `4U` montables para cualquier equipo con `mountType: 'rack'` (`hw_rack_1u`, `hw_rack_2u_ent`, `hw_switch_basic`, `hw_switch_gigabit`, `hw_ups_basic`).
+- **Combinaciones tácticas por armario (4U):**
+  - `4 × Servidor 1U` (`4U`): `320 req/s` · `1,705 W` pico · `+22.3` calor → baratos de arrancar, pero voraces en electricidad y calor.
+  - `2 × Servidor 2U` (`4U`): `400 req/s` · `1,425 W` pico · `+18.3` calor → **`+25%` más tráfico con `-16.4%` menos vatios y `-17.9%` menos calor** en el mismo armario.
+  - `1 × Servidor 2U + 2 × Servidor 1U` (`4U`): `360 req/s` · `1,565 W` pico · `+20.3` calor → transición progresiva sin desechar hardware.
+  - **Armario inicial (`ERA1_RACK_INITIAL_SETUP`):** `1 × Armario 4U` + `1 × Servidor 1U` (`1U`) + `1 × Switch Básico` (`1U`) = `2U / 4U` ocupados (`2U` libres inmediatos para escalar).
+
+#### B. Catálogo de Equipos Montables y de Sala (`ERA1_HARDWARE`)
+
+| ID (`id`) | Nombre | Categoría | Montaje (`U`) | Coste (`$`) | Mant. (`$/t`) | Capacidad Clave | Potencia (`Idle / Pico`) | Calor (`heat`) | Entrega (`t`) | Desbloqueo |
 | :--- | :--- | :--- | :---: | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
-| `hw_tower_recycled` | **Servidor Torre Reciclado** | `compute` | `4U` (suelo/rack) | `$300` | `$0.40` | `25 req/s` · `2 CPU` · `4 GB RAM` · `120 GB HDD` · `100 Mbps` | `280 W` | `+3.5` | `15` | Inicial (1 instalado) |
-| `hw_rack_1u` | **Servidor Rack 1U Estándar** | `compute` | `1U` | `$750` | `$0.65` | `80 req/s` · `4 CPU` · `16 GB RAM` · `500 GB SATA` · `1 Gbps` | `420 W` | `+5.5` | `35` | Inicial (Tienda) |
-| `hw_rack_2u_ent` | **Servidor Rack 2U Enterprise** | `compute` | `2U` | `$1,800` | `$1.35` | `200 req/s` · `8 CPU` · `64 GB RAM` · `2 TB RAID-1` · `Dual 1 Gbps` | `700 W` | `+9.0` | `60` | Tech: `tech_enterprise_hardware` |
-| `hw_switch_basic` | **Switch Fast Ethernet 8p** | `network` | `1U` | `$200` | `$0.10` | `8 puertos` · Techo `120 req/s` (`100 Mbps`) | `45 W` | `+0.6` | `10` | Inicial (1 instalado) |
-| `hw_switch_gigabit` | **Switch Gigabit Gestionado 24p** | `network` | `1U` | `$650` | `$0.30` | `24 puertos` · Techo `600 req/s` (`1 Gbps`) · `-35%` fallos de red | `110 W` | `+1.5` | `25` | Tech: `tech_gigabit_networking` |
-| `hw_cooling_ac_basic` | **Aire Acondicionado Split Básico** | `cooling` | `0U` (pared, máx. 2) | `$500` | `$0.45` | Disipación `-14.0 heatUnits` | `600 W` | `-14.0` | `30` | Inicial (Tienda) |
-| `hw_ups_basic` | **SAI / UPS Rack 2000VA** | `power` | `2U` | `$450` | `$0.25` | Respaldo `2000 W` (`30 ticks`) · `-70%` prob. PSU quemada | `60 W` | `+1.0` | `20` | Tech: `tech_ups_surge_protection` |
+| `hw_rack_1u` | **Servidor Rack 1U Estándar** | `compute` | `rack` (`1U`) | `$750` | `$0.65` | `80 req/s` · `4 CPU` · `16 GB` · `500 GB` · `1 Gbps` | `190 W / 420 W` (`5.25 W/RPS`) | `+5.5` | `35` | Inicial (1 en Armario #1 + Tienda) |
+| `hw_rack_2u_ent` | **Servidor Rack 2U Enterprise** | `compute` | `rack` (`2U`) | `$1,800` | `$1.35` | `200 req/s` · `8 CPU` · `64 GB` · `2 TB RAID-1` · `2 Gbps` | `245 W / 700 W` (`3.50 W/RPS`) | `+9.0` | `60` | Tech: `tech_enterprise_hardware` |
+| `hw_tower_recycled` | **Servidor Torre Reciclado** | `compute` | `floor` (`4U` eq.) | `$300` | `$0.40` | `25 req/s` · `2 CPU` · `4 GB` · `120 GB` · `100 Mbps` | `140 W / 280 W` (`11.20 W/RPS`) | `+3.5` | `15` | Inicial (Tienda / legacy) |
+| `hw_switch_basic` | **Switch Fast Ethernet 8p** | `network` | `rack` (`1U`) | `$200` | `$0.10` | `8 puertos` · Techo `120 req/s` (`100 Mbps`) | `30 W / 45 W` | `+0.6` | `10` | Inicial (1 en Armario #1) |
+| `hw_switch_gigabit` | **Switch Gigabit Gestionado 24p** | `network` | `rack` (`1U`) | `$650` | `$0.30` | `24 puertos` · Techo `600 req/s` (`1 Gbps`) · `-35%` fallos red | `65 W / 110 W` | `+1.5` | `25` | Tech: `tech_gigabit_networking` |
+| `hw_cooling_ac_basic` | **Aire Acondicionado Split Básico** | `cooling` | `wall` (`0U`, máx. 2) | `$500` | `$0.45` | Disipación `-14.0 heatUnits` | `180 W / 600 W` | `-14.0` | `30` | Inicial (Tienda) |
+| `hw_ups_basic` | **SAI / UPS Rack 2000VA** | `power` | `rack` (`2U`) | `$450` | `$0.25` | Respaldo / *peak-shaving* `2000 W` (`30t`) · `-70%` PSU | `45 W / 60 W` | `+1.0` | `20` | Tech: `tech_ups_surge_protection` |
+
+#### C. Sistema de Potencia Consumida, Factura Eléctrica y Límite del CPD (`POWER_CONFIG`)
+- **Consumo dinámico Idle vs. Carga:** Cada equipo activo consume su potencia base en reposo (`idlePowerDrawWatts`) más un componente proporcional a su carga de trabajo (`cpuLoad`, tráfico de red o carga térmica en el A/C) hasta `powerDrawWatts` (100% carga).
+- **Gasto energético por tick:** El flujo de caja descuenta cada tick `(totalPowerWatts / 1000) * $0.55` (`electricityCostPerKwTick`). En servidores `1U` (`5.25 W/RPS`) la factura eléctrica pesa mucho más que en servidores `2U` (`3.50 W/RPS`), incentivando la consolidación en `2U` a medio plazo.
+- **Límite de acometida eléctrica del CPD:**
+  - **Base:** `3,000 W` (`3.0 kW`). **Ampliada:** `5,000 W` (`5.0 kW`) tras investigar `tech_enterprise_hardware`.
+  - **Alerta preventiva (`>= 85%`):** Aviso amarillo en la barra eléctrica del HUD (`2,550 W` / `4,250 W`) y log `[WARN]`.
+  - **Sobrecarga (`> 100%`):** Si el consumo supera la acometida, se aplica un **recargo tarifario de `1.5x`** sobre la electricidad del tick y el desgaste de PSU se multiplica por **`2.5x`** (`overloadPsuFailureMultiplier`).
+  - **Integración con el SAI / UPS (`hw_ups_basic`):** Si hay un UPS online, su batería (`2,000 W` durante `30 ticks`) absorbe picos de sobrecarga transitorios y mantiene el filtro de `-70%` en fallos de PSU, dando margen táctico para apagar carga o completar la ampliación a `5 kW`.
+- **Feedback visual 2D (`04-pixi-artist`) y táctil móvil (`05-mobile-ui-dev`):**
+  - **Canvas 2D:** Cada `hw_rack_cabinet_4u` muestra sus `4` bahías físicas numeradas (`U1–U4`), con chasis `1U` finos y `2U` dobles encajados dentro del armario; si la sala supera el `85%` de potencia, un indicador LED ámbar/rojo parpadea en la acometida/PDU.
+  - **HUD móvil (sin `:hover`, objetivos `>= 44px`):** Pill de energía en cabecera (`1.42 / 3.00 kW · -$0.78/t`) y en la tienda etiqueta clara de `1U` / `2U`, `W/RPS` y espacio libre en armarios (`2U libres`).
 
 #### Notas Tácticas del Catálogo
-- **Trade-off Torre vs. Rack 1U**: La Torre Reciclada llega rápido (`15 ticks`) y es barata (`$300`), pero tiene un multiplicador de fallos alto (`failureRateMultiplier: 1.4`), disco pequeño (se llena rápido de logs) y ocupa `4U` equivalentes. El Rack 1U ofrece `3.2x` más tráfico en `1/4` del espacio, pero exige planificación por sus `35 ticks` de envío.
-- **Tensión Energía vs. Refrigeración**: Cada unidad de A/C enfría `-14.0 heatUnits`, pero consume `600 W` del circuito de `3,000 W` de la sala, obligando a equilibrar cómputo, climatización y la ampliación eléctrica de Tier 3.
-- **Instalación física**: Al llegar una entrega tras `deliveryTicks`, el jugador realiza un clic de montaje rápido (`installDurationTicks: 4`, `burnoutCost: +6`) o puede vender hardware obsoleto recuperando el `40%` del valor de compra (`salvageRefundRate: 0.40`).
-
-#### Contrato JSON Propuesto (`src/data/hardware.json`)
-```json
-{
-  "id": "hw_rack_1u",
-  "era": 1,
-  "category": "compute",
-  "name": "Servidor Rack 1U Estándar",
-  "rackUnits": 1,
-  "purchaseCost": 750,
-  "maintenanceCostPerTick": 0.65,
-  "deliveryTicks": 35,
-  "installTicks": 4,
-  "installBurnoutCost": 6,
-  "powerDrawWatts": 420,
-  "heatOutputUnits": 5.5,
-  "coolingCapacityUnits": 0,
-  "failureRateMultiplier": 1.0,
-  "specs": {
-    "nominalRps": 80,
-    "cpuCores": 4,
-    "ramGb": 16,
-    "diskGb": 500,
-    "nicMbps": 1000
-  },
-  "requiredTechId": null
-}
-```
+- **Trade-off 1U vs. 2U:** El Servidor `1U` es accesible desde el minuto 0 (`$750`, entrega `35t`) y permite llenar rápido los primeros huecos del armario, pero consume `5.25 W/RPS` y `0.069 heat/RPS`. El Servidor `2U Enterprise` exige mayor CAPEX (`$1,800`), `tech_enterprise_hardware` y `60t` de envío, pero reduce un **33.3%** la factura eléctrica por RPS y un **34.5%** el calor por RPS, resultando más rentable a medio plazo (ver tabla de ROI en `docs/ECONOMY.md`).
+- **Tensión Energía vs. Refrigeración:** Cada unidad de A/C enfría `-14.0 heatUnits`, pero consume hasta `600 W` del circuito de `3,000 W`, obligando a equilibrar cómputo, climatización y la ampliación eléctrica de Tier 3.
+- **Instalación física:** Al llegar una entrega tras `deliveryTicks`, el jugador realiza un toque de montaje rápido (`installTicks: 4`, `installBurnoutCost: +6`) o puede desmontar/vender hardware obsoleto recuperando el `40%` del valor de compra (`salvageRefundRate: 0.40`).
 
 ---
 

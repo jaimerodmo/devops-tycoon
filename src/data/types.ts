@@ -74,10 +74,35 @@ export type HardwareSpecs =
   | CoolingSpecs
   | PowerSpecs;
 
+export type HardwareMountType = 'rack' | 'floor' | 'wall';
+
+export type RackCabinetId = 'hw_rack_cabinet_4u';
+
+export interface RackCabinetDefinition {
+  readonly id: RackCabinetId;
+  readonly era: EraId;
+  readonly name: string;
+  readonly description: string;
+  readonly capacityU: number;
+  readonly floorSlotCost: number;
+  readonly maxCabinetsInRoom: number;
+  readonly purchaseCost: number;
+  readonly maintenanceCostPerTick: number;
+  readonly deliveryTicks: number;
+  readonly installTicks: number;
+  readonly installBurnoutCost: number;
+  readonly idlePowerDrawWatts: number;
+  readonly powerDrawWatts: number;
+  readonly heatOutputUnits: number;
+  readonly nominalRps: 0;
+  readonly requiredTechId: TechId | null;
+}
+
 export interface HardwareItem {
   readonly id: HardwareId;
   readonly era: EraId;
   readonly category: HardwareCategory;
+  readonly mountType: HardwareMountType;
   readonly name: string;
   readonly description: string;
   readonly rackUnits: number;
@@ -86,6 +111,9 @@ export interface HardwareItem {
   readonly deliveryTicks: number;
   readonly installTicks: number;
   readonly installBurnoutCost: number;
+  /** Base power draw in Watts at 0% load (idle / standby). */
+  readonly idlePowerDrawWatts: number;
+  /** Peak rated power draw in Watts at 100% load. */
   readonly powerDrawWatts: number;
   readonly heatOutputUnits: number;
   readonly coolingCapacityUnits: number;
@@ -97,6 +125,35 @@ export interface HardwareItem {
 export interface InitialHardwarePlacement {
   readonly hardwareId: HardwareId;
   readonly quantity: number;
+}
+
+export interface InitialRackCabinetPlacement {
+  readonly cabinetId: RackCabinetId;
+  readonly quantity: number;
+}
+
+export interface InitialRackSetup {
+  readonly cabinets: readonly InitialRackCabinetPlacement[];
+  readonly mountedHardware: readonly InitialHardwarePlacement[];
+}
+
+export interface RackArchitectureConfig {
+  readonly defaultCabinetId: RackCabinetId;
+  readonly cabinetCapacityU: number;
+  readonly initialCabinetsInstalled: number;
+  readonly maxCabinetsEra1: number;
+  readonly mountableCategories: readonly HardwareCategory[];
+}
+
+export interface PowerGridConfig {
+  readonly electricityCostPerKwTick: number;
+  readonly baseGridLimitWatts: number;
+  readonly upgradedGridLimitWatts: number;
+  readonly warningLoadRatio: number;
+  readonly overloadThresholdRatio: number;
+  readonly overloadTariffMultiplier: number;
+  readonly overloadPsuFailureMultiplier: number;
+  readonly upsPeakShavingEnabled: boolean;
 }
 
 export type IncidentScope = 'server' | 'network' | 'room' | 'global';
