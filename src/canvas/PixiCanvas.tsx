@@ -254,6 +254,81 @@ export function PixiCanvas({
           touchAction: 'none',
         }}
       />
+      <div
+        role="group"
+        aria-label="Controles de cámara"
+        style={{
+          position: 'absolute',
+          right: 'max(10px, env(safe-area-inset-right))',
+          bottom: 'calc(84px + env(safe-area-inset-bottom))',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '6px',
+          zIndex: 8,
+          pointerEvents: 'auto',
+        }}
+      >
+        <button
+          type="button"
+          aria-label="Acercar cámara"
+          onClick={() => sceneRef.current?.zoomIn()}
+          style={{
+            minWidth: '44px',
+            minHeight: '44px',
+            borderRadius: '10px',
+            border: '2px solid #111827',
+            backgroundColor: 'rgba(30, 41, 59, 0.92)',
+            color: '#f8fafc',
+            fontWeight: 800,
+            fontSize: '18px',
+            lineHeight: 1,
+            cursor: 'pointer',
+            boxShadow: '0 3px 0 #111827',
+          }}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          aria-label="Alejar cámara"
+          onClick={() => sceneRef.current?.zoomOut()}
+          style={{
+            minWidth: '44px',
+            minHeight: '44px',
+            borderRadius: '10px',
+            border: '2px solid #111827',
+            backgroundColor: 'rgba(30, 41, 59, 0.92)',
+            color: '#f8fafc',
+            fontWeight: 800,
+            fontSize: '18px',
+            lineHeight: 1,
+            cursor: 'pointer',
+            boxShadow: '0 3px 0 #111827',
+          }}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          aria-label="Centrar vista CPD"
+          onClick={() => sceneRef.current?.resetCamera()}
+          style={{
+            minWidth: '44px',
+            minHeight: '44px',
+            borderRadius: '10px',
+            border: '2px solid #111827',
+            backgroundColor: 'rgba(15, 23, 42, 0.92)',
+            color: '#38bdf8',
+            fontWeight: 800,
+            fontSize: '15px',
+            lineHeight: 1,
+            cursor: 'pointer',
+            boxShadow: '0 3px 0 #111827',
+          }}
+        >
+          ⌖
+        </button>
+      </div>
       {contextLost ? (
         <div
           role="status"
