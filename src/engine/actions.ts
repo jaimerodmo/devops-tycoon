@@ -5,18 +5,21 @@ import {
   ERA2_UNLOCK_REQUIREMENT,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
+  MAINTENANCE_CONFIG,
   SIMULATION_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type { IncidentId } from '../data/index.ts';
 import {
+  appendFeedback,
   appendLog,
   computeRoomResourceUsage,
   deriveHardwareStatus,
   getBurnoutBand,
   getDerivedModifiers,
   getThermalBand,
+  isHardwareOperational,
 } from './modifiers.ts';
 import type {
   ActiveIncident,
@@ -26,6 +29,7 @@ import type {
   GameState,
   HardwareInstance,
   LogEntry,
+  MaintenanceFeedback,
   Rng,
   RoomState,
   TrafficState,
@@ -1113,6 +1117,359 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         action,
       );
     }
+
+    case 'MAINTAIN_HARDWARE': {
+      const busyReason = isEngineerAvailable(state.engineer);
+      if (busyReason !== null) {
+        return rejectAction(state, action, busyReason);
+      }
+
+      const target = state.hardware.find((u) => u.id === action.instanceId);
+      if (!target) {
+        return rejectAction(state, action, 'Hardware instance not found');
+      }
+
+      if (!isHardwareOperational(target.status)) {
+        return rejectAction(
+          state,
+          action,
+          `No se puede mantener ${target.hostname} en estado ${target.status}`,
+        );
+      }
+
+      if (target.maintenanceCooldownRemaining > 0) {
+        return rejectAction(
+          state,
+          action,
+          `Mantenimiento en cooldown (${target.maintenanceCooldownRemaining}t)`,
+        );
+      }
+
+      const burnoutCost =
+        target.category === 'compute'
+          ? MAINTENANCE_CONFIG.computeBurnoutCost
+          : target.category === 'cooling'
+            ? MAINTENANCE_CONFIG.coolingBurnoutCost
+            : target.category === 'network'
+              ? MAINTENANCE_CONFIG.networkBurnoutCost
+              : MAINTENANCE_CONFIG.powerBurnoutCost;
+
+      const burnoutRes = applyManualBurnoutCost(
+        state.engineer,
+        state.tick,
+        burnoutCost,
+      );
+      if (burnoutRes.collapsed) {
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'ERR',
+          'engineer',
+          `Burnout collapse during maintenance on ${target.hostname}! Locked out for ${BURNOUT_CONFIG.lockoutDurationTicks} ticks`,
+        );
+        const fbRes = appendFeedback(
+          state.recentFeedback,
+          state.nextFeedbackId,
+          state.tick,
+          'hardware',
+          target.id,
+          'Burnout! Bloqueado',
+          'warning',
+        );
+        return acceptAction(
+          {
+            ...state,
+            engineer: burnoutRes.engineer,
+            logs: logRes.logs,
+            nextLogId: logRes.nextLogId,
+            recentFeedback: fbRes.recentFeedback,
+            nextFeedbackId: fbRes.nextFeedbackId,
+          },
+          action,
+        );
+      }
+
+      let hardware = state.hardware;
+      let room = state.room;
+      let logMessage = '';
+      let feedbackText = '';
+      let feedbackTone: 'success' | 'info' | 'cooling' = 'success';
+
+      if (target.category === 'compute') {
+        const spec = HARDWARE_BY_ID[target.hardwareId];
+        const baseRatio =
+          spec.specs.kind === 'compute' ? spec.specs.baseDiskUsedRatio : 0;
+        const diskGb = spec.specs.kind === 'compute' ? spec.specs.diskGb : 0;
+        const baseDiskGb = diskGb * baseRatio;
+        const freedGb = Math.max(0, target.diskUsedGb - baseDiskGb);
+        const pctBonus = Math.round(
+          MAINTENANCE_CONFIG.computeEfficiencyBonusRatio * 100,
+        );
+
+        hardware = state.hardware.map((u) =>
+          u.id === target.id
+            ? {
+                ...u,
+                diskUsedGb: baseDiskGb,
+                diskUsedRatio: baseRatio,
+                diskWarningLogged: false,
+                maintenanceCooldownRemaining:
+                  MAINTENANCE_CONFIG.computeCooldownTicks,
+                maintenanceBoostRemainingTicks:
+                  MAINTENANCE_CONFIG.computeBoostDurationTicks,
+              }
+            : u,
+        );
+        logMessage = `Mantenimiento básico: logs limpiados (-${freedGb.toFixed(1)} GB) y +${pctBonus}% RPS (${MAINTENANCE_CONFIG.computeBoostDurationTicks}t)`;
+        feedbackText =
+          freedGb >= 1
+            ? `Logs OK · +${pctBonus}% RPS`
+            : `Optimizado · +${pctBonus}% RPS`;
+        feedbackTone = 'success';
+      } else if (target.category === 'cooling') {
+        const cooledTemp = Math.max(
+          THERMAL_CONFIG.ambientTempC,
+          state.room.temperatureC - MAINTENANCE_CONFIG.coolingTempDropC,
+        );
+        const actualDrop = Math.max(0, state.room.temperatureC - cooledTemp);
+        const clearedShutdown =
+          state.room.thermalShutdownActive &&
+          cooledTemp < THERMAL_CONFIG.shutdownRecoveryTempC
+            ? false
+            : state.room.thermalShutdownActive;
+        const nextThermalBand = getThermalBand(cooledTemp, clearedShutdown);
+        const pctCooling = Math.round(
+          MAINTENANCE_CONFIG.coolingBonusRatio * 100,
+        );
+
+        room = {
+          ...state.room,
+          temperatureC: cooledTemp,
+          thermalShutdownActive: clearedShutdown,
+          thermalState: nextThermalBand.id,
+        };
+        hardware = state.hardware.map((u) =>
+          u.id === target.id
+            ? {
+                ...u,
+                maintenanceCooldownRemaining:
+                  MAINTENANCE_CONFIG.coolingCooldownTicks,
+                maintenanceBoostRemainingTicks:
+                  MAINTENANCE_CONFIG.coolingBoostDurationTicks,
+              }
+            : u,
+        );
+        logMessage = `Limpieza de filtros A/C (-${actualDrop.toFixed(1)}°C, +${pctCooling}% frío por ${MAINTENANCE_CONFIG.coolingBoostDurationTicks}t)`;
+        feedbackText =
+          actualDrop >= 0.1
+            ? `-${actualDrop.toFixed(1)}°C · Filtros OK`
+            : `Filtros OK · +${pctCooling}% Frío`;
+        feedbackTone = 'cooling';
+      } else if (target.category === 'network') {
+        const pctNet = Math.round(
+          MAINTENANCE_CONFIG.networkCapacityBonusRatio * 100,
+        );
+        hardware = state.hardware.map((u) =>
+          u.id === target.id
+            ? {
+                ...u,
+                maintenanceCooldownRemaining:
+                  MAINTENANCE_CONFIG.networkCooldownTicks,
+                maintenanceBoostRemainingTicks:
+                  MAINTENANCE_CONFIG.networkBoostDurationTicks,
+              }
+            : u,
+        );
+        logMessage = `Caché purgada y reglas revisadas (+${pctNet}% red por ${MAINTENANCE_CONFIG.networkBoostDurationTicks}t)`;
+        feedbackText = `Caché OK · +${pctNet}% Red`;
+        feedbackTone = 'info';
+      } else {
+        const pctPower = Math.round(
+          MAINTENANCE_CONFIG.powerDrawReductionRatio * 100,
+        );
+        hardware = state.hardware.map((u) =>
+          u.id === target.id
+            ? {
+                ...u,
+                maintenanceCooldownRemaining:
+                  MAINTENANCE_CONFIG.powerCooldownTicks,
+                maintenanceBoostRemainingTicks:
+                  MAINTENANCE_CONFIG.powerBoostDurationTicks,
+              }
+            : u,
+        );
+        const usage = computeRoomResourceUsage(
+          hardware,
+          state.pendingDeliveries,
+          modifiers,
+          state.activeIncidents,
+        );
+        room = {
+          ...state.room,
+          currentPowerWatts: usage.currentPowerWatts,
+        };
+        logMessage = `Test de baterías UPS (-${pctPower}% consumo por ${MAINTENANCE_CONFIG.powerBoostDurationTicks}t)`;
+        feedbackText = `UPS OK · -${pctPower}% W`;
+        feedbackTone = 'info';
+      }
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        target.hostname,
+        logMessage,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'hardware',
+        target.id,
+        feedbackText,
+        feedbackTone,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          hardware,
+          room,
+          engineer: burnoutRes.engineer,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'DESK_QUICK_REST': {
+      const busyReason = isEngineerAvailable(state.engineer);
+      if (busyReason !== null) {
+        return rejectAction(state, action, busyReason);
+      }
+      if (state.engineer.deskRestCooldownRemaining > 0) {
+        return rejectAction(
+          state,
+          action,
+          `Descanso en cooldown (${state.engineer.deskRestCooldownRemaining}t)`,
+        );
+      }
+
+      const nextBurnout = Math.max(
+        BURNOUT_CONFIG.minBurnout,
+        state.engineer.burnout - MAINTENANCE_CONFIG.deskRestBurnoutReduction,
+      );
+      const actualDrop = Math.max(0, state.engineer.burnout - nextBurnout);
+      const nextBand = getBurnoutBand(nextBurnout, 0);
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'desk',
+        actualDrop >= 1
+          ? `Descanso rápido con café (-${Math.round(actualDrop)}% estrés, ahora ${Math.round(nextBurnout)}%)`
+          : 'Café rápido en el escritorio (estrés al 0%)',
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'desk',
+        null,
+        actualDrop >= 1 ? `-${Math.round(actualDrop)}% Estrés` : 'Café OK · 0%',
+        'success',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          engineer: {
+            ...state.engineer,
+            burnout: nextBurnout,
+            stateId: nextBand.id,
+            deskRestCooldownRemaining: MAINTENANCE_CONFIG.deskRestCooldownTicks,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'SMART_MAINTAIN': {
+      if (action.target.kind === 'desk') {
+        return applyAction(state, { type: 'DESK_QUICK_REST' });
+      }
+
+      const targetId = action.target.instanceId;
+      const target = state.hardware.find((u) => u.id === targetId);
+      if (!target) {
+        return rejectAction(state, action, 'Hardware instance not found');
+      }
+
+      // Priority 1: Active incident directly affecting this hardware unit
+      const directIncident = state.activeIncidents.find(
+        (inc) => inc.targetHardwareId === target.id,
+      );
+      if (directIncident) {
+        return applyAction(state, {
+          type: 'RESOLVE_INCIDENT',
+          incidentInstanceId: directIncident.id,
+        });
+      }
+
+      // Priority 1b: Room/global incidents mapped to cooling (overheating) or network (traffic spike)
+      if (target.category === 'cooling') {
+        const overheatIncident = state.activeIncidents.find(
+          (inc) => inc.incidentId === 'inc_overheating',
+        );
+        if (overheatIncident) {
+          return applyAction(state, {
+            type: 'RESOLVE_INCIDENT',
+            incidentInstanceId: overheatIncident.id,
+          });
+        }
+      } else if (
+        target.category === 'network' &&
+        state.traffic.rateLimitRemainingTicks === 0
+      ) {
+        const spikeIncident = state.activeIncidents.find(
+          (inc) => inc.incidentId === 'inc_traffic_spike',
+        );
+        if (spikeIncident) {
+          return applyAction(state, {
+            type: 'RESOLVE_INCIDENT',
+            incidentInstanceId: spikeIncident.id,
+          });
+        }
+      }
+
+      // Priority 1.5: Delivered equipment awaiting physical mounting
+      if (target.status === 'AWAITING_INSTALL') {
+        return applyAction(state, {
+          type: 'INSTALL_HARDWARE',
+          instanceId: target.id,
+        });
+      }
+
+      // Priority 2: Category-specific basic tactical maintenance
+      return applyAction(state, {
+        type: 'MAINTAIN_HARDWARE',
+        instanceId: target.id,
+      });
+    }
   }
 }
 
@@ -1125,11 +1482,14 @@ export interface EngineerStepResult {
   readonly traffic: TrafficState;
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
+  readonly recentFeedback: readonly MaintenanceFeedback[];
+  readonly nextFeedbackId: number;
 }
 
 /**
  * Advances the engineer's lockout countdown, active manual task completion (including fatigue
- * mistake retries), micro-break cooldown, and passive burnout recovery.
+ * mistake retries), micro-break & desk-rest cooldowns, per-hardware maintenance timers,
+ * and passive burnout recovery.
  */
 export function advanceEngineerStep(params: {
   readonly tick: number;
@@ -1142,11 +1502,28 @@ export function advanceEngineerStep(params: {
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
   readonly maxLogEntries: number;
+  readonly recentFeedback: readonly MaintenanceFeedback[];
+  readonly nextFeedbackId: number;
   readonly rng: Rng;
 }): EngineerStepResult {
   const { tick, maxLogEntries, rng } = params;
   let engineer = params.engineer;
-  let hardware = [...params.hardware];
+  let hardware = params.hardware.map((unit) =>
+    unit.maintenanceCooldownRemaining > 0 ||
+    unit.maintenanceBoostRemainingTicks > 0
+      ? {
+          ...unit,
+          maintenanceCooldownRemaining: Math.max(
+            0,
+            unit.maintenanceCooldownRemaining - 1,
+          ),
+          maintenanceBoostRemainingTicks: Math.max(
+            0,
+            unit.maintenanceBoostRemainingTicks - 1,
+          ),
+        }
+      : unit,
+  );
   let activeIncidents = [...params.activeIncidents];
   const incidentCooldowns: Record<IncidentId, number> = {
     ...params.incidentCooldowns,
@@ -1155,12 +1532,24 @@ export function advanceEngineerStep(params: {
   let traffic = params.traffic;
   let logs = params.logs;
   let nextLogId = params.nextLogId;
+  let recentFeedback = params.recentFeedback;
+  let nextFeedbackId = params.nextFeedbackId;
 
-  // Decrement micro-break cooldown
-  if (engineer.microBreakCooldownRemaining > 0) {
+  // Decrement micro-break & desk quick-rest cooldowns
+  if (
+    engineer.microBreakCooldownRemaining > 0 ||
+    engineer.deskRestCooldownRemaining > 0
+  ) {
     engineer = {
       ...engineer,
-      microBreakCooldownRemaining: engineer.microBreakCooldownRemaining - 1,
+      microBreakCooldownRemaining: Math.max(
+        0,
+        engineer.microBreakCooldownRemaining - 1,
+      ),
+      deskRestCooldownRemaining: Math.max(
+        0,
+        engineer.deskRestCooldownRemaining - 1,
+      ),
     };
   }
 
@@ -1204,6 +1593,8 @@ export function advanceEngineerStep(params: {
       traffic,
       logs,
       nextLogId,
+      recentFeedback,
+      nextFeedbackId,
     };
   }
 
@@ -1292,6 +1683,17 @@ export function advanceEngineerStep(params: {
             );
             logs = logRes.logs;
             nextLogId = logRes.nextLogId;
+            const fbRes = appendFeedback(
+              recentFeedback,
+              nextFeedbackId,
+              tick,
+              'hardware',
+              task.targetHardwareId,
+              'Instalado · Online',
+              'success',
+            );
+            recentFeedback = fbRes.recentFeedback;
+            nextFeedbackId = fbRes.nextFeedbackId;
             break;
           }
 
@@ -1343,6 +1745,17 @@ export function advanceEngineerStep(params: {
             );
             logs = logRes.logs;
             nextLogId = logRes.nextLogId;
+            const fbRes = appendFeedback(
+              recentFeedback,
+              nextFeedbackId,
+              tick,
+              'hardware',
+              task.targetHardwareId,
+              'Logs OK',
+              'success',
+            );
+            recentFeedback = fbRes.recentFeedback;
+            nextFeedbackId = fbRes.nextFeedbackId;
             break;
           }
 
@@ -1389,6 +1802,17 @@ export function advanceEngineerStep(params: {
             );
             logs = logRes.logs;
             nextLogId = logRes.nextLogId;
+            const fbRes = appendFeedback(
+              recentFeedback,
+              nextFeedbackId,
+              tick,
+              'hardware',
+              task.targetHardwareId,
+              'Reinicio OK',
+              'success',
+            );
+            recentFeedback = fbRes.recentFeedback;
+            nextFeedbackId = fbRes.nextFeedbackId;
             break;
           }
 
@@ -1412,6 +1836,18 @@ export function advanceEngineerStep(params: {
             );
             logs = logRes.logs;
             nextLogId = logRes.nextLogId;
+            const netUnit = hardware.find((u) => u.category === 'network');
+            const fbRes = appendFeedback(
+              recentFeedback,
+              nextFeedbackId,
+              tick,
+              netUnit ? 'hardware' : 'room',
+              netUnit?.id ?? null,
+              'Rate Limit OK',
+              'info',
+            );
+            recentFeedback = fbRes.recentFeedback;
+            nextFeedbackId = fbRes.nextFeedbackId;
             break;
           }
 
@@ -1420,6 +1856,7 @@ export function advanceEngineerStep(params: {
               BURNOUT_CONFIG.minBurnout,
               engineer.burnout - BURNOUT_CONFIG.microBreakBurnoutReduction,
             );
+            const actualDrop = Math.max(0, engineer.burnout - nextBurnout);
             const band = getBurnoutBand(nextBurnout, 0);
             engineer = {
               ...engineer,
@@ -1439,6 +1876,19 @@ export function advanceEngineerStep(params: {
             );
             logs = logRes.logs;
             nextLogId = logRes.nextLogId;
+            const fbRes = appendFeedback(
+              recentFeedback,
+              nextFeedbackId,
+              tick,
+              'desk',
+              null,
+              actualDrop >= 1
+                ? `-${Math.round(actualDrop)}% Estrés`
+                : 'Café OK · 0%',
+              'success',
+            );
+            recentFeedback = fbRes.recentFeedback;
+            nextFeedbackId = fbRes.nextFeedbackId;
             break;
           }
 
@@ -1468,6 +1918,18 @@ export function advanceEngineerStep(params: {
                 );
                 logs = logRes.logs;
                 nextLogId = logRes.nextLogId;
+                const netUnit = hardware.find((u) => u.category === 'network');
+                const fbRes = appendFeedback(
+                  recentFeedback,
+                  nextFeedbackId,
+                  tick,
+                  netUnit ? 'hardware' : 'room',
+                  netUnit?.id ?? null,
+                  'Pico Mitigado',
+                  'info',
+                );
+                recentFeedback = fbRes.recentFeedback;
+                nextFeedbackId = fbRes.nextFeedbackId;
               } else {
                 activeIncidents = activeIncidents.filter(
                   (inc) => inc.id !== incident.id,
@@ -1486,6 +1948,7 @@ export function advanceEngineerStep(params: {
                     THERMAL_CONFIG.ambientTempC,
                     room.temperatureC - tempDrop,
                   );
+                  const actualDrop = Math.max(0, room.temperatureC - cooledTemp);
                   const clearedShutdown =
                     room.thermalShutdownActive &&
                     cooledTemp < THERMAL_CONFIG.shutdownRecoveryTempC
@@ -1513,6 +1976,22 @@ export function advanceEngineerStep(params: {
                   );
                   logs = logRes.logs;
                   nextLogId = logRes.nextLogId;
+                  const coolingUnit = hardware.find(
+                    (u) => u.category === 'cooling',
+                  );
+                  const fbRes = appendFeedback(
+                    recentFeedback,
+                    nextFeedbackId,
+                    tick,
+                    coolingUnit ? 'hardware' : 'room',
+                    coolingUnit?.id ?? null,
+                    actualDrop >= 0.1
+                      ? `-${actualDrop.toFixed(1)}°C · Resuelto`
+                      : 'Incidente resuelto',
+                    'cooling',
+                  );
+                  recentFeedback = fbRes.recentFeedback;
+                  nextFeedbackId = fbRes.nextFeedbackId;
                 } else if (incident.targetHardwareId !== null) {
                   hardware = hardware.map((u) => {
                     if (u.id !== incident.targetHardwareId) return u;
@@ -1568,6 +2047,17 @@ export function advanceEngineerStep(params: {
                   );
                   logs = logRes.logs;
                   nextLogId = logRes.nextLogId;
+                  const fbRes = appendFeedback(
+                    recentFeedback,
+                    nextFeedbackId,
+                    tick,
+                    'hardware',
+                    incident.targetHardwareId,
+                    'Incidente resuelto',
+                    'success',
+                  );
+                  recentFeedback = fbRes.recentFeedback;
+                  nextFeedbackId = fbRes.nextFeedbackId;
                 }
               }
             }
@@ -1613,5 +2103,7 @@ export function advanceEngineerStep(params: {
     traffic,
     logs,
     nextLogId,
+    recentFeedback,
+    nextFeedbackId,
   };
 }

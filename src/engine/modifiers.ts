@@ -3,6 +3,7 @@ import {
   COMPUTE_RESOURCE_CONFIG,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
+  MAINTENANCE_CONFIG,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -19,10 +20,12 @@ import type {
 import type {
   ActiveIncident,
   DerivedModifiers,
+  FeedbackTone,
   HardwareInstance,
   HardwareStatus,
   LogEntry,
   LogLevel,
+  MaintenanceFeedback,
   PendingDelivery,
 } from './types.ts';
 
@@ -314,11 +317,23 @@ export function computeRoomResourceUsage(
 } {
   let usedRackUnits = 0;
   let currentPowerWatts = 0;
+  let upsPowerBoostActive = false;
 
   for (const unit of hardware) {
     const item = HARDWARE_BY_ID[unit.hardwareId];
     usedRackUnits += item.rackUnits;
     currentPowerWatts += getHardwarePowerWatts(unit, modifiers, activeIncidents);
+    if (
+      unit.category === 'power' &&
+      isHardwareOperational(unit.status) &&
+      unit.maintenanceBoostRemainingTicks > 0
+    ) {
+      upsPowerBoostActive = true;
+    }
+  }
+
+  if (upsPowerBoostActive) {
+    currentPowerWatts *= 1 - MAINTENANCE_CONFIG.powerDrawReductionRatio;
   }
 
   let pendingRackUnits = 0;
@@ -399,6 +414,8 @@ export function createHardwareInstance(
     rebootRemainingTicks: 0,
     diskWarningLogged: false,
     ramWarningLogged: false,
+    maintenanceCooldownRemaining: 0,
+    maintenanceBoostRemainingTicks: 0,
   };
 }
 
@@ -430,6 +447,43 @@ export function appendLog(
   return {
     logs: bounded,
     nextLogId: nextLogId + 1,
+  };
+}
+
+const MAX_FEEDBACK_ENTRIES = 8;
+
+/**
+ * Appends a structured floating-text feedback event while keeping the ring buffer bounded.
+ */
+export function appendFeedback(
+  recentFeedback: readonly MaintenanceFeedback[],
+  nextFeedbackId: number,
+  tick: number,
+  targetKind: 'hardware' | 'desk' | 'room',
+  targetHardwareId: string | null,
+  text: string,
+  tone: FeedbackTone,
+): {
+  readonly recentFeedback: readonly MaintenanceFeedback[];
+  readonly nextFeedbackId: number;
+} {
+  const entry: MaintenanceFeedback = {
+    id: nextFeedbackId,
+    tick,
+    targetKind,
+    targetHardwareId,
+    text,
+    tone,
+  };
+  const updated = [...recentFeedback, entry];
+  const bounded =
+    updated.length > MAX_FEEDBACK_ENTRIES
+      ? updated.slice(updated.length - MAX_FEEDBACK_ENTRIES)
+      : updated;
+
+  return {
+    recentFeedback: bounded,
+    nextFeedbackId: nextFeedbackId + 1,
   };
 }
 

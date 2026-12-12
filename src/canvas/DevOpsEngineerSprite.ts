@@ -28,7 +28,7 @@ export interface IsoEngineerUpdateParams {
 }
 
 const WALK_TILES_PER_SEC = 1.65;
-const SPRINT_TILES_PER_SEC = 4.6;
+const SPRINT_TILES_PER_SEC = 5.4;
 const WAYPOINT_EPSILON = 0.06;
 const STRIDE_RAD_PER_TILE = 5.4;
 const CELEBRATION_DURATION_SEC = 0.78;
@@ -128,11 +128,12 @@ export class DevOpsEngineerSprite {
   private patrolIndex = 0;
   private patrolPauseRemaining = 1.4;
 
-  // Interactive tap-to-repair command state
+  // Interactive tap-to-maintain command state
   private tapCommand: {
     readonly standTile: GridPoint;
     readonly faceTile: GridPoint;
-    readonly tool: 'wrench' | 'laptop';
+    readonly tool: EngineerTool;
+    readonly onWorkComplete?: () => void;
     workRemaining: number;
     arrived: boolean;
   } | null = null;
@@ -896,19 +897,22 @@ export class DevOpsEngineerSprite {
 
   /**
    * Sends the DevOps engineer sprinting along isometric aisles to the adjacent tile
-   * of a tapped machine to perform a quick repair animation with sparks/code & celebration.
+   * of a tapped machine or desk to perform a quick work animation with sparks/code & celebration,
+   * then invokes onWorkComplete to dispatch the real engine action.
    */
   public commandRepairAt(
     standTile: GridPoint,
     faceTile: GridPoint,
-    tool: 'wrench' | 'laptop',
+    tool: EngineerTool,
     blockedTiles: ReadonlySet<string>,
-    workDurationSec = 1.45,
+    workDurationSec = 0.34,
+    onWorkComplete?: () => void,
   ): void {
     this.tapCommand = {
       standTile,
       faceTile,
       tool,
+      onWorkComplete,
       workRemaining: workDurationSec,
       arrived: false,
     };
@@ -1104,7 +1108,8 @@ export class DevOpsEngineerSprite {
       return;
     }
 
-    // 3. Priority 3: Player tapped a machine -> sprint, quick work with sparks/code, celebration!
+    // 3. Priority 3: Player tapped a machine or desk -> sprint, quick work with sparks/code,
+    // celebration, then trigger the real engine action via onWorkComplete.
     if (this.tapCommand !== null) {
       const cmd = this.tapCommand;
       if (!cmd.arrived) {
@@ -1120,14 +1125,24 @@ export class DevOpsEngineerSprite {
           cmd.arrived = true;
         }
       } else {
-        cmd.workRemaining -= animDt;
+        cmd.workRemaining -= dt;
         this.faceTowardsTile(cmd.faceTile);
         this.applyWorkingPose(cmd.tool, cmd.faceTile, isStressed, animDt, onEmitFx);
         if (cmd.workRemaining <= 0) {
-          this.triggerCelebration(cmd.faceTile, onEmitFx, onRepairComplete);
+          const callback = cmd.onWorkComplete;
+          const faceTile = cmd.faceTile;
+          // Celebration jump + success FX (floating text from the engine replaces the checkmark)
+          this.celebrationTimer = CELEBRATION_DURATION_SEC;
+          const pos = isoToScreen(this.gx, this.gy);
+          onEmitFx('success', pos.x, pos.y - 46);
           this.tapCommand = null;
           this.activePath = [];
           this.pathGoalKey = '';
+          if (callback) {
+            callback();
+          } else {
+            onRepairComplete(faceTile);
+          }
         }
       }
       this.syncScreenTransform();

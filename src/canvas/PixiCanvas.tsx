@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Application } from 'pixi.js';
-import type { GameState } from '../engine/index.ts';
+import type { GameState, SmartTapTarget } from '../engine/index.ts';
 import { ServerRoomScene } from './ServerRoomScene.ts';
 
 interface PixiCanvasProps {
   readonly gameState: GameState;
   readonly selectedHardwareId: string | null;
   readonly onSelectHardware: (id: string | null) => void;
+  readonly onSmartMaintain: (target: SmartTapTarget) => void;
 }
 
 interface RendererFailure {
@@ -21,12 +22,15 @@ export function PixiCanvas({
   gameState,
   selectedHardwareId,
   onSelectHardware,
+  onSmartMaintain,
 }: PixiCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ServerRoomScene | null>(null);
   const latestStateRef = useRef<GameState>(gameState);
   const latestSelectedRef = useRef<string | null>(selectedHardwareId);
   const onSelectRef = useRef<(id: string | null) => void>(onSelectHardware);
+  const onSmartMaintainRef =
+    useRef<(target: SmartTapTarget) => void>(onSmartMaintain);
 
   const [initError, setInitError] = useState<RendererFailure | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -36,7 +40,8 @@ export function PixiCanvas({
     latestStateRef.current = gameState;
     latestSelectedRef.current = selectedHardwareId;
     onSelectRef.current = onSelectHardware;
-  }, [gameState, selectedHardwareId, onSelectHardware]);
+    onSmartMaintainRef.current = onSmartMaintain;
+  }, [gameState, selectedHardwareId, onSelectHardware, onSmartMaintain]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -123,9 +128,15 @@ export function PixiCanvas({
 
         container.replaceChildren(canvasEl);
 
-        const scene = new ServerRoomScene(app, (id) => {
-          onSelectRef.current(id);
-        });
+        const scene = new ServerRoomScene(
+          app,
+          (id) => {
+            onSelectRef.current(id);
+          },
+          (target) => {
+            onSmartMaintainRef.current(target);
+          },
+        );
         sceneRef.current = scene;
         scene.resize(initialWidth, initialHeight);
         scene.updateState(latestStateRef.current, latestSelectedRef.current);

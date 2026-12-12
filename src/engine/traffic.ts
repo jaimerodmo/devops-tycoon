@@ -3,6 +3,7 @@ import {
   ERA1_TRAFFIC_CONFIG,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
+  MAINTENANCE_CONFIG,
 } from '../data/index.ts';
 import type { ThermalBand } from '../data/index.ts';
 import {
@@ -157,7 +158,29 @@ export function simulateTrafficAndComputeStep(params: {
   let logs = params.logs;
   let nextLogId = params.nextLogId;
 
-  // 1. Incoming traffic generation (logistic base * SLA retention multiplier * wave * PRNG noise * viral spike)
+  // 1. Network switch ceiling (online switches without uplink isolation) & active firewall boost
+  let switchCapacityRps = 0;
+  let totalSwitchPorts = 0;
+  let networkBoostActive = false;
+  for (const unit of params.hardware) {
+    if (unit.category !== 'network' || !isHardwareOperational(unit.status)) {
+      continue;
+    }
+    const spec = HARDWARE_BY_ID[unit.hardwareId];
+    if (spec.specs.kind === 'network') {
+      const unitBoost =
+        unit.maintenanceBoostRemainingTicks > 0
+          ? 1 + MAINTENANCE_CONFIG.networkCapacityBonusRatio
+          : 1.0;
+      if (unit.maintenanceBoostRemainingTicks > 0) {
+        networkBoostActive = true;
+      }
+      switchCapacityRps = Math.max(switchCapacityRps, spec.specs.maxRps * unitBoost);
+      totalSwitchPorts += spec.specs.ports;
+    }
+  }
+
+  // 2. Incoming traffic generation (logistic base * SLA retention multiplier * wave * PRNG noise * damped viral spike)
   const baseRps = computeBaseTrafficRps(tick, reputation);
   const waveMultiplier =
     1 +
@@ -168,7 +191,13 @@ export function simulateTrafficAndComputeStep(params: {
   const activeSpike = activeIncidents.find(
     (inc) => inc.incidentId === 'inc_traffic_spike',
   );
-  const spikeMultiplier = activeSpike?.trafficMultiplier ?? 1.0;
+  const rawSpikeMultiplier = activeSpike?.trafficMultiplier ?? 1.0;
+  const spikeMultiplier =
+    networkBoostActive && rawSpikeMultiplier > 1
+      ? 1 +
+        (rawSpikeMultiplier - 1) *
+          (1 - MAINTENANCE_CONFIG.networkSpikeDampingRatio)
+      : rawSpikeMultiplier;
 
   const incomingRps = Math.max(
     ERA1_TRAFFIC_CONFIG.floorRps,
@@ -178,20 +207,6 @@ export function simulateTrafficAndComputeStep(params: {
       (1 + noise) *
       spikeMultiplier,
   );
-
-  // 2. Network switch ceiling (online switches without uplink isolation)
-  let switchCapacityRps = 0;
-  let totalSwitchPorts = 0;
-  for (const unit of params.hardware) {
-    if (unit.category !== 'network' || !isHardwareOperational(unit.status)) {
-      continue;
-    }
-    const spec = HARDWARE_BY_ID[unit.hardwareId];
-    if (spec.specs.kind === 'network') {
-      switchCapacityRps = Math.max(switchCapacityRps, spec.specs.maxRps);
-      totalSwitchPorts += spec.specs.ports;
-    }
-  }
 
   const routedRps = Math.min(incomingRps, switchCapacityRps);
   const networkDroppedRps = Math.max(0, incomingRps - routedRps);
@@ -279,12 +294,18 @@ export function simulateTrafficAndComputeStep(params: {
       }
     }
 
+    const maintenanceBoostFactor =
+      unit.maintenanceBoostRemainingTicks > 0
+        ? 1 + MAINTENANCE_CONFIG.computeEfficiencyBonusRatio
+        : 1.0;
+
     const effectiveRps =
       spec.specs.nominalRps *
       (1 - modifiers.serverCpuOverheadRatio) *
       ramFactor *
       thermalBand.performanceMultiplier *
-      serverIncidentFactor;
+      serverIncidentFactor *
+      maintenanceBoostFactor;
 
     capacities.push(Math.max(0, effectiveRps));
   }

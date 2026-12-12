@@ -358,6 +358,29 @@ export interface EconomyConfig {
   readonly bankruptcyGraceTicks: number;
 }
 
+export interface MaintenanceConfig {
+  readonly computeCooldownTicks: number;
+  readonly computeEfficiencyBonusRatio: number;
+  readonly computeBoostDurationTicks: number;
+  readonly computeBurnoutCost: number;
+  readonly coolingCooldownTicks: number;
+  readonly coolingTempDropC: number;
+  readonly coolingBonusRatio: number;
+  readonly coolingBoostDurationTicks: number;
+  readonly coolingBurnoutCost: number;
+  readonly networkCooldownTicks: number;
+  readonly networkCapacityBonusRatio: number;
+  readonly networkSpikeDampingRatio: number;
+  readonly networkBoostDurationTicks: number;
+  readonly networkBurnoutCost: number;
+  readonly powerCooldownTicks: number;
+  readonly powerDrawReductionRatio: number;
+  readonly powerBoostDurationTicks: number;
+  readonly powerBurnoutCost: number;
+  readonly deskRestCooldownTicks: number;
+  readonly deskRestBurnoutReduction: number;
+}
+
 export interface EraUnlockRequirement {
   readonly targetEra: EraId;
   readonly sustainedRpsThreshold: number;

@@ -163,6 +163,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     nextEntitySeq,
     nextLogId: initialLog.nextLogId,
     maxLogEntries,
+    nextFeedbackId: 1,
     hardware,
     pendingDeliveries: [],
     activeIncidents: [],
@@ -173,6 +174,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       lastManualActionTick: null,
       lockoutRemainingTicks: 0,
       microBreakCooldownRemaining: 0,
+      deskRestCooldownRemaining: 0,
       activeTask: null,
     },
     room: {
@@ -243,6 +245,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       completedTechIds,
     }),
     logs: initialLog.logs,
+    recentFeedback: [],
     lastActionResult: null,
   };
 }
@@ -275,6 +278,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   let logs = state.logs;
   let nextLogId = state.nextLogId;
   const maxLogEntries = state.maxLogEntries;
+  let recentFeedback = state.recentFeedback;
+  let nextFeedbackId = state.nextFeedbackId;
 
   let hardware = [...state.hardware];
   let activeIncidents = [...state.activeIncidents];
@@ -335,6 +340,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     logs,
     nextLogId,
     maxLogEntries,
+    recentFeedback,
+    nextFeedbackId,
     rng,
   });
   engineer = engineerRes.engineer;
@@ -345,6 +352,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   traffic = engineerRes.traffic;
   logs = engineerRes.logs;
   nextLogId = engineerRes.nextLogId;
+  recentFeedback = engineerRes.recentFeedback;
+  nextFeedbackId = engineerRes.nextFeedbackId;
 
   // Advance active research (paused during burnout lockout per BURNOUT_CONFIG)
   const researchPausedByLockout =
@@ -669,6 +678,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     rngState,
     nextEntitySeq,
     nextLogId,
+    nextFeedbackId,
     hardware,
     pendingDeliveries,
     activeIncidents,
@@ -708,5 +718,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     },
     era2Progress,
     logs,
+    recentFeedback,
   };
 }
