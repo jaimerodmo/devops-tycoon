@@ -4,6 +4,8 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  POWER_CONFIG,
+  RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -12,6 +14,7 @@ import {
 import type {
   BurnoutBand,
   HardwareId,
+  RackCabinetId,
   SlaBand,
   TechId,
   TechModifier,
@@ -27,6 +30,7 @@ import type {
   LogLevel,
   MaintenanceFeedback,
   PendingDelivery,
+  RackCabinetInstance,
 } from './types.ts';
 
 function applyModifierOp(
@@ -270,6 +274,7 @@ export function isHardwareOperational(status: HardwareStatus): boolean {
 
 /**
  * Calculates live electrical power draw (watts) for a hardware instance.
+ * Compute servers scale dynamically between idlePowerDrawWatts (0% CPU) and powerDrawWatts (100% CPU).
  */
 export function getHardwarePowerWatts(
   instance: HardwareInstance,
@@ -291,38 +296,145 @@ export function getHardwarePowerWatts(
   let powerMultiplier =
     spec.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
 
+  let hasUnitIncident = false;
   for (const incident of activeIncidents) {
     if (incident.targetHardwareId === instance.id) {
+      hasUnitIncident = true;
       const def = INCIDENTS_BY_ID[incident.incidentId];
       powerMultiplier *= def.effects.powerDrawMultiplier;
     }
+  }
+
+  if (spec.category === 'compute' && !hasUnitIncident) {
+    const clampedLoad = Math.max(0, Math.min(1, instance.cpuLoadRatio));
+    const dynamicWatts =
+      spec.idlePowerDrawWatts +
+      (spec.powerDrawWatts - spec.idlePowerDrawWatts) * clampedLoad;
+    return dynamicWatts * powerMultiplier;
   }
 
   return spec.powerDrawWatts * powerMultiplier;
 }
 
 /**
- * Computes room rack unit usage and active/pending electrical load.
+ * Creates a fresh JSON-serializable RackCabinetInstance (e.g., 4U Industrial Rack Cabinet).
+ */
+export function createRackCabinetInstance(
+  cabinetId: RackCabinetId,
+  seq: number,
+  purchasedAtTick: number,
+): RackCabinetInstance {
+  const spec = RACK_CABINETS_BY_ID[cabinetId];
+  const padded = String(seq).padStart(2, '0');
+  return {
+    id: `rack_${seq}`,
+    cabinetId,
+    name: `Rack-${padded} (${spec.capacityU}U)`,
+    totalU: spec.capacityU,
+    usedU: 0,
+    freeU: spec.capacityU,
+    installedHardwareIds: [],
+    purchasedAtTick,
+  };
+}
+
+/**
+ * Recomputes each rack cabinet's occupied U, free U, and installed hardware IDs
+ * from the authoritative hardware and pendingDeliveries arrays.
+ */
+export function syncRacksUsage(
+  racks: readonly RackCabinetInstance[],
+  hardware: readonly HardwareInstance[],
+  pendingDeliveries: readonly PendingDelivery[],
+): readonly RackCabinetInstance[] {
+  return racks.map((rack) => {
+    const installedIds: string[] = [];
+    let usedU = 0;
+
+    for (const unit of hardware) {
+      if (unit.rackId === rack.id) {
+        installedIds.push(unit.id);
+        usedU += HARDWARE_BY_ID[unit.hardwareId].rackUnits;
+      }
+    }
+
+    for (const delivery of pendingDeliveries) {
+      if (delivery.targetRackId === rack.id) {
+        usedU += HARDWARE_BY_ID[delivery.hardwareId].rackUnits;
+      }
+    }
+
+    return {
+      ...rack,
+      usedU,
+      freeU: Math.max(0, rack.totalU - usedU),
+      installedHardwareIds: installedIds,
+    };
+  });
+}
+
+/**
+ * Finds a rack cabinet with at least requiredU free space.
+ * If preferredRackId is provided, validates that specific rack; otherwise returns the first rack with room.
+ */
+export function findRackWithFreeSpace(
+  racks: readonly RackCabinetInstance[],
+  requiredU: number,
+  preferredRackId?: string,
+): RackCabinetInstance | null {
+  if (preferredRackId !== undefined) {
+    const target = racks.find((rack) => rack.id === preferredRackId);
+    if (!target || target.freeU < requiredU) {
+      return null;
+    }
+    return target;
+  }
+  return racks.find((rack) => rack.freeU >= requiredU) ?? null;
+}
+
+/**
+ * Computes room rack unit usage, active/pending electrical load, and live energy cost per tick.
  */
 export function computeRoomResourceUsage(
   hardware: readonly HardwareInstance[],
   pendingDeliveries: readonly PendingDelivery[],
   modifiers: DerivedModifiers,
   activeIncidents: readonly ActiveIncident[],
+  racks: readonly RackCabinetInstance[] = [],
 ): {
+  readonly maxRackUnits: number;
   readonly usedRackUnits: number;
   readonly pendingRackUnits: number;
   readonly currentPowerWatts: number;
+  readonly ratedPowerWatts: number;
   readonly pendingPowerWatts: number;
+  readonly powerLoadRatio: number;
+  readonly powerOverloadActive: boolean;
+  readonly energyCostPerTick: number;
 } {
   let usedRackUnits = 0;
   let currentPowerWatts = 0;
+  let ratedPowerWatts = 0;
   let upsPowerBoostActive = false;
+
+  for (const rack of racks) {
+    const rackWatts = RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts;
+    currentPowerWatts += rackWatts;
+    ratedPowerWatts += rackWatts;
+  }
 
   for (const unit of hardware) {
     const item = HARDWARE_BY_ID[unit.hardwareId];
-    usedRackUnits += item.rackUnits;
-    currentPowerWatts += getHardwarePowerWatts(unit, modifiers, activeIncidents);
+    if (item.mountType === 'rack') {
+      usedRackUnits += item.rackUnits;
+    }
+    const liveWatts = getHardwarePowerWatts(unit, modifiers, activeIncidents);
+    currentPowerWatts += liveWatts;
+    if (liveWatts > 0) {
+      const ratedMult =
+        item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
+      ratedPowerWatts += item.powerDrawWatts * ratedMult;
+    }
     if (
       unit.category === 'power' &&
       isHardwareOperational(unit.status) &&
@@ -341,17 +453,42 @@ export function computeRoomResourceUsage(
 
   for (const delivery of pendingDeliveries) {
     const item = HARDWARE_BY_ID[delivery.hardwareId];
-    pendingRackUnits += item.rackUnits;
+    if (item.mountType === 'rack') {
+      pendingRackUnits += item.rackUnits;
+    }
     const mult =
       item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
     pendingPowerWatts += item.powerDrawWatts * mult;
   }
 
+  const maxRackUnits =
+    racks.length > 0
+      ? racks.reduce((sum, rack) => sum + rack.totalU, 0)
+      : SIMULATION_CONFIG.initialRackUnits;
+  const powerLoadRatio =
+    modifiers.maxPowerWatts > 0
+      ? currentPowerWatts / modifiers.maxPowerWatts
+      : 0;
+  const powerOverloadActive =
+    powerLoadRatio > POWER_CONFIG.overloadThresholdRatio;
+  const overloadMultiplier = powerOverloadActive
+    ? POWER_CONFIG.overloadTariffMultiplier
+    : 1.0;
+  const energyCostPerTick =
+    (currentPowerWatts / 1000) *
+    POWER_CONFIG.electricityCostPerKwTick *
+    overloadMultiplier;
+
   return {
+    maxRackUnits,
     usedRackUnits,
     pendingRackUnits,
     currentPowerWatts,
+    ratedPowerWatts,
     pendingPowerWatts,
+    powerLoadRatio,
+    powerOverloadActive,
+    energyCostPerTick,
   };
 }
 
@@ -387,6 +524,7 @@ export function createHardwareInstance(
   purchasedAtTick: number,
   installedAtTick: number | null,
   status: HardwareStatus,
+  rackId: string | null = null,
 ): HardwareInstance {
   const item = HARDWARE_BY_ID[hardwareId];
   const isCompute = item.specs.kind === 'compute';
@@ -398,6 +536,7 @@ export function createHardwareInstance(
     id: `hw_${seq}`,
     hardwareId,
     category: item.category,
+    rackId,
     hostname: formatHostname(hardwareId, seq),
     status,
     purchasedAtTick,

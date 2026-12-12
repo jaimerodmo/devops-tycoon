@@ -6,6 +6,8 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  RACK_ARCHITECTURE_CONFIG,
+  RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
@@ -15,11 +17,14 @@ import {
   appendFeedback,
   appendLog,
   computeRoomResourceUsage,
+  createRackCabinetInstance,
   deriveHardwareStatus,
+  findRackWithFreeSpace,
   getBurnoutBand,
   getDerivedModifiers,
   getThermalBand,
   isHardwareOperational,
+  syncRacksUsage,
 } from './modifiers.ts';
 import type {
   ActiveIncident,
@@ -176,6 +181,127 @@ export function applyAction(state: GameState, action: GameAction): GameState {
   const modifiers = getDerivedModifiers(state.research.completedTechIds);
 
   switch (action.type) {
+    case 'BUY_RACK_CABINET': {
+      const cabinetId =
+        action.cabinetId ?? RACK_ARCHITECTURE_CONFIG.defaultCabinetId;
+      const cabinetSpec = RACK_CABINETS_BY_ID[cabinetId];
+      if (!cabinetSpec) {
+        return rejectAction(
+          state,
+          action,
+          `Unknown rack cabinet id: ${cabinetId}`,
+        );
+      }
+
+      if (state.racks.length >= cabinetSpec.maxCabinetsInRoom) {
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'WARN',
+          'shop',
+          `Límite de armarios alcanzado (máx. ${cabinetSpec.maxCabinetsInRoom} armarios en Era 1)`,
+        );
+        return rejectAction(
+          { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
+          action,
+          `Max rack cabinets reached (${cabinetSpec.maxCabinetsInRoom})`,
+        );
+      }
+
+      if (state.money < cabinetSpec.purchaseCost) {
+        return rejectAction(
+          state,
+          action,
+          `Insufficient funds ($${state.money.toFixed(0)} < $${cabinetSpec.purchaseCost})`,
+        );
+      }
+
+      const usage = computeRoomResourceUsage(
+        state.hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        state.racks,
+      );
+      if (
+        usage.ratedPowerWatts +
+          usage.pendingPowerWatts +
+          cabinetSpec.powerDrawWatts >
+        modifiers.maxPowerWatts
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Exceeds room electrical limit (${modifiers.maxPowerWatts}W)`,
+        );
+      }
+
+      const newRack = createRackCabinetInstance(
+        cabinetId,
+        state.nextEntitySeq,
+        state.tick,
+      );
+      const racks = syncRacksUsage(
+        [...state.racks, newRack],
+        state.hardware,
+        state.pendingDeliveries,
+      );
+      const updatedUsage = computeRoomResourceUsage(
+        state.hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        racks,
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'shop',
+        `Installed ${cabinetSpec.name} (${newRack.name}, -$$${cabinetSpec.purchaseCost})`.replace(
+          '-$$',
+          '-$',
+        ),
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - cabinetSpec.purchaseCost,
+          totalPowerWatts: updatedUsage.currentPowerWatts,
+          maxPowerWatts: modifiers.maxPowerWatts,
+          energyCostPerTick: updatedUsage.energyCostPerTick,
+          nextEntitySeq: state.nextEntitySeq + 1,
+          racks,
+          room: {
+            ...state.room,
+            maxRackUnits: updatedUsage.maxRackUnits,
+            usedRackUnits: updatedUsage.usedRackUnits,
+            pendingRackUnits: updatedUsage.pendingRackUnits,
+            maxPowerWatts: modifiers.maxPowerWatts,
+            currentPowerWatts: updatedUsage.currentPowerWatts,
+            totalPowerWatts: updatedUsage.currentPowerWatts,
+            pendingPowerWatts: updatedUsage.pendingPowerWatts,
+            powerLoadRatio: updatedUsage.powerLoadRatio,
+            powerOverloadActive: updatedUsage.powerOverloadActive,
+          },
+          economy: {
+            ...state.economy,
+            totalCapexSpent:
+              state.economy.totalCapexSpent + cabinetSpec.purchaseCost,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'BUY_SERVER':
     case 'BUY_HARDWARE': {
       const item = HARDWARE_BY_ID[action.hardwareId];
       if (!item) {
@@ -219,23 +345,46 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         }
       }
 
+      const syncedRacks = syncRacksUsage(
+        state.racks,
+        state.hardware,
+        state.pendingDeliveries,
+      );
+      let targetRackId: string | null = null;
+      if (item.mountType === 'rack') {
+        const assignedRack = findRackWithFreeSpace(
+          syncedRacks,
+          item.rackUnits,
+          action.rackId,
+        );
+        if (!assignedRack) {
+          const warnMsg =
+            'Sin espacio en racks: compra un Armario 4U primero';
+          const logRes = appendLog(
+            state.logs,
+            state.nextLogId,
+            state.maxLogEntries,
+            state.tick,
+            'WARN',
+            'shop',
+            warnMsg,
+          );
+          return rejectAction(
+            { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
+            action,
+            warnMsg,
+          );
+        }
+        targetRackId = assignedRack.id;
+      }
+
       const usage = computeRoomResourceUsage(
         state.hardware,
         state.pendingDeliveries,
         modifiers,
         state.activeIncidents,
+        syncedRacks,
       );
-
-      if (
-        usage.usedRackUnits + usage.pendingRackUnits + item.rackUnits >
-        state.room.maxRackUnits
-      ) {
-        return rejectAction(
-          state,
-          action,
-          `Insufficient rack space (${usage.usedRackUnits + usage.pendingRackUnits}/${state.room.maxRackUnits}U)`,
-        );
-      }
 
       const itemWatts =
         item.powerDrawWatts *
@@ -243,7 +392,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           ? modifiers.coolingPowerDrawMultiplier
           : 1.0);
       if (
-        usage.currentPowerWatts + usage.pendingPowerWatts + itemWatts >
+        usage.ratedPowerWatts + usage.pendingPowerWatts + itemWatts >
         modifiers.maxPowerWatts
       ) {
         return rejectAction(
@@ -259,18 +408,26 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         {
           id: deliveryId,
           hardwareId: item.id,
+          targetRackId,
           orderedAtTick: state.tick,
           totalDeliveryTicks: item.deliveryTicks,
           remainingTicks: item.deliveryTicks,
         },
       ];
 
+      const racks = syncRacksUsage(
+        syncedRacks,
+        state.hardware,
+        pendingDeliveries,
+      );
       const updatedUsage = computeRoomResourceUsage(
         state.hardware,
         pendingDeliveries,
         modifiers,
         state.activeIncidents,
+        racks,
       );
+      const rackSuffix = targetRackId !== null ? ` -> ${targetRackId}` : '';
       const logRes = appendLog(
         state.logs,
         state.nextLogId,
@@ -278,21 +435,30 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         state.tick,
         'ECON',
         'shop',
-        `Ordered ${item.name} (-$${item.purchaseCost}, ETA ${item.deliveryTicks}t)`,
+        `Ordered ${item.name}${rackSuffix} (-$${item.purchaseCost}, ETA ${item.deliveryTicks}t)`,
       );
 
       return acceptAction(
         {
           ...state,
           money: state.money - item.purchaseCost,
+          totalPowerWatts: updatedUsage.currentPowerWatts,
+          maxPowerWatts: modifiers.maxPowerWatts,
+          energyCostPerTick: updatedUsage.energyCostPerTick,
           nextEntitySeq: state.nextEntitySeq + 1,
+          racks,
           pendingDeliveries,
           room: {
             ...state.room,
+            maxRackUnits: updatedUsage.maxRackUnits,
             usedRackUnits: updatedUsage.usedRackUnits,
             pendingRackUnits: updatedUsage.pendingRackUnits,
+            maxPowerWatts: modifiers.maxPowerWatts,
             currentPowerWatts: updatedUsage.currentPowerWatts,
+            totalPowerWatts: updatedUsage.currentPowerWatts,
             pendingPowerWatts: updatedUsage.pendingPowerWatts,
+            powerLoadRatio: updatedUsage.powerLoadRatio,
+            powerOverloadActive: updatedUsage.powerOverloadActive,
           },
           economy: {
             ...state.economy,
@@ -329,13 +495,14 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         state.pendingDeliveries,
         modifiers,
         state.activeIncidents,
+        state.racks,
       );
       const itemWatts =
         item.powerDrawWatts *
         (item.category === 'cooling'
           ? modifiers.coolingPowerDrawMultiplier
           : 1.0);
-      if (usage.currentPowerWatts + itemWatts > modifiers.maxPowerWatts) {
+      if (usage.ratedPowerWatts + itemWatts > modifiers.maxPowerWatts) {
         return rejectAction(
           state,
           action,
@@ -435,11 +602,17 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       const activeIncidents = state.activeIncidents.filter(
         (inc) => inc.targetHardwareId !== target.id,
       );
+      const racks = syncRacksUsage(
+        state.racks,
+        hardware,
+        state.pendingDeliveries,
+      );
       const usage = computeRoomResourceUsage(
         hardware,
         state.pendingDeliveries,
         modifiers,
         activeIncidents,
+        racks,
       );
       const logRes = appendLog(
         state.logs,
@@ -455,14 +628,22 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         {
           ...state,
           money: state.money + refund,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: modifiers.maxPowerWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          racks,
           hardware,
           activeIncidents,
           room: {
             ...state.room,
+            maxRackUnits: usage.maxRackUnits,
             usedRackUnits: usage.usedRackUnits,
             pendingRackUnits: usage.pendingRackUnits,
             currentPowerWatts: usage.currentPowerWatts,
+            totalPowerWatts: usage.currentPowerWatts,
             pendingPowerWatts: usage.pendingPowerWatts,
+            powerLoadRatio: usage.powerLoadRatio,
+            powerOverloadActive: usage.powerOverloadActive,
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -499,13 +680,14 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           state.pendingDeliveries,
           modifiers,
           state.activeIncidents,
+          state.racks,
         );
         const itemWatts =
           item.powerDrawWatts *
           (item.category === 'cooling'
             ? modifiers.coolingPowerDrawMultiplier
             : 1.0);
-        if (usage.currentPowerWatts + itemWatts > modifiers.maxPowerWatts) {
+        if (usage.ratedPowerWatts + itemWatts > modifiers.maxPowerWatts) {
           return rejectAction(
             state,
             action,
@@ -555,6 +737,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         state.pendingDeliveries,
         modifiers,
         state.activeIncidents,
+        state.racks,
       );
       const logRes = appendLog(
         state.logs,
@@ -569,10 +752,16 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       return acceptAction(
         {
           ...state,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: modifiers.maxPowerWatts,
+          energyCostPerTick: usage.energyCostPerTick,
           hardware,
           room: {
             ...state.room,
             currentPowerWatts: usage.currentPowerWatts,
+            totalPowerWatts: usage.currentPowerWatts,
+            powerLoadRatio: usage.powerLoadRatio,
+            powerOverloadActive: usage.powerOverloadActive,
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -1305,10 +1494,14 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           state.pendingDeliveries,
           modifiers,
           state.activeIncidents,
+          state.racks,
         );
         room = {
           ...state.room,
           currentPowerWatts: usage.currentPowerWatts,
+          totalPowerWatts: usage.currentPowerWatts,
+          powerLoadRatio: usage.powerLoadRatio,
+          powerOverloadActive: usage.powerOverloadActive,
         };
         logMessage = `Test de baterías UPS (-${pctPower}% consumo por ${MAINTENANCE_CONFIG.powerBoostDurationTicks}t)`;
         feedbackText = `UPS OK · -${pctPower}% W`;
@@ -1337,6 +1530,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       return acceptAction(
         {
           ...state,
+          totalPowerWatts: room.currentPowerWatts,
           hardware,
           room,
           engineer: burnoutRes.engineer,

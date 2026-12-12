@@ -154,7 +154,7 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
       ...base,
       hardware: base.hardware.map((u) =>
         u.id === tower.id
-          ? { ...u, diskUsedGb: 90, diskUsedRatio: 0.75, diskWarningLogged: true }
+          ? { ...u, diskUsedGb: 375, diskUsedRatio: 0.75, diskWarningLogged: true }
           : u,
       ),
     };

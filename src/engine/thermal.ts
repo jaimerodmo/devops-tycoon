@@ -2,11 +2,13 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  RACK_CABINETS_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type { ThermalBand } from '../data/index.ts';
 import {
   appendLog,
+  getHardwarePowerWatts,
   getThermalBand,
   isHardwareOperational,
 } from './modifiers.ts';
@@ -15,6 +17,7 @@ import type {
   DerivedModifiers,
   HardwareInstance,
   LogEntry,
+  RackCabinetInstance,
   RoomState,
 } from './types.ts';
 
@@ -28,10 +31,13 @@ export interface ThermalStepResult {
 /**
  * Executes Step 3: deterministic room thermodynamics (Newton's law ambient equilibrium),
  * active A/C and emergency ventilation cooling, and thermal shutdown hysteresis.
+ * Compute heat scales directly with live consumed Watts so energy-efficient 2U servers
+ * generate less heat per RPS than 1U servers.
  */
 export function simulateThermalStep(params: {
   readonly tick: number;
   readonly room: RoomState;
+  readonly racks?: readonly RackCabinetInstance[];
   readonly hardware: readonly HardwareInstance[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly modifiers: DerivedModifiers;
@@ -39,14 +45,25 @@ export function simulateThermalStep(params: {
   readonly nextLogId: number;
   readonly maxLogEntries: number;
 }): ThermalStepResult {
-  const { tick, room, hardware, activeIncidents, modifiers, maxLogEntries } =
-    params;
+  const {
+    tick,
+    room,
+    racks = [],
+    hardware,
+    activeIncidents,
+    modifiers,
+    maxLogEntries,
+  } = params;
 
   let logs = params.logs;
   let nextLogId = params.nextLogId;
 
   let heatOutputUnits = 0;
   let activeCoolingUnits = 0;
+
+  for (const rack of racks) {
+    heatOutputUnits += RACK_CABINETS_BY_ID[rack.cabinetId].heatOutputUnits;
+  }
 
   for (const unit of hardware) {
     if (
@@ -93,10 +110,14 @@ export function simulateThermalStep(params: {
         heatOutputUnits +=
           spec.heatOutputUnits * THERMAL_CONFIG.computeIdleHeatRatio;
       } else {
-        const heatFactor =
-          THERMAL_CONFIG.computeIdleHeatRatio +
-          THERMAL_CONFIG.computeLoadHeatRatio * unit.cpuLoadRatio;
-        heatOutputUnits += spec.heatOutputUnits * heatFactor;
+        // Link heat output directly to live consumed Watts relative to rated peak power
+        const liveWatts = getHardwarePowerWatts(unit, modifiers, activeIncidents);
+        const powerRatio =
+          spec.powerDrawWatts > 0
+            ? liveWatts / spec.powerDrawWatts
+            : THERMAL_CONFIG.computeIdleHeatRatio +
+              THERMAL_CONFIG.computeLoadHeatRatio * unit.cpuLoadRatio;
+        heatOutputUnits += spec.heatOutputUnits * powerRatio;
       }
     } else {
       // Non-compute active hardware (switch, UPS)

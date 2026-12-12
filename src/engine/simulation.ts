@@ -1,10 +1,11 @@
 import {
   BURNOUT_CONFIG,
   ECONOMY_CONFIG,
-  ERA1_INITIAL_INVENTORY,
+  ERA1_RACK_INITIAL_SETUP,
   ERA1_TRAFFIC_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   HARDWARE_BY_ID,
+  RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -18,11 +19,14 @@ import {
   computeNextSlaTrafficMultiplier,
   computeRoomResourceUsage,
   createHardwareInstance,
+  createRackCabinetInstance,
+  findRackWithFreeSpace,
   getBurnoutBand,
   getDerivedModifiers,
   getSlaBand,
   getThermalBand,
   isHardwareInstalled,
+  syncRacksUsage,
 } from './modifiers.ts';
 import { DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 import { simulateThermalStep } from './thermal.ts';
@@ -35,6 +39,7 @@ import type {
   GameStatus,
   HardwareInstance,
   PendingDelivery,
+  RackCabinetInstance,
   Rng,
 } from './types.ts';
 
@@ -86,18 +91,38 @@ function computeEra2Progress(params: {
 
 /**
  * Creates a fresh, JSON-serializable initial GameState for Era 1 (Bare Metal)
- * initialized strictly from src/data/ definitions.
+ * initialized strictly from src/data/ definitions (1x 4U Rack Cabinet + 1x 1U Server + 1x Switch).
  */
 export function createInitialState(config?: EngineInitConfig): GameState {
   const seed = config?.seed ?? DEFAULT_RNG_SEED;
   const initialBudget = config?.initialBudget ?? ECONOMY_CONFIG.initialBudget;
   const maxLogEntries = config?.maxLogEntries ?? DEFAULT_MAX_LOG_ENTRIES;
 
+  let racks: RackCabinetInstance[] = [];
   const hardware: HardwareInstance[] = [];
   let nextEntitySeq = 1;
 
-  for (const placement of ERA1_INITIAL_INVENTORY) {
+  for (const cabinetPlacement of ERA1_RACK_INITIAL_SETUP.cabinets) {
+    for (let i = 0; i < cabinetPlacement.quantity; i++) {
+      racks.push(
+        createRackCabinetInstance(
+          cabinetPlacement.cabinetId,
+          nextEntitySeq++,
+          0,
+        ),
+      );
+    }
+  }
+
+  for (const placement of ERA1_RACK_INITIAL_SETUP.mountedHardware) {
+    const spec = HARDWARE_BY_ID[placement.hardwareId];
     for (let i = 0; i < placement.quantity; i++) {
+      let assignedRackId: string | null = null;
+      if (spec.mountType === 'rack') {
+        const synced = syncRacksUsage(racks, hardware, []);
+        const targetRack = findRackWithFreeSpace(synced, spec.rackUnits);
+        assignedRackId = targetRack?.id ?? null;
+      }
       hardware.push(
         createHardwareInstance(
           placement.hardwareId,
@@ -105,14 +130,17 @@ export function createInitialState(config?: EngineInitConfig): GameState {
           0,
           0,
           'ONLINE',
+          assignedRackId,
         ),
       );
     }
   }
 
+  racks = [...syncRacksUsage(racks, hardware, [])];
+
   const completedTechIds: readonly TechId[] = [];
   const modifiers = getDerivedModifiers(completedTechIds);
-  const usage = computeRoomResourceUsage(hardware, [], modifiers, []);
+  const usage = computeRoomResourceUsage(hardware, [], modifiers, [], racks);
   const thermalBand = getThermalBand(THERMAL_CONFIG.ambientTempC, false);
   const burnoutBand = getBurnoutBand(BURNOUT_CONFIG.initialBurnout, 0);
   const initialBaseRps = computeBaseTrafficRps(0, SLA_CONFIG.initialReputation);
@@ -149,7 +177,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     0,
     'INFO',
     'system',
-    'Era 1 (Bare Metal) booted. Starter server and switch online.',
+    'Era 1 (Bare Metal) booted. Starter 4U rack, 1U server, and switch online.',
   );
 
   return {
@@ -159,11 +187,15 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     gameOverReason: null,
     speed: 1,
     money: initialBudget,
+    totalPowerWatts: usage.currentPowerWatts,
+    maxPowerWatts: modifiers.maxPowerWatts,
+    energyCostPerTick: usage.energyCostPerTick,
     rngState: seed | 0,
     nextEntitySeq,
     nextLogId: initialLog.nextLogId,
     maxLogEntries,
     nextFeedbackId: 1,
+    racks,
     hardware,
     pendingDeliveries: [],
     activeIncidents: [],
@@ -178,12 +210,15 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       activeTask: null,
     },
     room: {
-      maxRackUnits: SIMULATION_CONFIG.initialRackUnits,
+      maxRackUnits: usage.maxRackUnits,
       usedRackUnits: usage.usedRackUnits,
       pendingRackUnits: usage.pendingRackUnits,
       maxPowerWatts: modifiers.maxPowerWatts,
       currentPowerWatts: usage.currentPowerWatts,
+      totalPowerWatts: usage.currentPowerWatts,
       pendingPowerWatts: usage.pendingPowerWatts,
+      powerLoadRatio: usage.powerLoadRatio,
+      powerOverloadActive: usage.powerOverloadActive,
       temperatureC: THERMAL_CONFIG.ambientTempC,
       thermalState: thermalBand.id,
       thermalShutdownActive: false,
@@ -213,6 +248,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       lastTickRevenue: 0,
       lastTickMaintenance: 0,
       lastTickElectricity: 0,
+      energyCostPerTick: usage.energyCostPerTick,
       lastTickOpex: 0,
       lastTickNetIncome: 0,
       cycleRevenue: 0,
@@ -305,6 +341,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
         delivery.orderedAtTick,
         null,
         'AWAITING_INSTALL',
+        delivery.targetRackId,
       );
       hardware.push(newUnit);
       const item = HARDWARE_BY_ID[delivery.hardwareId];
@@ -326,6 +363,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       });
     }
   }
+
+  const racks = syncRacksUsage(state.racks, hardware, pendingDeliveries);
 
   // Advance engineer tasks (installations, incident fixes, reboots, log purges, micro-breaks)
   const wasLockedOut = engineer.lockoutRemainingTicks > 0;
@@ -423,6 +462,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       ...room,
       maxPowerWatts: modifiers.maxPowerWatts,
     },
+    racks,
     hardware,
     activeIncidents,
     modifiers,
@@ -475,19 +515,25 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   // Recompute room rack & power stats after deliveries/incidents/tech upgrades
+  const syncedRacks = syncRacksUsage(racks, hardware, pendingDeliveries);
   const roomUsage = computeRoomResourceUsage(
     hardware,
     pendingDeliveries,
     modifiers,
     activeIncidents,
+    syncedRacks,
   );
   room = {
     ...room,
+    maxRackUnits: roomUsage.maxRackUnits,
     maxPowerWatts: modifiers.maxPowerWatts,
     usedRackUnits: roomUsage.usedRackUnits,
     pendingRackUnits: roomUsage.pendingRackUnits,
     currentPowerWatts: roomUsage.currentPowerWatts,
+    totalPowerWatts: roomUsage.currentPowerWatts,
     pendingPowerWatts: roomUsage.pendingPowerWatts,
+    powerLoadRatio: roomUsage.powerLoadRatio,
+    powerOverloadActive: roomUsage.powerOverloadActive,
   };
 
   // =========================================================================
@@ -507,14 +553,16 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     repRevenueMultiplier;
 
   let tickMaintenance = 0;
+  for (const rack of syncedRacks) {
+    tickMaintenance += RACK_CABINETS_BY_ID[rack.cabinetId].maintenanceCostPerTick;
+  }
   for (const unit of hardware) {
     if (isHardwareInstalled(unit.status)) {
       tickMaintenance += HARDWARE_BY_ID[unit.hardwareId].maintenanceCostPerTick;
     }
   }
 
-  const tickElectricity =
-    (room.currentPowerWatts / 1000) * ECONOMY_CONFIG.electricityCostPerKwTick;
+  const tickElectricity = roomUsage.energyCostPerTick;
   const tickOpex = tickMaintenance + tickElectricity;
   const tickNetIncome = tickRevenue - tickOpex;
 
@@ -675,10 +723,14 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     status,
     gameOverReason,
     money,
+    totalPowerWatts: room.currentPowerWatts,
+    maxPowerWatts: room.maxPowerWatts,
+    energyCostPerTick: tickElectricity,
     rngState,
     nextEntitySeq,
     nextLogId,
     nextFeedbackId,
+    racks: syncedRacks,
     hardware,
     pendingDeliveries,
     activeIncidents,
@@ -693,6 +745,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       lastTickRevenue: tickRevenue,
       lastTickMaintenance: tickMaintenance,
       lastTickElectricity: tickElectricity,
+      energyCostPerTick: tickElectricity,
       lastTickOpex: tickOpex,
       lastTickNetIncome: tickNetIncome,
       cycleRevenue,
