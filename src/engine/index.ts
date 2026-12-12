@@ -1,6 +1,7 @@
 export * from './types.ts';
 export { createSeededRng, DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 export {
+  computeNextSlaTrafficMultiplier,
   getBurnoutBand,
   getDerivedModifiers,
   getSlaBand,

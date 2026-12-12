@@ -10,6 +10,7 @@ import {
   createSeededRng,
   stepTick,
 } from './index.ts';
+import type { GameState } from './index.ts';
 
 const QUIET_RNG = () => 0.9999;
 
@@ -112,50 +113,132 @@ describe('Economy, SLA billing cycles, speed/pause, defeat conditions, and deter
     expect(frozen.tick).toBe(state.tick);
   });
 
-  it('triggers game_over after 3 consecutive critical SLA breach cycles (< 80%)', () => {
+  it('does not trigger game_over under sustained low SLA or 0 reputation, instead reducing client traffic to the floor multiplier', () => {
     let state = createInitialState({ initialBudget: 50000 });
-    // Power off compute server so availability is 0% every tick
+    // Power off compute server so availability stays at 0% across 4 full billing cycles (240 ticks)
     state = {
       ...state,
       hardware: state.hardware.map((u) =>
         u.category === 'compute' ? { ...u, status: 'OFFLINE_MANUAL' as const } : u,
       ),
-      sla: {
-        ...state.sla,
-        reputation: 90, // keep reputation > 0 so SLA streak triggers first
-      },
     };
 
-    for (let i = 0; i < SIMULATION_CONFIG.billingCycleTicks * 3; i++) {
+    for (let i = 0; i < SIMULATION_CONFIG.billingCycleTicks * 4; i++) {
       state = stepTick(state, QUIET_RNG);
     }
 
-    expect(state.sla.consecutiveCriticalBreachCycles).toBe(
-      SLA_CONFIG.consecutiveBreachCyclesForGameOver,
+    expect(state.status).toBe('running');
+    expect(state.gameOverReason).toBeNull();
+    expect(state.sla.reputation).toBe(SLA_CONFIG.minReputation);
+    expect(state.sla.lastCycleTier).toBe('critical_breach');
+    expect(state.sla.trafficMultiplier).toBeCloseTo(
+      SLA_CONFIG.minTrafficMultiplier,
+      6,
     );
-    expect(state.status).toBe('game_over');
-    expect(state.gameOverReason).toBe('sla_breach');
+    expect(state.traffic.slaTrafficMultiplier).toBeCloseTo(
+      SLA_CONFIG.minTrafficMultiplier,
+      6,
+    );
+    expect(state.traffic.incomingRps).toBeLessThan(state.traffic.baseRps * 0.4);
   });
 
-  it('triggers game_over when reputation drops to 0', () => {
-    const base = createInitialState({ initialBudget: 50000 });
-    const aboutToChurn = {
-      ...base,
-      tick: 59,
-      hardware: base.hardware.map((u) =>
+  it('reduces incoming clients and revenue when SLA is degraded and recovers both once high SLA is restored', () => {
+    // Setup a well-provisioned room at tick 240 so organic demand is well above floorRps
+    const makeHealthyRoom = (multiplier: number): GameState => {
+      const base = createInitialState({ initialBudget: 50000 });
+      const tower = base.hardware.find((h) => h.category === 'compute')!;
+      const basicSwitch = base.hardware.find((h) => h.category === 'network')!;
+      return {
+        ...base,
+        tick: 240,
+        hardware: [
+          { ...basicSwitch, hardwareId: 'hw_switch_gigabit' as const },
+          { ...tower, id: 'hw_c1', hardwareId: 'hw_rack_2u_ent' as const },
+          { ...tower, id: 'hw_c2', hardwareId: 'hw_rack_2u_ent' as const },
+        ],
+        research: {
+          ...base.research,
+          completedTechIds: ['tech_bash_logrotate' as const],
+        },
+        sla: {
+          ...base.sla,
+          rollingSla: 1.0,
+          trafficMultiplier: multiplier,
+          availabilityHistory: new Array<number>(
+            SIMULATION_CONFIG.slaRollingWindowTicks,
+          ).fill(1.0),
+        },
+      };
+    };
+
+    // 1. Direct economic impact: low SLA traffic multiplier cuts incoming clients and tick revenue
+    const fullDemandStep = stepTick(makeHealthyRoom(1.0), () => 0.5);
+    const churnedDemandStep = stepTick(
+      makeHealthyRoom(SLA_CONFIG.minTrafficMultiplier),
+      () => 0.5,
+    );
+
+    expect(churnedDemandStep.traffic.incomingRps).toBeLessThan(
+      fullDemandStep.traffic.incomingRps * 0.35,
+    );
+    expect(churnedDemandStep.economy.lastTickRevenue).toBeLessThan(
+      fullDemandStep.economy.lastTickRevenue * 0.35,
+    );
+
+    // 2. End-to-end churn -> repair -> recovery cycle
+    let state = makeHealthyRoom(1.0);
+    // Shut down compute for 100 ticks to trigger severe SLA churn
+    state = {
+      ...state,
+      hardware: state.hardware.map((u) =>
         u.category === 'compute' ? { ...u, status: 'OFFLINE_MANUAL' as const } : u,
       ),
-      sla: {
-        ...base.sla,
-        reputation: 10,
-        availabilityHistory: new Array<number>(59).fill(0.0),
+    };
+    for (let i = 0; i < 100; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    expect(state.status).toBe('running');
+    expect(state.sla.trafficMultiplier).toBeLessThan(0.5);
+
+    const degradedMultiplier = state.sla.trafficMultiplier;
+
+    // Bring compute back online with cooling so SLA recovers to ~100%
+    state = {
+      ...state,
+      hardware: state.hardware.map((u) =>
+        u.category === 'compute' ? { ...u, status: 'ONLINE' as const } : u,
+      ),
+      room: {
+        ...state.room,
+        temperatureC: 22.0,
+        thermalShutdownActive: false,
       },
     };
 
-    const next = stepTick(aboutToChurn, QUIET_RNG);
-    expect(next.sla.reputation).toBe(0);
-    expect(next.status).toBe('game_over');
-    expect(next.gameOverReason).toBe('reputation_depleted');
+    // Wait 1 tick online to measure initial post-outage revenue under degraded demand
+    state = stepTick(state, () => 0.5);
+    const revRightAfterFix = state.economy.lastTickRevenue;
+    const rpsRightAfterFix = state.traffic.incomingRps;
+
+    // Run 240 ticks of sustained high SLA (clears 60-tick window + recovers multiplier to 1.0)
+    for (let i = 0; i < 240; i++) {
+      // Keep room cool so thermal throttling doesn't interfere with SLA recovery test
+      state = {
+        ...state,
+        room: { ...state.room, temperatureC: 22.0 },
+      };
+      state = stepTick(state, () => 0.5);
+    }
+
+    expect(state.status).toBe('running');
+    expect(state.sla.rollingSla).toBeGreaterThanOrEqual(0.995);
+    expect(state.sla.trafficMultiplier).toBeGreaterThan(degradedMultiplier);
+    expect(state.sla.trafficMultiplier).toBeCloseTo(
+      SLA_CONFIG.maxTrafficMultiplier,
+      6,
+    );
+    expect(state.traffic.incomingRps).toBeGreaterThan(rpsRightAfterFix * 2);
+    expect(state.economy.lastTickRevenue).toBeGreaterThan(revRightAfterFix * 2);
   });
 
   it('pauses and resumes cleanly via SET_SPEED, PAUSE, and RESUME', () => {

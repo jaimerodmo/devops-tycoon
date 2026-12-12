@@ -232,6 +232,22 @@ export function getSlaBand(rollingSla: number): SlaBand {
 }
 
 /**
+ * Advances the dynamic SLA traffic multiplier by 1 tick based on the active rolling SLA band.
+ * Low SLA shrinks client demand toward minTrafficMultiplier; high SLA recovers it toward maxTrafficMultiplier.
+ */
+export function computeNextSlaTrafficMultiplier(
+  currentMultiplier: number,
+  rollingSla: number,
+): number {
+  const band = getSlaBand(rollingSla);
+  const next = currentMultiplier + band.trafficMultiplierDeltaPerTick;
+  return Math.max(
+    SLA_CONFIG.minTrafficMultiplier,
+    Math.min(SLA_CONFIG.maxTrafficMultiplier, next),
+  );
+}
+
+/**
  * Returns whether a hardware unit is physically mounted and subject to maintenance costs.
  */
 export function isHardwareInstalled(status: HardwareStatus): boolean {

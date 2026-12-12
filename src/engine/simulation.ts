@@ -2,6 +2,7 @@ import {
   BURNOUT_CONFIG,
   ECONOMY_CONFIG,
   ERA1_INITIAL_INVENTORY,
+  ERA1_TRAFFIC_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   HARDWARE_BY_ID,
   SIMULATION_CONFIG,
@@ -14,6 +15,7 @@ import { advanceEngineerStep } from './actions.ts';
 import { evaluateIncidentsStep } from './incidents.ts';
 import {
   appendLog,
+  computeNextSlaTrafficMultiplier,
   computeRoomResourceUsage,
   createHardwareInstance,
   getBurnoutBand,
@@ -114,6 +116,11 @@ export function createInitialState(config?: EngineInitConfig): GameState {
   const thermalBand = getThermalBand(THERMAL_CONFIG.ambientTempC, false);
   const burnoutBand = getBurnoutBand(BURNOUT_CONFIG.initialBurnout, 0);
   const initialBaseRps = computeBaseTrafficRps(0, SLA_CONFIG.initialReputation);
+  const initialSlaTrafficMultiplier = SLA_CONFIG.initialTrafficMultiplier;
+  const initialIncomingRps = Math.max(
+    ERA1_TRAFFIC_CONFIG.floorRps,
+    initialBaseRps * initialSlaTrafficMultiplier,
+  );
 
   let switchCapacityRps = 0;
   let effectiveComputeRps = 0;
@@ -185,13 +192,14 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     },
     traffic: {
       baseRps: initialBaseRps,
-      incomingRps: initialBaseRps,
+      slaTrafficMultiplier: initialSlaTrafficMultiplier,
+      incomingRps: initialIncomingRps,
       switchCapacityRps,
-      routedRps: Math.min(initialBaseRps, switchCapacityRps),
-      networkDroppedRps: Math.max(0, initialBaseRps - switchCapacityRps),
+      routedRps: Math.min(initialIncomingRps, switchCapacityRps),
+      networkDroppedRps: Math.max(0, initialIncomingRps - switchCapacityRps),
       effectiveComputeRps,
       servedRps: Math.min(
-        Math.min(initialBaseRps, switchCapacityRps),
+        Math.min(initialIncomingRps, switchCapacityRps),
         effectiveComputeRps,
       ),
       droppedRps: 0,
@@ -216,8 +224,8 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       rollingSla: 1.0,
       globalUptime: 1.0,
       reputation: SLA_CONFIG.initialReputation,
+      trafficMultiplier: initialSlaTrafficMultiplier,
       lastCycleTier: null,
-      consecutiveCriticalBreachCycles: 0,
       availabilityHistory: [],
       totalAvailabilitySum: 0,
       totalTicksSimulated: 0,
@@ -242,11 +250,11 @@ export function createInitialState(config?: EngineInitConfig): GameState {
 /**
  * Advances the Era 1 simulation by exactly 1 deterministic tick following the 6-phase pipeline:
  * 1. Pending hardware deliveries (and engineer task progress).
- * 2. Traffic generation and round-robin distribution across active compute servers.
+ * 2. Traffic generation (modulated by dynamic SLA multiplier) and round-robin distribution across active compute servers.
  * 3. Room thermodynamics (cooling/heat/hysteresis) and disk/RAM resource wear.
  * 4. Incident evaluation, firing, and automated mitigations.
- * 5. SLA tracking, revenue/OPEX, billing cycle settlement, stress recovery, and research.
- * 6. Defeat conditions (bankruptcy / critical SLA / reputation 0) and Era 2 unlock check.
+ * 5. SLA tracking, dynamic SLA traffic multiplier update, revenue/OPEX, billing cycle settlement, stress recovery, and research.
+ * 6. Defeat condition (bankruptcy) and Era 2 unlock check.
  */
 export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   if (state.status !== 'running') {
@@ -379,6 +387,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   const trafficRes = simulateTrafficAndComputeStep({
     tick: nextTick,
     reputation,
+    slaTrafficMultiplier: state.sla.trafficMultiplier,
     hardware,
     activeIncidents,
     thermalBand: preThermalBand,
@@ -473,7 +482,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   };
 
   // =========================================================================
-  // STEP 5: SLA metrics, revenue, OPEX, billing cycle settlement
+  // STEP 5: SLA metrics, dynamic traffic multiplier, revenue, OPEX, billing cycle
   // =========================================================================
   const repRevenueMultiplier =
     1 +
@@ -482,7 +491,9 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
         ECONOMY_CONFIG.neutralReputation);
 
   const tickRevenue =
-    (ECONOMY_CONFIG.baseContractRevenuePerTick * traffic.tickAvailability +
+    (ECONOMY_CONFIG.baseContractRevenuePerTick *
+      traffic.tickAvailability *
+      traffic.slaTrafficMultiplier +
       traffic.servedRps * ECONOMY_CONFIG.revenuePerRequest) *
     repRevenueMultiplier;
 
@@ -504,7 +515,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   let totalRevenueEarned = state.economy.totalRevenueEarned + tickRevenue;
   let totalOpexSpent = state.economy.totalOpexSpent + tickOpex;
 
-  // Rolling SLA & Global Uptime
+  // Rolling SLA, Global Uptime & Dynamic SLA Traffic Multiplier
   const nextAvailHistory = [
     ...state.sla.availabilityHistory,
     traffic.tickAvailability,
@@ -522,6 +533,10 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     state.sla.totalAvailabilitySum + traffic.tickAvailability;
   const totalTicksSimulated = state.sla.totalTicksSimulated + 1;
   const globalUptime = totalAvailabilitySum / totalTicksSimulated;
+  const slaTrafficMultiplier = computeNextSlaTrafficMultiplier(
+    state.sla.trafficMultiplier,
+    rollingSla,
+  );
 
   // Sustained RPS rolling window (120 ticks = 1 full demand wave cycle)
   const nextServedHistory = [
@@ -543,8 +558,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       : 0;
 
   let lastCycleTier = state.sla.lastCycleTier;
-  let consecutiveCriticalBreachCycles =
-    state.sla.consecutiveCriticalBreachCycles;
   let rateLimitUsedInCycle = traffic.rateLimitUsedInCycle;
 
   // Billing cycle settlement every billingCycleTicks (60 ticks)
@@ -575,12 +588,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       Math.min(SLA_CONFIG.maxReputation, reputation + effectiveRepDelta),
     );
 
-    if (rollingSla < SLA_CONFIG.criticalBreachThreshold) {
-      consecutiveCriticalBreachCycles += 1;
-    } else {
-      consecutiveCriticalBreachCycles = 0;
-    }
-
     const netAdjustment = bonus - effectivePenalty;
     const sign = netAdjustment >= 0 ? '+' : '-';
     const logRes = appendLog(
@@ -590,7 +597,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       nextTick,
       'ECON',
       'billing',
-      `Cycle #${billingCycleCount} closed — SLA ${(rollingSla * 100).toFixed(1)}% (${slaBand.id}), ${sign}$${Math.abs(netAdjustment).toFixed(2)}, rep ${effectiveRepDelta >= 0 ? '+' : ''}${effectiveRepDelta}`,
+      `Cycle #${billingCycleCount} closed — SLA ${(rollingSla * 100).toFixed(1)}% (${slaBand.id}), ${sign}$${Math.abs(netAdjustment).toFixed(2)}, rep ${effectiveRepDelta >= 0 ? '+' : ''}${effectiveRepDelta}, demand x${slaTrafficMultiplier.toFixed(2)}`,
     );
     logs = logRes.logs;
     nextLogId = logRes.nextLogId;
@@ -600,7 +607,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   // =========================================================================
-  // STEP 6: Defeat checks (bankruptcy / SLA breach / reputation) & Era 2 unlock
+  // STEP 6: Defeat check (bankruptcy) & Era 2 unlock
   // =========================================================================
   const overdraftTicks =
     money < ECONOMY_CONFIG.overdraftLimit
@@ -622,37 +629,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       'ERR',
       'system',
       `GAME OVER: Bankruptcy (${overdraftTicks} ticks below $${ECONOMY_CONFIG.overdraftLimit})`,
-    );
-    logs = logRes.logs;
-    nextLogId = logRes.nextLogId;
-  } else if (reputation <= SLA_CONFIG.minReputation) {
-    status = 'game_over';
-    gameOverReason = 'reputation_depleted';
-    const logRes = appendLog(
-      logs,
-      nextLogId,
-      maxLogEntries,
-      nextTick,
-      'ERR',
-      'system',
-      'GAME OVER: Reputation fell to 0 — all customers churned',
-    );
-    logs = logRes.logs;
-    nextLogId = logRes.nextLogId;
-  } else if (
-    consecutiveCriticalBreachCycles >=
-    SLA_CONFIG.consecutiveBreachCyclesForGameOver
-  ) {
-    status = 'game_over';
-    gameOverReason = 'sla_breach';
-    const logRes = appendLog(
-      logs,
-      nextLogId,
-      maxLogEntries,
-      nextTick,
-      'ERR',
-      'system',
-      `GAME OVER: Contract terminated after ${consecutiveCriticalBreachCycles} consecutive critical SLA breaches`,
     );
     logs = logRes.logs;
     nextLogId = logRes.nextLogId;
@@ -720,8 +696,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       rollingSla,
       globalUptime,
       reputation,
+      trafficMultiplier: slaTrafficMultiplier,
       lastCycleTier,
-      consecutiveCriticalBreachCycles,
       availabilityHistory: boundedAvailHistory,
       totalAvailabilitySum,
       totalTicksSimulated,

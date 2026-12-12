@@ -173,14 +173,16 @@ export const BURNOUT_CONFIG: BurnoutConfig = {
 } as const;
 
 /**
- * SLA billing cycle tiers, reputation updates, and defeat thresholds.
+ * SLA billing cycle tiers, reputation updates, and dynamic SLA traffic multiplier rules.
+ * Low SLA reduces incoming client traffic and revenue; sustained high SLA recovers them.
  */
 export const SLA_CONFIG: SlaConfig = {
   initialReputation: 50,
   minReputation: 0,
   maxReputation: 100,
-  criticalBreachThreshold: 0.8,
-  consecutiveBreachCyclesForGameOver: 3,
+  initialTrafficMultiplier: 1.0,
+  minTrafficMultiplier: 0.25,
+  maxTrafficMultiplier: 1.0,
   bands: [
     {
       id: 'excellent',
@@ -190,6 +192,7 @@ export const SLA_CONFIG: SlaConfig = {
       cycleRevenuePenaltyRate: 0.0,
       flatFine: 0,
       reputationDelta: 3,
+      trafficMultiplierDeltaPerTick: 0.005,
     },
     {
       id: 'met',
@@ -199,6 +202,7 @@ export const SLA_CONFIG: SlaConfig = {
       cycleRevenuePenaltyRate: 0.0,
       flatFine: 0,
       reputationDelta: 1,
+      trafficMultiplierDeltaPerTick: 0.002,
     },
     {
       id: 'minor_breach',
@@ -208,6 +212,7 @@ export const SLA_CONFIG: SlaConfig = {
       cycleRevenuePenaltyRate: 0.25,
       flatFine: 0,
       reputationDelta: -5,
+      trafficMultiplierDeltaPerTick: -0.002,
     },
     {
       id: 'critical_breach',
@@ -217,6 +222,7 @@ export const SLA_CONFIG: SlaConfig = {
       cycleRevenuePenaltyRate: 0.5,
       flatFine: 150,
       reputationDelta: -15,
+      trafficMultiplierDeltaPerTick: -0.008,
     },
   ] as const,
 } as const;

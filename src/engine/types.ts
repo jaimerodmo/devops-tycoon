@@ -26,11 +26,9 @@ export type SimulationSpeed = 0 | 1 | 2 | 4;
 
 /**
  * Reasons the simulation can end in game_over.
+ * Low SLA and low reputation shrink demand and revenue organically rather than ending the run directly.
  */
-export type GameOverReason =
-  | 'bankruptcy'
-  | 'sla_breach'
-  | 'reputation_depleted';
+export type GameOverReason = 'bankruptcy';
 
 /**
  * Operational lifecycle status of an installed or arriving hardware unit.
@@ -162,6 +160,7 @@ export interface RoomState {
  */
 export interface TrafficState {
   readonly baseRps: number;
+  readonly slaTrafficMultiplier: number;
   readonly incomingRps: number;
   readonly switchCapacityRps: number;
   readonly routedRps: number;
@@ -192,14 +191,14 @@ export interface EconomyState {
 }
 
 /**
- * SLA, rolling availability, reputation, and breach streak tracking.
+ * SLA, rolling availability, reputation, and dynamic SLA traffic multiplier tracking.
  */
 export interface SlaState {
   readonly rollingSla: number;
   readonly globalUptime: number;
   readonly reputation: number;
+  readonly trafficMultiplier: number;
   readonly lastCycleTier: SlaTierId | null;
-  readonly consecutiveCriticalBreachCycles: number;
   readonly availabilityHistory: readonly number[];
   readonly totalAvailabilitySum: number;
   readonly totalTicksSimulated: number;

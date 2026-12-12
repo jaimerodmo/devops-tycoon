@@ -4,6 +4,7 @@ import {
   ERA2_UNLOCK_REQUIREMENT,
   HARDWARE_BY_ID,
   SIMULATION_CONFIG,
+  SLA_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
@@ -55,6 +56,18 @@ function assertStateInvariants(state: GameState): void {
   expect(state.sla.globalUptime).toBeLessThanOrEqual(1);
   expect(state.sla.reputation).toBeGreaterThanOrEqual(0);
   expect(state.sla.reputation).toBeLessThanOrEqual(100);
+  expect(state.sla.trafficMultiplier).toBeGreaterThanOrEqual(
+    SLA_CONFIG.minTrafficMultiplier - 1e-9,
+  );
+  expect(state.sla.trafficMultiplier).toBeLessThanOrEqual(
+    SLA_CONFIG.maxTrafficMultiplier + 1e-9,
+  );
+  expect(state.traffic.slaTrafficMultiplier).toBeGreaterThanOrEqual(
+    SLA_CONFIG.minTrafficMultiplier - 1e-9,
+  );
+  expect(state.traffic.slaTrafficMultiplier).toBeLessThanOrEqual(
+    SLA_CONFIG.maxTrafficMultiplier + 1e-9,
+  );
   expect(state.room.temperatureC).toBeGreaterThanOrEqual(
     THERMAL_CONFIG.ambientTempC - 1e-6,
   );

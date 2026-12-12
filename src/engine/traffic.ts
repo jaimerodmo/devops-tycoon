@@ -129,6 +129,7 @@ export interface TrafficComputeStepResult {
 export function simulateTrafficAndComputeStep(params: {
   readonly tick: number;
   readonly reputation: number;
+  readonly slaTrafficMultiplier: number;
   readonly hardware: readonly HardwareInstance[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly thermalBand: ThermalBand;
@@ -144,6 +145,7 @@ export function simulateTrafficAndComputeStep(params: {
   const {
     tick,
     reputation,
+    slaTrafficMultiplier,
     activeIncidents,
     thermalBand,
     thermalShutdownActive,
@@ -155,7 +157,7 @@ export function simulateTrafficAndComputeStep(params: {
   let logs = params.logs;
   let nextLogId = params.nextLogId;
 
-  // 1. Incoming traffic generation (logistic base * wave * PRNG noise * viral spike)
+  // 1. Incoming traffic generation (logistic base * SLA retention multiplier * wave * PRNG noise * viral spike)
   const baseRps = computeBaseTrafficRps(tick, reputation);
   const waveMultiplier =
     1 +
@@ -170,7 +172,11 @@ export function simulateTrafficAndComputeStep(params: {
 
   const incomingRps = Math.max(
     ERA1_TRAFFIC_CONFIG.floorRps,
-    baseRps * waveMultiplier * (1 + noise) * spikeMultiplier,
+    baseRps *
+      slaTrafficMultiplier *
+      waveMultiplier *
+      (1 + noise) *
+      spikeMultiplier,
   );
 
   // 2. Network switch ceiling (online switches without uplink isolation)
@@ -453,6 +459,7 @@ export function simulateTrafficAndComputeStep(params: {
     hardware: workingHardware,
     traffic: {
       baseRps,
+      slaTrafficMultiplier,
       incomingRps,
       switchCapacityRps,
       routedRps,
