@@ -53,6 +53,7 @@ export interface IsoMachineHandle {
   readonly loadRatio: number;
   readonly hasIncident: boolean;
   readonly incidentKind: IncidentVisualKind | null;
+  readonly selectionHalo?: Graphics;
   readonly fanRotor?: Container;
   readonly louver?: Graphics;
   readonly scanBar?: Graphics;
@@ -69,6 +70,8 @@ export interface SpriteTextStyles {
   readonly mono: TextStyle;
   readonly smallMono: TextStyle;
   readonly dangerMono: TextStyle;
+  readonly pillMono: TextStyle;
+  readonly pillDangerMono: TextStyle;
 }
 
 export function resolveIncidentVisualKind(
@@ -102,7 +105,42 @@ function isUnitRunning(unit: HardwareInstance): boolean {
 }
 
 /**
- * Chunky vector incident badge with bold #111827 outline.
+ * High-contrast dark semitransparent pill badge with crisp white text for instant
+ * mobile legibility over illuminated steel-blue technical floor tiles.
+ */
+export function createPillBadge(params: {
+  readonly text: string;
+  readonly style: TextStyle;
+  readonly borderColor?: number;
+  readonly padX?: number;
+  readonly padY?: number;
+}): Container {
+  const {
+    text,
+    style,
+    borderColor = PALETTE.pillBorder,
+    padX = 6,
+    padY = 2.5,
+  } = params;
+
+  const pill = new Container();
+  const label = new Text({ text, style });
+  label.anchor.set(0.5, 0.5);
+
+  const w = Math.ceil(label.width) + padX * 2;
+  const h = Math.ceil(label.height) + padY * 2;
+
+  const bg = new Graphics();
+  bg.roundRect(-w / 2, -h / 2, w, h, h / 2)
+    .fill({ color: PALETTE.pillBg, alpha: 0.88 })
+    .stroke({ color: borderColor, width: 1.5 });
+
+  pill.addChild(bg, label);
+  return pill;
+}
+
+/**
+ * Chunky vector incident badge with bold #0f172a outline.
  */
 function createIncidentBadge(kind: IncidentVisualKind): Container {
   const badge = new Container();
@@ -113,7 +151,7 @@ function createIncidentBadge(kind: IncidentVisualKind): Container {
       ? PALETTE.power
       : PALETTE.danger;
 
-  g.circle(0, 0, 11.5)
+  g.circle(0, 0, 12)
     .fill({ color: bgColor })
     .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
 
@@ -157,7 +195,7 @@ function createIncidentBadge(kind: IncidentVisualKind): Container {
 export function createGreenCheckmarkBadge(): Container {
   const badge = new Container();
   const g = new Graphics();
-  g.circle(0, 0, 13)
+  g.circle(0, 0, 13.5)
     .fill({ color: PALETTE.ledGreen })
     .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
   g.moveTo(-5.5, 0.5)
@@ -185,22 +223,60 @@ function createDanglingCable(): Container {
   return cable;
 }
 
-function drawIsoSelectionRing(g: Graphics, halfW: number, halfH: number): void {
-  drawIsoDiamond(g, 0, 0, halfW + 7, halfH + 3.5)
-    .fill({ color: PALETTE.selected, alpha: 0.22 })
-    .stroke({ color: PALETTE.selected, width: 3 });
-}
+/**
+ * Soft two-layer projected ground shadow (directional cast shadow + tight contact AO)
+ * so every machine visibly sits on and pops above the bright raised technical floor.
+ */
+function drawProjectedIsoShadow(
+  g: Graphics,
+  halfW: number,
+  halfH: number,
+  castReach = 10,
+): void {
+  // Soft directional drop shadow projected down-right from upper-left room lighting
+  drawIsoDiamond(
+    g,
+    castReach,
+    castReach * 0.52,
+    halfW + 5,
+    halfH + 3,
+  ).fill({ color: PALETTE.outline, alpha: 0.14 });
 
-function drawIsoShadow(g: Graphics, halfW: number, halfH: number): void {
-  drawIsoDiamond(g, 2, 3, halfW + 3, halfH + 2).fill({
+  // Grounded ambient occlusion contact shadow tightly hugging the base
+  drawIsoDiamond(g, 1.5, 2.5, halfW + 3, halfH + 1.8).fill({
     color: PALETTE.outline,
-    alpha: 0.42,
+    alpha: 0.28,
   });
 }
 
 /**
- * Starter DevOps Desk at (gx, gy) + automatic environmental progression clutter
- * (spare boxes, cable rolls, second coffee cup) as total installed equipment grows.
+ * Bright luminous selection halo at the base of the slot (pulsed smoothly in ticker).
+ */
+function createIsoSelectionHalo(halfW: number, halfH: number): Graphics {
+  const halo = new Graphics();
+  // Illuminated base fill
+  drawIsoDiamond(halo, 0, 0, halfW + 9, halfH + 4.5).fill({
+    color: PALETTE.selected,
+    alpha: 0.28,
+  });
+  // Crisp outer white-cyan luminous ring
+  drawIsoDiamond(halo, 0, 0, halfW + 9, halfH + 4.5).stroke({
+    color: PALETTE.selectedGlow,
+    width: 3.4,
+    alpha: 0.96,
+  });
+  // Inner vibrant cyan accent ring
+  drawIsoDiamond(halo, 0, 0, halfW + 5, halfH + 2.5).stroke({
+    color: PALETTE.selected,
+    width: 2.4,
+    alpha: 0.95,
+  });
+  return halo;
+}
+
+/**
+ * Starter DevOps Desk at (gx, gy) with bright top-face lighting, soft projected shadow,
+ * dark pill badge, and automatic environmental progression clutter as hardware count grows.
  */
 export function buildDevOpsDeskSprite(params: {
   readonly gx: number;
@@ -215,9 +291,9 @@ export function buildDevOpsDeskSprite(params: {
   container.zIndex = gx + gy;
 
   const g = new Graphics();
-  drawIsoShadow(g, 32, 16);
+  drawProjectedIsoShadow(g, 32, 16, 11);
 
-  // Desk metal legs
+  // Desk steel legs
   const legPoints: readonly [number, number][] = [
     [-22, 0],
     [22, 0],
@@ -226,11 +302,11 @@ export function buildDevOpsDeskSprite(params: {
   ];
   for (const [lx, ly] of legPoints) {
     g.rect(lx - 2.5, ly - 18, 5, 19)
-      .fill({ color: PALETTE.chassisMid })
-      .stroke({ color: PALETTE.outline, width: 1.8 });
+      .fill({ color: 0x475569 })
+      .stroke({ color: PALETTE.outline, width: 2 });
   }
 
-  // Desk tabletop (chunky iso slab)
+  // Bright birch/steel tabletop (high contrast against dark monitor bezels)
   drawIsoBox({
     g,
     cx: 0,
@@ -238,14 +314,14 @@ export function buildDevOpsDeskSprite(params: {
     halfW: 32,
     halfH: 16,
     height: 7,
-    topColor: 0x475569,
-    leftColor: 0x334155,
-    rightColor: 0x1e293b,
+    topColor: 0xe2e8f0,
+    leftColor: 0x94a3b8,
+    rightColor: 0x64748b,
     outlineColor: PALETTE.outline,
-    strokeWidth: 2.3,
+    strokeWidth: 2.4,
   });
 
-  // Left glowing dual-monitor setup
+  // Left glowing cyan monitor
   drawIsoBox({
     g,
     cx: -8,
@@ -253,13 +329,13 @@ export function buildDevOpsDeskSprite(params: {
     halfW: 11,
     halfH: 5.5,
     height: 15,
-    topColor: 0x334155,
+    topColor: 0x475569,
     leftColor: 0x1e293b,
     rightColor: PALETTE.compute,
     outlineColor: PALETTE.outline,
-    strokeWidth: 2,
+    strokeWidth: 2.1,
   });
-  // Secondary status monitor
+  // Right glowing emerald terminal monitor
   drawIsoBox({
     g,
     cx: 8,
@@ -267,19 +343,19 @@ export function buildDevOpsDeskSprite(params: {
     halfW: 9,
     halfH: 4.5,
     height: 13,
-    topColor: 0x334155,
+    topColor: 0x475569,
     leftColor: 0x1e293b,
     rightColor: PALETTE.network,
     outlineColor: PALETTE.outline,
-    strokeWidth: 1.9,
+    strokeWidth: 2,
   });
 
   // Keyboard pad
   drawIsoDiamond(g, 2, -20, 8, 4)
-    .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.outline, width: 1.4 });
+    .fill({ color: 0x1e293b })
+    .stroke({ color: PALETTE.outline, width: 1.5 });
 
-  // Starter coffee mug on desk corner
+  // Starter coffee mug
   drawIsoBox({
     g,
     cx: 18,
@@ -291,12 +367,12 @@ export function buildDevOpsDeskSprite(params: {
     leftColor: PALETTE.coffeeCup,
     rightColor: 0xcbd5e1,
     outlineColor: PALETTE.outline,
-    strokeWidth: 1.4,
+    strokeWidth: 1.5,
   });
 
-  // Chunky DevOps swivel chair tucked near front-right
+  // Vibrant DevOps swivel chair
   g.circle(16, 6, 8)
-    .fill({ color: PALETTE.chassisMid })
+    .fill({ color: 0x475569 })
     .stroke({ color: PALETTE.outline, width: 2 });
   drawIsoBox({
     g,
@@ -305,11 +381,11 @@ export function buildDevOpsDeskSprite(params: {
     halfW: 9,
     halfH: 4.5,
     height: 5,
-    topColor: PALETTE.hoodie,
-    leftColor: 0x0369a1,
-    rightColor: 0x075985,
+    topColor: PALETTE.hoodieLight,
+    leftColor: PALETTE.hoodie,
+    rightColor: 0x0369a1,
     outlineColor: PALETTE.outline,
-    strokeWidth: 1.8,
+    strokeWidth: 1.9,
   });
 
   // Environmental progression #1 (>= 3 equipment): spare parts crate & coiled cyan cable
@@ -321,16 +397,14 @@ export function buildDevOpsDeskSprite(params: {
       halfW: 11,
       halfH: 5.5,
       height: 12,
-      topColor: PALETTE.crateLight,
-      leftColor: PALETTE.crateWood,
-      rightColor: 0x92400e,
+      topColor: PALETTE.crateTop,
+      leftColor: PALETTE.crateLight,
+      rightColor: PALETTE.crateWood,
       outlineColor: PALETTE.outline,
-      strokeWidth: 1.8,
+      strokeWidth: 2,
     });
-    g.ellipse(-20, 12, 8, 4)
-      .stroke({ color: PALETTE.outline, width: 4.2 });
-    g.ellipse(-20, 12, 8, 4)
-      .stroke({ color: PALETTE.networkBright, width: 2 });
+    g.ellipse(-20, 12, 8, 4).stroke({ color: PALETTE.outline, width: 4.4 });
+    g.ellipse(-20, 12, 8, 4).stroke({ color: PALETTE.networkBright, width: 2.2 });
   }
 
   // Environmental progression #2 (>= 5 equipment): extra coffee mug + red tool caddy
@@ -346,7 +420,7 @@ export function buildDevOpsDeskSprite(params: {
       leftColor: PALETTE.coffeeCup,
       rightColor: 0xcbd5e1,
       outlineColor: PALETTE.outline,
-      strokeWidth: 1.3,
+      strokeWidth: 1.4,
     });
     drawIsoBox({
       g,
@@ -357,9 +431,9 @@ export function buildDevOpsDeskSprite(params: {
       height: 9,
       topColor: 0xf87171,
       leftColor: PALETTE.danger,
-      rightColor: 0x991b1b,
+      rightColor: 0xb91c1c,
       outlineColor: PALETTE.outline,
-      strokeWidth: 1.8,
+      strokeWidth: 1.9,
     });
   }
 
@@ -372,29 +446,30 @@ export function buildDevOpsDeskSprite(params: {
       halfW: 9,
       halfH: 4.5,
       height: 10,
-      topColor: 0xf59e0b,
-      leftColor: PALETTE.crateLight,
+      topColor: 0xfde047,
+      leftColor: PALETTE.crateTop,
       rightColor: PALETTE.crateWood,
       outlineColor: PALETTE.outline,
-      strokeWidth: 1.6,
+      strokeWidth: 1.8,
     });
   }
 
   container.addChild(g);
 
-  const tag = new Text({
+  const pill = createPillBadge({
     text: 'DEVOPS DESK',
-    style: styles.smallMono,
+    style: styles.pillMono,
+    borderColor: PALETTE.compute,
   });
-  tag.anchor.set(0.5, 0);
-  tag.position.set(0, 16);
-  container.addChild(tag);
+  pill.position.set(0, 24);
+  container.addChild(pill);
 
   return container;
 }
 
 /**
- * 1. Isometric Recycled PC Tower (hw_tower_recycled) with rotating intake fan & LEDs.
+ * 1. Isometric Recycled PC Tower (hw_tower_recycled) with top-face lighting, soft shadow,
+ * rotating intake fan, LEDs, and crisp dark pill label.
  */
 export function buildIsoTowerSprite(params: {
   readonly unit: HardwareInstance;
@@ -421,60 +496,71 @@ export function buildIsoTowerSprite(params: {
   const height = 48;
 
   const g = new Graphics();
-  drawIsoShadow(g, halfW, halfH);
+  drawProjectedIsoShadow(g, halfW, halfH, 10);
+  visualRoot.addChild(g);
+
+  let selectionHalo: Graphics | undefined;
   if (isSelected) {
-    drawIsoSelectionRing(g, halfW, halfH);
+    selectionHalo = createIsoSelectionHalo(halfW, halfH);
+    visualRoot.addChild(selectionHalo);
   }
 
+  const body = new Graphics();
   drawIsoBox({
-    g,
+    g: body,
     cx: 0,
     cy: 0,
     halfW,
     halfH,
     height,
-    topColor: 0x52637a,
+    topColor: PALETTE.towerTop,
     leftColor: PALETTE.towerBody,
     rightColor: PALETTE.towerBezel,
     outlineColor: hasIncident ? PALETTE.danger : PALETTE.outline,
     strokeWidth: STROKE_CHUNKY,
   });
 
-  // Top cyan stripe accent
-  g.moveTo(-halfW + 6, -height + 3)
+  // Bright cyan top racing accent
+  body
+    .moveTo(-halfW + 6, -height + 3)
     .lineTo(0, -height + halfH - 3)
-    .stroke({ color: PALETTE.compute, width: 3 });
+    .stroke({ color: 0xe0f2fe, width: 3 });
 
-  // Optical bay & disk fill bar on front-right isometric face
-  g.poly([4, -height + 14, 20, -height + 6, 20, -height + 12, 4, -height + 20])
+  // Optical bay on front-right isometric face
+  body
+    .poly([4, -height + 14, 20, -height + 6, 20, -height + 12, 4, -height + 20])
     .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.outline, width: 1.4 });
+    .stroke({ color: PALETTE.outline, width: 1.5 });
 
-  // Disk bar on right face
+  // Disk fill bar on right face
   const diskPct = Math.max(0.1, Math.min(1, unit.diskUsedRatio));
   const diskColor = unit.diskUsedRatio >= 0.85 ? PALETTE.danger : PALETTE.compute;
-  g.poly([4, -height + 24, 20, -height + 16, 20, -height + 20, 4, -height + 28])
+  body
+    .poly([4, -height + 24, 20, -height + 16, 20, -height + 20, 4, -height + 28])
     .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.outline, width: 1.2 });
-  g.poly([
-    5,
-    -height + 25,
-    5 + 14 * diskPct,
-    -height + 25 - 7 * diskPct,
-    5 + 14 * diskPct,
-    -height + 27 - 7 * diskPct,
-    5,
-    -height + 27,
-  ]).fill({ color: diskColor });
+    .stroke({ color: PALETTE.outline, width: 1.3 });
+  body
+    .poly([
+      5,
+      -height + 25,
+      5 + 14 * diskPct,
+      -height + 25 - 7 * diskPct,
+      5 + 14 * diskPct,
+      -height + 27 - 7 * diskPct,
+      5,
+      -height + 27,
+    ])
+    .fill({ color: diskColor });
 
   // Intake fan housing circle on front-left face
   const fanCx = -12;
   const fanCy = -16;
-  g.circle(fanCx, fanCy, 9.5)
+  body
+    .circle(fanCx, fanCy, 9.5)
     .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.outline, width: 1.8 });
+    .stroke({ color: PALETTE.outline, width: 2 });
 
-  visualRoot.addChild(g);
+  visualRoot.addChild(body);
 
   // Rotating fan blades on left face
   const fanRotor = new Container();
@@ -488,13 +574,13 @@ export function buildIsoTowerSprite(params: {
     const py = Math.cos(a) * 2.2;
     blades
       .poly([0, 0, dx + px, dy + py, dx - px * 0.4, dy - py * 0.4])
-      .fill({ color: running ? PALETTE.compute : 0x64748b });
+      .fill({ color: running ? PALETTE.computeBright : 0x64748b });
   }
-  blades.circle(0, 0, 2.5).fill({ color: PALETTE.chassisLight });
+  blades.circle(0, 0, 2.5).fill({ color: 0xe2e8f0 });
   fanRotor.addChild(blades);
   visualRoot.addChild(fanRotor);
 
-  // 4 status LEDs climbing the front-right face
+  // 4 status LEDs on right face
   const leds = getLedColors(unit, hasIncident);
   const blinkLeds: Graphics[] = [];
   for (let i = 0; i < leds.length; i++) {
@@ -502,20 +588,21 @@ export function buildIsoTowerSprite(params: {
     const ly = -8 - i * 2.2;
     const led = new Graphics();
     led
-      .circle(lx, ly, 2.2)
+      .circle(lx, ly, 2.3)
       .fill({ color: leds[i] })
-      .stroke({ color: PALETTE.outline, width: 0.9 });
+      .stroke({ color: PALETTE.outline, width: 1 });
     visualRoot.addChild(led);
     blinkLeds.push(led);
   }
 
-  const label = new Text({
-    text: `${unit.servedRps.toFixed(0)}/${unit.effectiveRps.toFixed(0)}`,
-    style: hasIncident ? styles.dangerMono : styles.smallMono,
+  const pill = createPillBadge({
+    text: `${unit.servedRps.toFixed(0)}/${unit.effectiveRps.toFixed(0)} RPS`,
+    style: hasIncident ? styles.pillDangerMono : styles.pillMono,
+    borderColor: hasIncident ? PALETTE.danger : PALETTE.compute,
+    padX: 5,
   });
-  label.anchor.set(0.5, 0);
-  label.position.set(0, halfH + 2);
-  visualRoot.addChild(label);
+  pill.position.set(-10, halfH + 10);
+  visualRoot.addChild(pill);
 
   let alertBadge: Container | undefined;
   let danglingCable: Container | undefined;
@@ -543,7 +630,7 @@ export function buildIsoTowerSprite(params: {
       x: pos.x - halfW - 6,
       y: pos.y - height - 12,
       w: (halfW + 6) * 2,
-      h: height + halfH + 18,
+      h: height + halfH + 22,
     },
     packetAnchor: { x: pos.x, y: pos.y - height * 0.55 },
     fxOrigin: { x: pos.x, y: pos.y - height - 4 },
@@ -551,6 +638,7 @@ export function buildIsoTowerSprite(params: {
     loadRatio: unit.cpuLoadRatio,
     hasIncident,
     incidentKind,
+    selectionHalo,
     fanRotor,
     blinkLeds,
     alertBadge,
@@ -559,7 +647,7 @@ export function buildIsoTowerSprite(params: {
 }
 
 /**
- * 2. Isometric Rack 1U & 3. Rack 2U Enterprise Server Cabinets in central rows.
+ * 2. Isometric Rack 1U & 3. Rack 2U Enterprise Server Cabinets with top-face lighting & pills.
  */
 export function buildIsoRackServerSprite(params: {
   readonly unit: HardwareInstance;
@@ -587,38 +675,49 @@ export function buildIsoRackServerSprite(params: {
   const height = isEnterprise ? 78 : 62;
 
   const g = new Graphics();
-  drawIsoShadow(g, halfW, halfH);
+  drawProjectedIsoShadow(g, halfW, halfH, isEnterprise ? 14 : 12);
+  visualRoot.addChild(g);
+
+  let selectionHalo: Graphics | undefined;
   if (isSelected) {
-    drawIsoSelectionRing(g, halfW, halfH);
+    selectionHalo = createIsoSelectionHalo(halfW, halfH);
+    visualRoot.addChild(selectionHalo);
   }
 
+  const body = new Graphics();
   drawIsoBox({
-    g,
+    g: body,
     cx: 0,
     cy: 0,
     halfW,
     halfH,
     height,
-    topColor: isEnterprise ? 0x3b4d68 : 0x334155,
-    leftColor: isEnterprise ? PALETTE.chassisEnterprise : PALETTE.chassisDark,
-    rightColor: 0x162033,
+    topColor: isEnterprise ? 0x6b82a8 : 0x7084a0,
+    leftColor: isEnterprise ? PALETTE.chassisEnterpriseLeft : PALETTE.chassisMid,
+    rightColor: isEnterprise ? PALETTE.chassisEnterpriseRight : PALETTE.chassisDark,
     outlineColor: hasIncident ? PALETTE.danger : PALETTE.outline,
     strokeWidth: isEnterprise ? STROKE_HEAVY : STROKE_CHUNKY,
   });
 
-  // Top crown highlight trim
-  drawIsoDiamond(g, 0, -height, halfW - 6, halfH - 3).stroke({
-    color: isEnterprise ? PALETTE.gold : PALETTE.compute,
-    width: 2.2,
-    alpha: 0.8,
-  });
+  // Bright glowing crown trim on top face
+  drawIsoDiamond(body, 0, -height, halfW - 6, halfH - 3)
+    .fill({
+      color: isEnterprise ? PALETTE.gold : PALETTE.computeBright,
+      alpha: 0.25,
+    })
+    .stroke({
+      color: isEnterprise ? PALETTE.gold : PALETTE.compute,
+      width: 2.4,
+      alpha: 0.95,
+    });
 
-  // Horizontal blade grooves along left face (front of rack facing central aisle)
+  // Horizontal blade grooves along front-left face
   const bladeCount = isEnterprise ? 5 : 4;
   const bladeStep = Math.floor((height - 14) / bladeCount);
   for (let i = 0; i < bladeCount; i++) {
     const by = -height + 10 + i * bladeStep;
-    g.moveTo(-halfW + 4, by)
+    body
+      .moveTo(-halfW + 4, by)
       .lineTo(-4, by + halfH - 2)
       .stroke({ color: PALETTE.rackInner, width: isEnterprise ? 4 : 3 });
   }
@@ -626,14 +725,15 @@ export function buildIsoRackServerSprite(params: {
   // Right face ventilation louvers
   for (let i = 0; i < 4; i++) {
     const vy = -height + 16 + i * 11;
-    g.moveTo(5, vy + halfH - 3)
+    body
+      .moveTo(5, vy + halfH - 3)
       .lineTo(halfW - 5, vy + 2)
-      .stroke({ color: 0x334155, width: 2 });
+      .stroke({ color: 0x475569, width: 2 });
   }
 
-  visualRoot.addChild(g);
+  visualRoot.addChild(body);
 
-  // Glowing animated load bar along front-left bottom bezel
+  // Glowing animated CPU load bar along front-left bottom bezel
   const pulseBar = new Graphics();
   const loadPct = running ? Math.max(0.15, Math.min(1, unit.cpuLoadRatio)) : 0;
   const loadColor =
@@ -648,11 +748,11 @@ export function buildIsoRackServerSprite(params: {
       -halfW + 6 + (halfW - 10) * loadPct,
       -5 + (halfH - 5) * loadPct,
     )
-    .stroke({ color: loadColor, width: 3.5 });
+    .stroke({ color: loadColor, width: 3.8 });
   pulseBar.visible = running;
   visualRoot.addChild(pulseBar);
 
-  // Animated LED matrix on front-left face (4 status LEDs + RAID bay LEDs for 2U Enterprise)
+  // Animated LED matrix
   const leds = getLedColors(unit, hasIncident);
   const blinkLeds: Graphics[] = [];
   for (let i = 0; i < leds.length; i++) {
@@ -660,34 +760,38 @@ export function buildIsoRackServerSprite(params: {
     const ly = -height + 12 + i * 2.6;
     const led = new Graphics();
     led
-      .circle(lx, ly, 2.3)
+      .circle(lx, ly, 2.4)
       .fill({ color: leds[i] })
-      .stroke({ color: PALETTE.outline, width: 0.9 });
+      .stroke({ color: PALETTE.outline, width: 1 });
     visualRoot.addChild(led);
     blinkLeds.push(led);
   }
 
   if (isEnterprise) {
-    // 4 hot-swap RAID-1 drive blinkers on lower-left face
     for (let i = 0; i < 4; i++) {
       const lx = -halfW + 8 + i * 5.4;
       const ly = -24 + i * 2.7;
       const raidLed = new Graphics();
       raidLed
-        .circle(lx, ly, 2.2)
+        .circle(lx, ly, 2.3)
         .fill({ color: running ? PALETTE.networkBright : PALETTE.ledOff });
       visualRoot.addChild(raidLed);
       blinkLeds.push(raidLed);
     }
   }
 
-  const label = new Text({
-    text: `${isEnterprise ? '2U' : '1U'} · ${unit.servedRps.toFixed(0)}`,
-    style: hasIncident ? styles.dangerMono : styles.smallMono,
+  const pill = createPillBadge({
+    text: `${isEnterprise ? '2U' : '1U'} · ${unit.servedRps.toFixed(0)} RPS`,
+    style: hasIncident ? styles.pillDangerMono : styles.pillMono,
+    borderColor: hasIncident
+      ? PALETTE.danger
+      : isEnterprise
+        ? PALETTE.gold
+        : PALETTE.compute,
+    padX: 5,
   });
-  label.anchor.set(0.5, 0);
-  label.position.set(0, halfH + 2);
-  visualRoot.addChild(label);
+  pill.position.set(-10, halfH + 10);
+  visualRoot.addChild(pill);
 
   let alertBadge: Container | undefined;
   let danglingCable: Container | undefined;
@@ -715,7 +819,7 @@ export function buildIsoRackServerSprite(params: {
       x: pos.x - halfW - 6,
       y: pos.y - height - 14,
       w: (halfW + 6) * 2,
-      h: height + halfH + 20,
+      h: height + halfH + 24,
     },
     packetAnchor: { x: pos.x, y: pos.y - height * 0.58 },
     fxOrigin: { x: pos.x, y: pos.y - height - 4 },
@@ -723,6 +827,7 @@ export function buildIsoRackServerSprite(params: {
     loadRatio: unit.cpuLoadRatio,
     hasIncident,
     incidentKind,
+    selectionHalo,
     pulseBar,
     blinkLeds,
     alertBadge,
@@ -731,7 +836,7 @@ export function buildIsoRackServerSprite(params: {
 }
 
 /**
- * 4. Isometric Network Switch & Edge Firewall Communications Rack.
+ * 4. Isometric Network Switch & Edge Firewall Communications Rack with vibrant emerald/cyan top.
  */
 export function buildIsoNetworkFirewallSprite(params: {
   readonly unit: HardwareInstance;
@@ -774,21 +879,26 @@ export function buildIsoNetworkFirewallSprite(params: {
   const height = 70;
 
   const g = new Graphics();
-  drawIsoShadow(g, halfW, halfH);
+  drawProjectedIsoShadow(g, halfW, halfH, 13);
+  visualRoot.addChild(g);
+
+  let selectionHalo: Graphics | undefined;
   if (isSelected) {
-    drawIsoSelectionRing(g, halfW, halfH);
+    selectionHalo = createIsoSelectionHalo(halfW, halfH);
+    visualRoot.addChild(selectionHalo);
   }
 
+  const body = new Graphics();
   drawIsoBox({
-    g,
+    g: body,
     cx: 0,
     cy: 0,
     halfW,
     halfH,
     height,
-    topColor: isGigabit ? 0x0e7490 : 0x047857,
-    leftColor: 0x162936,
-    rightColor: 0x0f1d28,
+    topColor: isGigabit ? 0x22d3ee : 0x34d399,
+    leftColor: 0x1d404c,
+    rightColor: 0x122b36,
     outlineColor: rateLimitActive
       ? PALETTE.power
       : hasIncident
@@ -797,53 +907,52 @@ export function buildIsoNetworkFirewallSprite(params: {
     strokeWidth: STROKE_HEAVY,
   });
 
-  // Chunky vector Firewall Shield emblem on front-right face (+gx facing servers)
+  // Chunky vector Firewall Shield emblem on front-right face
   const sx = 14;
   const sy = -height + 34;
-  g.poly([sx, sy - 10, sx + 8, sy - 6, sx + 7, sy + 4, sx, sy + 10, sx - 7, sy + 4, sx - 8, sy - 6])
+  body
+    .poly([sx, sy - 10, sx + 8, sy - 6, sx + 7, sy + 4, sx, sy + 10, sx - 7, sy + 4, sx - 8, sy - 6])
     .fill({
       color: rateLimitActive
-        ? PALETTE.power
+        ? PALETTE.powerBright
         : isGigabit
           ? PALETTE.networkBright
           : PALETTE.network,
     })
     .stroke({ color: PALETTE.outline, width: 2 });
-  g.poly([sx, sy - 5.5, sx + 3.5, sy - 3.5, sx + 3, sy + 2, sx, sy + 5.5]).fill({
-    color: 0xf8fafc,
-    alpha: 0.45,
-  });
+  body
+    .poly([sx, sy - 5.5, sx + 3.5, sy - 3.5, sx + 3, sy + 2, sx, sy + 5.5])
+    .fill({ color: 0xffffff, alpha: 0.5 });
 
   // Scanner window screen on front-left face
-  g.poly([-23, -height + 16, -5, -height + 25, -5, -height + 37, -23, -height + 28])
+  body
+    .poly([-23, -height + 16, -5, -height + 25, -5, -height + 37, -23, -height + 28])
     .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.outline, width: 1.6 });
+    .stroke({ color: PALETTE.outline, width: 1.8 });
 
-  visualRoot.addChild(g);
+  visualRoot.addChild(body);
 
-  // Sweeping Firewall packet-inspection scanner laser (animated via scanBar.x in ticker!)
+  // Sweeping Firewall packet-inspection scanner laser
   const scanBar = new Graphics();
-  scanBar
-    .roundRect(0, 0, 3.5, 11, 1.5)
-    .fill({
-      color: rateLimitActive
-        ? PALETTE.power
-        : hasTrafficSpike
-          ? PALETTE.gold
-          : PALETTE.networkBright,
-    });
+  scanBar.roundRect(0, 0, 3.8, 11, 1.5).fill({
+    color: rateLimitActive
+      ? PALETTE.powerBright
+      : hasTrafficSpike
+        ? PALETTE.gold
+        : PALETTE.networkBright,
+  });
   scanBar.position.set(-20, -height + 20);
   visualRoot.addChild(scanBar);
 
-  // Glowing translucent Firewall energy shield barrier facing the room
+  // Glowing translucent Firewall energy shield barrier
   const shieldArc = new Graphics();
   shieldArc
     .moveTo(halfW + 4, -height + 8)
     .quadraticCurveTo(halfW + 18, -height * 0.45, halfW + 4, -4)
     .stroke({
-      color: rateLimitActive ? PALETTE.power : PALETTE.networkBright,
-      width: rateLimitActive ? 4.5 : 2.8,
-      alpha: rateLimitActive ? 0.9 : 0.4,
+      color: rateLimitActive ? PALETTE.powerBright : PALETTE.networkBright,
+      width: rateLimitActive ? 4.5 : 3,
+      alpha: rateLimitActive ? 0.92 : 0.48,
     });
   visualRoot.addChild(shieldArc);
 
@@ -854,28 +963,30 @@ export function buildIsoNetworkFirewallSprite(params: {
     const px = -22 + i * 3.8;
     const py = -16 + i * 1.9;
     const led = new Graphics();
-    led
-      .circle(px, py, 2)
-      .fill({
-        color: running
-          ? isGigabit
-            ? PALETTE.networkBright
-            : PALETTE.ledGreen
-          : PALETTE.ledOff,
-      });
+    led.circle(px, py, 2.2).fill({
+      color: running
+        ? isGigabit
+          ? PALETTE.networkBright
+          : PALETTE.ledGreen
+        : PALETTE.ledOff,
+    });
     visualRoot.addChild(led);
     blinkLeds.push(led);
   }
 
-  const label = new Text({
+  const pill = createPillBadge({
     text: rateLimitActive
       ? 'FW · LIMIT'
       : `FW ${Math.round(routedRps)}/${maxRps}`,
-    style: hasIncident ? styles.dangerMono : styles.smallMono,
+    style: hasIncident ? styles.pillDangerMono : styles.pillMono,
+    borderColor: rateLimitActive
+      ? PALETTE.power
+      : hasIncident
+        ? PALETTE.danger
+        : PALETTE.network,
   });
-  label.anchor.set(0.5, 0);
-  label.position.set(0, halfH + 2);
-  visualRoot.addChild(label);
+  pill.position.set(0, halfH + 11);
+  visualRoot.addChild(pill);
 
   let alertBadge: Container | undefined;
   let danglingCable: Container | undefined;
@@ -903,7 +1014,7 @@ export function buildIsoNetworkFirewallSprite(params: {
       x: pos.x - halfW - 6,
       y: pos.y - height - 14,
       w: (halfW + 6) * 2,
-      h: height + halfH + 20,
+      h: height + halfH + 24,
     },
     packetAnchor: { x: pos.x + 12, y: pos.y - height * 0.5 },
     fxOrigin: { x: pos.x + 16, y: pos.y - height * 0.5 },
@@ -911,6 +1022,7 @@ export function buildIsoNetworkFirewallSprite(params: {
     loadRatio: maxRps > 0 ? Math.min(1, routedRps / maxRps) : 0,
     hasIncident,
     incidentKind,
+    selectionHalo,
     scanBar,
     scanBaseX: -20,
     shieldArc,
@@ -921,7 +1033,7 @@ export function buildIsoNetworkFirewallSprite(params: {
 }
 
 /**
- * 5. Isometric Wall-Mounted Split A/C Unit (hw_cooling_ac_basic) bolted on back-right wall (gy = 0).
+ * 5. Isometric Wall-Mounted Split A/C Unit (hw_cooling_ac_basic) with pure-white top lighting.
  */
 export function buildIsoWallAcSprite(params: {
   readonly unit: HardwareInstance;
@@ -939,7 +1051,6 @@ export function buildIsoWallAcSprite(params: {
 
   const container = new Container();
   container.position.set(pos.x, pos.y);
-  // Keep behind central racks while above back wall
   container.zIndex = gx + gy + 0.05;
 
   const visualRoot = new Container();
@@ -949,36 +1060,40 @@ export function buildIsoWallAcSprite(params: {
   const halfH = 15;
   const height = 26;
 
-  const g = new Graphics();
+  // Soft cast shadow on the light metallic wall behind & below the A/C unit
+  const wallShadowG = new Graphics();
+  wallShadowG
+    .poly([
+      -halfW + 5,
+      8,
+      halfW + 5,
+      -halfH + 8,
+      halfW + 5,
+      -height - halfH + 10,
+      -halfW + 5,
+      -height + 10,
+    ])
+    .fill({ color: PALETTE.outline, alpha: 0.22 });
+  visualRoot.addChild(wallShadowG);
 
+  let selectionHalo: Graphics | undefined;
   if (isSelected) {
-    drawIsoDiamond(g, 0, 4, halfW + 7, halfH + 3.5).stroke({
-      color: PALETTE.selected,
-      width: 3,
-    });
+    selectionHalo = new Graphics();
+    drawIsoDiamond(selectionHalo, 0, -height * 0.4, halfW + 9, halfH + 9)
+      .fill({ color: PALETTE.selected, alpha: 0.2 })
+      .stroke({ color: PALETTE.selectedGlow, width: 3.4, alpha: 0.96 });
+    visualRoot.addChild(selectionHalo);
   }
 
-  // Wall shadow behind unit
-  g.poly([
-    -halfW + 3,
-    4,
-    halfW + 3,
-    -halfH + 4,
-    halfW + 3,
-    -height - halfH + 6,
-    -halfW + 3,
-    -height + 6,
-  ]).fill({ color: PALETTE.outline, alpha: 0.35 });
-
-  // Chunky white/cool-slate isometric Split A/C casing
+  const body = new Graphics();
   drawIsoBox({
-    g,
+    g: body,
     cx: 0,
     cy: 0,
     halfW,
     halfH,
     height,
-    topColor: 0xf1f5f9,
+    topColor: PALETTE.acTop,
     leftColor: PALETTE.acBody,
     rightColor: PALETTE.acShade,
     outlineColor: PALETTE.outline,
@@ -986,35 +1101,38 @@ export function buildIsoWallAcSprite(params: {
   });
 
   // Top intake slats
-  g.moveTo(-12, -height)
+  body
+    .moveTo(-12, -height)
     .lineTo(10, -height - 4)
     .moveTo(-6, -height + 4)
     .lineTo(16, -height)
     .stroke({ color: 0x94a3b8, width: 2 });
 
-  // Exhaust dark vent recess along front-left face (facing down-left over server rows)
-  g.poly([-halfW + 5, -6, -4, halfH - 8, -4, halfH - 2, -halfW + 5, 0])
+  // Exhaust dark vent recess
+  body
+    .poly([-halfW + 5, -6, -4, halfH - 8, -4, halfH - 2, -halfW + 5, 0])
     .fill({ color: PALETTE.acVent })
-    .stroke({ color: PALETTE.outline, width: 1.5 });
+    .stroke({ color: PALETTE.outline, width: 1.6 });
 
-  // Mini digital display on right-front corner
-  g.poly([4, -height + 16, 22, -height + 8, 22, -height + 17, 4, -height + 25])
+  // Mini digital display bezel
+  body
+    .poly([4, -height + 16, 22, -height + 8, 22, -height + 17, 4, -height + 25])
     .fill({ color: PALETTE.outline });
 
-  visualRoot.addChild(g);
+  visualRoot.addChild(body);
 
-  // Animated cool-blue louver flap along left exhaust vent
+  // Animated cool-blue louver flap
   const louver = new Graphics();
   louver
     .poly([-halfW + 6, -4, -5, halfH - 6, -5, halfH - 3, -halfW + 6, -1])
     .fill({ color: running ? PALETTE.cooling : 0x94a3b8 })
-    .stroke({ color: PALETTE.outline, width: 1.2 });
+    .stroke({ color: PALETTE.outline, width: 1.3 });
   visualRoot.addChild(louver);
 
   // Power LED
   const powerLed = new Graphics();
   powerLed
-    .circle(-halfW + 8, -height + 8, 3)
+    .circle(-halfW + 8, -height + 8, 3.1)
     .fill({ color: running ? PALETTE.cooling : PALETTE.ledOff })
     .stroke({ color: PALETTE.outline, width: 1.2 });
   visualRoot.addChild(powerLed);
@@ -1022,15 +1140,23 @@ export function buildIsoWallAcSprite(params: {
   const tempLabel = new Text({
     text: running ? `${Math.round(roomTempC)}°` : 'OFF',
     style: new TextStyle({
-      fontFamily: styles.smallMono.fontFamily,
+      fontFamily: styles.pillMono.fontFamily,
       fontSize: 9.5,
       fontWeight: '700',
-      fill: running ? PALETTE.coolingCold : PALETTE.ledOff,
+      fill: running ? PALETTE.coolingCold : 0x94a3b8,
     }),
   });
   tempLabel.anchor.set(0.5, 0.5);
   tempLabel.position.set(13, -height + 16);
   visualRoot.addChild(tempLabel);
+
+  const pill = createPillBadge({
+    text: running ? `A/C ${Math.round(roomTempC)}°C` : 'A/C · OFF',
+    style: styles.pillMono,
+    borderColor: PALETTE.cooling,
+  });
+  pill.position.set(0, halfH + 10);
+  visualRoot.addChild(pill);
 
   let alertBadge: Container | undefined;
   if (incidentKind !== null) {
@@ -1052,7 +1178,7 @@ export function buildIsoWallAcSprite(params: {
       x: pos.x - halfW - 6,
       y: pos.y - height - 12,
       w: (halfW + 6) * 2,
-      h: height + halfH + 18,
+      h: height + halfH + 22,
     },
     packetAnchor: { x: pos.x, y: pos.y - 10 },
     fxOrigin: { x: pos.x - 14, y: pos.y + 4 },
@@ -1060,6 +1186,7 @@ export function buildIsoWallAcSprite(params: {
     loadRatio: running ? 1 : 0,
     hasIncident: incidentKind !== null && incidentKind !== 'awaiting_install',
     incidentKind,
+    selectionHalo,
     louver,
     blinkLeds: [powerLed],
     alertBadge,
@@ -1067,7 +1194,7 @@ export function buildIsoWallAcSprite(params: {
 }
 
 /**
- * 6. Isometric Industrial UPS / Battery Backup Module (hw_ups_basic).
+ * 6. Isometric Industrial UPS / Battery Backup Module (hw_ups_basic) with bright amber top cap.
  */
 export function buildIsoUpsSprite(params: {
   readonly unit: HardwareInstance;
@@ -1093,40 +1220,47 @@ export function buildIsoUpsSprite(params: {
   const height = 46;
 
   const g = new Graphics();
-  drawIsoShadow(g, halfW, halfH);
+  drawProjectedIsoShadow(g, halfW, halfH, 10);
+  visualRoot.addChild(g);
+
+  let selectionHalo: Graphics | undefined;
   if (isSelected) {
-    drawIsoSelectionRing(g, halfW, halfH);
+    selectionHalo = createIsoSelectionHalo(halfW, halfH);
+    visualRoot.addChild(selectionHalo);
   }
 
+  const body = new Graphics();
   drawIsoBox({
-    g,
+    g: body,
     cx: 0,
     cy: 0,
     halfW,
     halfH,
     height,
-    topColor: 0x3b3f4c,
-    leftColor: 0x272a34,
-    rightColor: 0x1b1e26,
+    topColor: PALETTE.powerBright,
+    leftColor: 0x333c4d,
+    rightColor: 0x1e2533,
     outlineColor: PALETTE.outline,
     strokeWidth: STROKE_HEAVY,
   });
 
-  // Amber hazard accent bar along top-left edge
-  g.moveTo(-halfW + 4, -height + 2)
-    .lineTo(-2, -height + halfH - 2)
-    .stroke({ color: PALETTE.power, width: 4 });
+  // Inner dark top inset so amber forms a crisp protective bumper frame
+  drawIsoDiamond(body, 0, -height, halfW - 6, halfH - 3)
+    .fill({ color: 0x475569 })
+    .stroke({ color: PALETTE.outline, width: 1.6 });
 
-  // Lightning bolt on right face
+  // Lightning bolt emblem on right face
   const bx = 13;
   const by = -22;
-  g.circle(bx, by, 8.5)
+  body
+    .circle(bx, by, 8.5)
     .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.power, width: 1.8 });
-  g.poly([bx + 1, by - 5, bx - 3.5, by + 0.5, bx, by + 0.5, bx - 1, by + 5, bx + 3.5, by - 0.5, bx + 0.4, by - 0.5])
-    .fill({ color: PALETTE.power });
+    .stroke({ color: PALETTE.powerBright, width: 2 });
+  body
+    .poly([bx + 1, by - 5, bx - 3.5, by + 0.5, bx, by + 0.5, bx - 1, by + 5, bx + 3.5, by - 0.5, bx + 0.4, by - 0.5])
+    .fill({ color: PALETTE.powerBright });
 
-  visualRoot.addChild(g);
+  visualRoot.addChild(body);
 
   // Pulsing segmented battery bar on left face
   const pulseBar = new Graphics();
@@ -1134,19 +1268,20 @@ export function buildIsoUpsSprite(params: {
     const sx = -halfW + 6 + i * 5;
     const sy = -18 + i * 2.5;
     pulseBar
-      .circle(sx, sy, 2.8)
-      .fill({ color: i < 3 ? PALETTE.ledGreen : PALETTE.power });
+      .circle(sx, sy, 3)
+      .fill({ color: i < 3 ? PALETTE.ledGreen : PALETTE.powerBright })
+      .stroke({ color: PALETTE.outline, width: 0.9 });
   }
   pulseBar.visible = running;
   visualRoot.addChild(pulseBar);
 
-  const label = new Text({
+  const pill = createPillBadge({
     text: 'UPS 2kVA',
-    style: styles.smallMono,
+    style: styles.pillMono,
+    borderColor: PALETTE.power,
   });
-  label.anchor.set(0.5, 0);
-  label.position.set(0, halfH + 2);
-  visualRoot.addChild(label);
+  pill.position.set(0, halfH + 11);
+  visualRoot.addChild(pill);
 
   let alertBadge: Container | undefined;
   if (incidentKind !== null) {
@@ -1168,7 +1303,7 @@ export function buildIsoUpsSprite(params: {
       x: pos.x - halfW - 6,
       y: pos.y - height - 12,
       w: (halfW + 6) * 2,
-      h: height + halfH + 18,
+      h: height + halfH + 22,
     },
     packetAnchor: { x: pos.x, y: pos.y - 22 },
     fxOrigin: { x: pos.x, y: pos.y - height },
@@ -1176,6 +1311,7 @@ export function buildIsoUpsSprite(params: {
     loadRatio: running ? 0.8 : 0,
     hasIncident: false,
     incidentKind,
+    selectionHalo,
     pulseBar,
     alertBadge,
   };
@@ -1215,7 +1351,7 @@ export function buildIsoDeliveryCrateSprite(params: {
 
   const g = new Graphics();
   if (!isWallAc) {
-    drawIsoShadow(g, halfW, halfH);
+    drawProjectedIsoShadow(g, halfW, halfH, 8);
   }
 
   drawIsoBox({
@@ -1225,7 +1361,7 @@ export function buildIsoDeliveryCrateSprite(params: {
     halfW,
     halfH,
     height,
-    topColor: 0xf59e0b,
+    topColor: PALETTE.crateTop,
     leftColor: PALETTE.crateLight,
     rightColor: PALETTE.crateWood,
     outlineColor: PALETTE.outline,
@@ -1239,10 +1375,10 @@ export function buildIsoDeliveryCrateSprite(params: {
     .lineTo(halfW - 3, -height + 3)
     .stroke({ color: PALETTE.outline, width: 1.6, alpha: 0.45 });
 
-  // Cyan progress bar floating cleanly below crate
+  // Cyan delivery progress bar
   g.roundRect(-20, halfH + 3, 40, 6, 3)
     .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.outline, width: 1.3 });
+    .stroke({ color: PALETTE.outline, width: 1.4 });
   g.roundRect(-19, halfH + 4, 38 * pct, 4, 2).fill({ color: PALETTE.compute });
 
   visualRoot.addChild(g);
@@ -1257,18 +1393,15 @@ export function buildIsoDeliveryCrateSprite(params: {
   arrow.position.set(0, -height - 14);
   visualRoot.addChild(arrow);
 
-  const label = new Text({
+  const pill = createPillBadge({
     text: `${delivery.remainingTicks}t`,
-    style: new TextStyle({
-      fontFamily: styles.smallMono.fontFamily,
-      fontSize: 9.5,
-      fontWeight: '700',
-      fill: 0xfef3c7,
-    }),
+    style: styles.pillMono,
+    borderColor: PALETTE.power,
+    padX: 5,
+    padY: 1.5,
   });
-  label.anchor.set(0.5, 0);
-  label.position.set(0, halfH + 10);
-  visualRoot.addChild(label);
+  pill.position.set(0, halfH + 17);
+  visualRoot.addChild(pill);
 
   return {
     kind: 'crate',

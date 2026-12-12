@@ -1,57 +1,83 @@
 import type { HardwareInstance } from '../engine/index.ts';
 
 /**
- * Chunky Jetpack Joyride-inspired palette with bold #111827 outlines
- * and high-contrast functional accents for mobile readability (390x844).
+ * Luminous High-Contrast Diorama Palette (Jetpack Joyride chunky style).
+ * Dark exterior canvas frames a brightly lit steel-blue isometric CPD island so
+ * #0f172a-outlined machines with top-face lighting and soft ground shadows pop on mobile.
  */
 export const PALETTE = {
-  // Core outlines & architectural surfaces
-  outline: 0x111827,
+  // Crisp dark outlines & deep exterior canvas framing the lit CPD diorama
+  outline: 0x0f172a,
   bgDeep: 0x0f172a,
-  wallBase: 0x172033,
-  wallPanel: 0x1e293b,
-  wallHighlight: 0x2c3b52,
-  wallShadow: 0x0b1220,
-  ceilingBeam: 0x263244,
-  floorTop: 0x243247,
-  floorTileAlt: 0x1d293b,
-  floorEdge: 0x334155,
-  hazardYellow: 0xf59e0b,
-  hazardDark: 0x111827,
+  bgMid: 0x16243b,
 
-  // Metallic hardware surfaces
-  rackFrame: 0x1a2333,
-  rackInner: 0x0b1220,
-  rackRail: 0x334155,
+  // Illuminated industrial walls (medium-light metallic grey-blue + top LED wash)
+  wallLeft: 0x94a3b8,
+  wallLeftSeam: 0x7689a3,
+  wallRight: 0xaec0d4,
+  wallRightSeam: 0x8ca1b8,
+  wallLedCore: 0xe0f2fe,
+  wallLedGlow: 0x38bdf8,
+  wallShadow: 0x64748b,
+
+  // Illuminated raised technical floor (high-luminosity steel-blue checkerboard)
+  floorAisleA: 0xdce6f2,
+  floorAisleB: 0xcbd8e8,
+  floorZoneA: 0xc2d1e2,
+  floorZoneB: 0xb5c6da,
+  floorGridLine: 0x8ea3bc,
+  floorSlabLeft: 0x64748b,
+  floorSlabRight: 0x475569,
+
+  // Hazard safety trim
+  hazardYellow: 0xf59e0b,
+  hazardDark: 0x0f172a,
+
+  // High-contrast metallic hardware surfaces (top-face lighting)
+  rackInner: 0x0f172a,
+  chassisTop: 0x64748b,
+  chassisMid: 0x3b4a62,
   chassisDark: 0x1e293b,
-  chassisMid: 0x334155,
-  chassisLight: 0x475569,
-  chassisEnterprise: 0x263449,
-  towerBody: 0x3b485c,
-  towerBezel: 0x273244,
-  acBody: 0xe2e8f0,
+  chassisLight: 0x64748b,
+  chassisEnterpriseTop: 0x5c7091,
+  chassisEnterpriseLeft: 0x2d3f5e,
+  chassisEnterpriseRight: 0x1b2840,
+  towerTop: 0x93c5fd,
+  towerBody: 0x486284,
+  towerBezel: 0x293b54,
+  acTop: 0xffffff,
+  acBody: 0xf1f5f9,
   acShade: 0xcbd5e1,
   acVent: 0x1e293b,
+  crateTop: 0xfbbf24,
+  crateLight: 0xea8b1a,
   crateWood: 0xb45309,
-  crateLight: 0xd97706,
 
-  // Functional accents
+  // Vibrant category accents
   compute: 0x38bdf8,
+  computeBright: 0x7dd3fc,
   network: 0x10b981,
   networkBright: 0x22d3ee,
-  cooling: 0x60a5fa,
-  coolingCold: 0xbae6fd,
+  cooling: 0x38bdf8,
+  coolingCold: 0xe0f2fe,
   power: 0xf59e0b,
+  powerBright: 0xfbbf24,
   danger: 0xef4444,
-  dangerSoft: 0xfca5a5,
+  dangerSoft: 0xfecaca,
   gold: 0xfbbf24,
   selected: 0x38bdf8,
+  selectedGlow: 0xe0f2fe,
+
+  // Pill badge styling for crisp mobile readability
+  pillBg: 0x0f172a,
+  pillBorder: 0x475569,
+  pillText: 0xf8fafc,
 
   // Status LEDs
   ledGreen: 0x22c55e,
   ledAmber: 0xf59e0b,
   ledRed: 0xef4444,
-  ledOff: 0x475569,
+  ledOff: 0x64748b,
 
   // Character colors
   skin: 0xfdba74,
@@ -62,8 +88,8 @@ export const PALETTE = {
   pants: 0x1e293b,
   boots: 0x475569,
   visor: 0x22d3ee,
-  wrenchMetal: 0xcbd5e1,
-  coffeeCup: 0xf8fafc,
+  wrenchMetal: 0xe2e8f0,
+  coffeeCup: 0xffffff,
 } as const;
 
 export const STROKE_CHUNKY = 2.5;
@@ -136,7 +162,7 @@ export function getThermalVisual(tempC: number): {
   if (tempC >= 45) {
     return {
       tintColor: PALETTE.danger,
-      tintAlpha: 0.17,
+      tintAlpha: 0.16,
       label: 'APAGADO TÉRMICO',
       badgeColor: PALETTE.danger,
       isHot: true,
@@ -145,7 +171,7 @@ export function getThermalVisual(tempC: number): {
   if (tempC >= 36) {
     return {
       tintColor: 0xf97316,
-      tintAlpha: 0.11,
+      tintAlpha: 0.1,
       label: 'THROTTLING',
       badgeColor: 0xf97316,
       isHot: true,
@@ -154,7 +180,7 @@ export function getThermalVisual(tempC: number): {
   if (tempC >= 28) {
     return {
       tintColor: PALETTE.power,
-      tintAlpha: 0.06,
+      tintAlpha: 0.05,
       label: 'CALIENTE',
       badgeColor: PALETTE.power,
       isHot: false,
@@ -162,7 +188,7 @@ export function getThermalVisual(tempC: number): {
   }
   return {
     tintColor: PALETTE.compute,
-    tintAlpha: 0.025,
+    tintAlpha: 0.0,
     label: 'ÓPTIMO',
     badgeColor: PALETTE.ledGreen,
     isHot: false,

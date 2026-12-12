@@ -122,6 +122,54 @@ export function drawIsoDiamond(
 }
 
 /**
+ * Draws a crisp dashed 2:1 isometric diamond outline for subtle empty floor slots.
+ */
+export function drawDashedIsoDiamond(params: {
+  readonly g: Graphics;
+  readonly cx: number;
+  readonly cy: number;
+  readonly halfW: number;
+  readonly halfH: number;
+  readonly color: number;
+  readonly width?: number;
+  readonly alpha?: number;
+  readonly dashesPerEdge?: number;
+}): void {
+  const {
+    g,
+    cx,
+    cy,
+    halfW,
+    halfH,
+    color,
+    width = 1.4,
+    alpha = 0.52,
+    dashesPerEdge = 4,
+  } = params;
+
+  const verts: readonly [number, number][] = [
+    [cx, cy - halfH],
+    [cx + halfW, cy],
+    [cx, cy + halfH],
+    [cx - halfW, cy],
+  ];
+
+  for (let e = 0; e < 4; e++) {
+    const [x0, y0] = verts[e];
+    const [x1, y1] = verts[(e + 1) % 4];
+    for (let d = 0; d < dashesPerEdge; d++) {
+      const t0 = d / dashesPerEdge;
+      const t1 = (d + 0.56) / dashesPerEdge;
+      g.moveTo(x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0).lineTo(
+        x0 + (x1 - x0) * t1,
+        y0 + (y1 - y0) * t1,
+      );
+    }
+  }
+  g.stroke({ color, width, alpha });
+}
+
+/**
  * Draws a chunky 3-face isometric prism resting with its base diamond centered at (cx, cy).
  * Uses Jetpack Joyride bold #111827 outlines and distinct top/left/right shading.
  */
