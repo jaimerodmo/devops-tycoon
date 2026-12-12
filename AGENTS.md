@@ -59,3 +59,25 @@ El juego está diseñado prioritariamente para smartphones (**Mobile-First**). T
    - Limita siempre la densidad de píxeles del renderer con `resolution: Math.min(window.devicePixelRatio, 2)` y `autoDensity: true` para evitar sobrecalentamiento y caídas de FPS en pantallas 3x/4x.
    - Mantén un **límite estricto de partículas**, evita filtros de pantalla completa costosos en cada frame y reutiliza geometrías/texturas siempre que sea posible.
 
+## 4. Equipo de Agentes Especializados (`.agent/skills/`)
+
+El repositorio incluye **6 agentes especializados persistentes** definidos en `.agent/skills/<nombre>/SKILL.md` para trabajar por dominio sin repetir contexto ni romper fronteras de arquitectura:
+
+| # | Agente / Skill | Responsabilidad | Carpetas y Archivos Permitidos |
+| :-: | :--- | :--- | :--- |
+| `01` | [`01-game-designer`](.agent/skills/01-game-designer/SKILL.md) — **Game Designer & Narrativa DevOps** | Diseño de mecánicas, narrativa DevOps, incidentes realistas, contratos *data-driven* y progresión por eras. | `docs/GDD.md`, `docs/TECH_TREE.md` |
+| `02` | [`02-economy-balancer`](.agent/skills/02-economy-balancer/SKILL.md) — **Economy & Systems Balancer** | Modelado económico, curvas de tráfico/térmica/burnout/SLA, datos estáticos en TypeScript puro y tests de balanceo (sin UI). | `docs/ECONOMY.md`, `src/data/` (incl. `src/data/balance.test.ts`) |
+| `03` | [`03-engine-dev`](.agent/skills/03-engine-dev/SKILL.md) — **Headless Engine Developer** | Motor de simulación 100% TypeScript puro, determinista con RNG inyectable, estado JSON-serializable y tests *headless* en Vitest. | `src/engine/` |
+| `04` | [`04-pixi-artist`](.agent/skills/04-pixi-artist/SKILL.md) — **PixiJS 2D Artist & Animator** | Escena 2D estilo *Jetpack Joyride* chunky (contornos `#111827`), hardware reconocible, personaje DevOps animado, optimización GPU móvil (`devicePixelRatio <= 2`) y limpieza de memoria. | `src/canvas/` |
+| `05` | [`05-mobile-ui-dev`](.agent/skills/05-mobile-ui-dev/SKILL.md) — **Mobile-First UI/HUD Developer** | HUD táctil (`>= 44px`), drawers, `100dvh`, `safe-area-inset`, cero dependencia de `:hover` y configuración PWA. **Nunca modifica `src/engine/`.** | `src/ui/`, `src/index.css`, `src/App.css`, `src/App.tsx` (cableado UI), `index.html`, `public/` (PWA) |
+| `06` | [`06-qa-debugger`](.agent/skills/06-qa-debugger/SKILL.md) — **QA, Simulación & Build Debugger** | Diagnóstico de builds de producción/Vercel, errores WebGL/`React.StrictMode`, Error Boundaries, simulaciones *headless* y validación en viewport móvil `390x844`. | `src/**/*.test.ts(x)`, config de build/CI (`vite.config.ts`, `tsconfig*.json`, `package.json`, `.github/workflows/`), resiliencia en `src/main.tsx`, `src/ui/ErrorBoundary.tsx` y `src/canvas/PixiCanvas.tsx` |
+
+### Regla Obligatoria Pre-PR para Agentes de Código
+
+- **Cualquier agente que modifique código o tests (`02` al `06`) debe ejecutar y pasar en verde antes de abrir una PR:**
+  1. `npm run typecheck`
+  2. `npm test`
+  3. `npm run build`
+- Cada agente debe respetar estrictamente sus carpetas permitidas y coordinar cambios transversales mediante *handoff* al agente propietario de cada capa.
+
+
