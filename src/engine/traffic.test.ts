@@ -8,6 +8,7 @@ import {
 import {
   applyAction,
   computeBaseTrafficRps,
+  computeNextSlaTrafficMultiplier,
   createInitialState,
   distributeRoundRobinTraffic,
   stepTick,
@@ -29,6 +30,38 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     );
     expect(computeBaseTrafficRps(200, 80)).toBeGreaterThan(
       computeBaseTrafficRps(200, 50),
+    );
+  });
+
+  it('scales incomingRps with the dynamic SLA traffic multiplier and clamps updates within configured bounds', () => {
+    expect(computeNextSlaTrafficMultiplier(1.0, 0.7)).toBeLessThan(1.0);
+    expect(computeNextSlaTrafficMultiplier(1.0, 0.9)).toBeLessThan(1.0);
+    expect(computeNextSlaTrafficMultiplier(0.5, 0.96)).toBeGreaterThan(0.5);
+    expect(computeNextSlaTrafficMultiplier(0.5, 1.0)).toBeGreaterThan(
+      computeNextSlaTrafficMultiplier(0.5, 0.96),
+    );
+    expect(
+      computeNextSlaTrafficMultiplier(SLA_CONFIG.minTrafficMultiplier, 0.0),
+    ).toBe(SLA_CONFIG.minTrafficMultiplier);
+    expect(
+      computeNextSlaTrafficMultiplier(SLA_CONFIG.maxTrafficMultiplier, 1.0),
+    ).toBe(SLA_CONFIG.maxTrafficMultiplier);
+
+    const base = createInitialState();
+    const atTick200Full = stepTick({ ...base, tick: 200 }, NEUTRAL_RNG);
+    const atTick200Half = stepTick(
+      {
+        ...base,
+        tick: 200,
+        sla: { ...base.sla, trafficMultiplier: 0.5 },
+      },
+      NEUTRAL_RNG,
+    );
+
+    expect(atTick200Half.traffic.slaTrafficMultiplier).toBe(0.5);
+    expect(atTick200Half.traffic.incomingRps).toBeCloseTo(
+      atTick200Full.traffic.incomingRps * 0.5,
+      6,
     );
   });
 

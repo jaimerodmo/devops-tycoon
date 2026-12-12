@@ -33,7 +33,7 @@ Con la curva calibrada de tráfico y costes:
 
 ## 2. Curva de Tráfico (`ERA1_TRAFFIC_CONFIG`)
 
-El tráfico entrante combina cuatro componentes: crecimiento orgánico logístico normalizado, modulación por reputación, onda rítmica periódica, ruido acotado determinista (PRNG) y picos virales.
+El tráfico entrante combina cinco componentes: crecimiento orgánico logístico normalizado, modulación por reputación, **multiplicador dinámico de retención por SLA** ($M_{\text{sla}}(t)$), onda rítmica periódica, ruido acotado determinista (PRNG) y picos virales.
 
 ### 2.1 Fórmula Exacta
 
@@ -47,18 +47,19 @@ $$R_{\text{base}}(t, \text{rep}) = \Bigl(R_0 + (R_{\text{cap}} - R_0) \cdot S(t)
 
 $$M_{\text{rep}}^{\text{traffic}}(\text{rep}) = 1 + \beta_{\text{rep}} \cdot \frac{\text{rep} - 50}{50}$$
 
-El tráfico efectivo del tick $t$ incorpora la onda sinusoidal de demanda, ruido determinista $\eta(t) \in [-\sigma, +\sigma]$ y el multiplicador de pico viral $M_{\text{spike}}(t)$:
+El tráfico efectivo del tick $t$ incorpora el multiplicador dinámico por SLA $M_{\text{sla}}(t) \in [0.25, 1.0]$ (Sección 3.3), la onda sinusoidal de demanda, ruido determinista $\eta(t) \in [-\sigma, +\sigma]$ y el multiplicador de pico viral $M_{\text{spike}}(t)$:
 
-$$\text{incomingRps}(t) = \max\Biggl(R_{\text{floor}},\; R_{\text{base}}(t, \text{rep}) \cdot \biggl(1 + A_{\text{cycle}} \sin\Bigl(\frac{2\pi t}{P_{\text{cycle}}}\Bigr)\biggr) \cdot \bigl(1 + \eta(t)\bigr) \cdot M_{\text{spike}}(t)\Biggr)$$
+$$\text{incomingRps}(t) = \max\Biggl(R_{\text{floor}},\; R_{\text{base}}(t, \text{rep}) \cdot M_{\text{sla}}(t) \cdot \biggl(1 + A_{\text{cycle}} \sin\Bigl(\frac{2\pi t}{P_{\text{cycle}}}\Bigr)\biggr) \cdot \bigl(1 + \eta(t)\bigr) \cdot M_{\text{spike}}(t)\Biggr)$$
 
 | Parámetro | Símbolo | Valor | Descripción |
 | :--- | :---: | :---: | :--- |
-| `initialBaseRps` | $R_0$ | `15` req/s | Demanda en $t=0$ con $\text{rep}=50$ (`60%` de carga sobre la torre inicial de `25 req/s`). |
+| `initialBaseRps` | $R_0$ | `15` req/s | Demanda en $t=0$ con $\text{rep}=50$ y $M_{\text{sla}}=1.0$ (`60%` de carga sobre la torre inicial de `25 req/s`). |
 | `asymptoticCapRps` | $R_{\text{cap}}$ | `395` req/s | Techo orgánico base de Era 1 a reputación neutra (hasta `~494 req/s` con `rep = 100`, permaneciendo bajo el techo de `600 req/s` del Switch Gigabit). |
-| `floorRps` | $R_{\text{floor}}$ | `5` req/s | Mínimo absoluto de tráfico entrante. |
+| `floorRps` | $R_{\text{floor}}$ | `5` req/s | Mínimo absoluto de tráfico entrante (garantiza que siempre haya tráfico evaluable para recuperar SLA). |
 | `logisticSlope` | $k$ | `0.006` $\text{tick}^{-1}$ | Pendiente logística suave que evita inanición en minutos 0–2 y muros verticales en minutos 4–6. |
 | `logisticMidpointTick` | $t_0$ | `320` ticks | Punto de inflexión (`5.3 min`), coincidiendo con la transición a Red Gigabit. |
 | `reputationTrafficSensitivity` | $\beta_{\text{rep}}$ | `0.25` | Rango de `[0.75x .. 1.25x]` según reputación (`0 .. 100`). Actúa como *rubber-banding* suave si el jugador sufre una crisis. |
+| `SLA_CONFIG.*TrafficMultiplier` | $M_{\text{sla}}(t)$ | `[0.25 .. 1.00]` | Multiplicador dinámico por SLA (inicia en `1.00`). Un SLA bajo reduce clientes e ingresos; un SLA alto los recupera (Sección 3.3). |
 | `cycleAmplitude` | $A_{\text{cycle}}$ | `0.15` | Olas rítmicas de demanda de `±15%`. |
 | `cyclePeriodTicks` | $P_{\text{cycle}}$ | `120` ticks | 1 ciclo completo cada 2 minutos (`1x`). |
 | `noiseMaxAmplitude` | $\sigma$ | `0.05` | Ruido PRNG acotado de `±5%` por tick. |
@@ -103,7 +104,7 @@ $$\text{incomingRps}(t) = \max\Biggl(R_{\text{floor}},\; R_{\text{base}}(t, \tex
 
 $$\text{M}_{\text{rep}}^{\text{rev}}(\text{rep}) = 1 + 0.30 \cdot \frac{\text{rep} - 50}{50} \in [0.70,\; 1.30]$$
 
-$$\text{tickRevenue} = \Bigl(R_{\text{contract}} \cdot \text{tickAvailability} + \text{servedRps} \cdot P_{\text{req}}\Bigr) \cdot M_{\text{rep}}^{\text{rev}}(\text{rep})$$
+$$\text{tickRevenue} = \Bigl(R_{\text{contract}} \cdot \text{tickAvailability} \cdot M_{\text{sla}}(t) + \text{servedRps} \cdot P_{\text{req}}\Bigr) \cdot M_{\text{rep}}^{\text{rev}}(\text{rep})$$
 
 $$\text{tickOpex} = \sum_{j \in \text{hardware}} \text{maintenanceCostPerTick}_j + \left(\frac{\sum_{j} \text{effectivePowerWatts}_j}{1000}\right) \cdot C_{\text{kW}}$$
 
@@ -112,32 +113,39 @@ $$\text{netTickIncome} = \text{tickRevenue} - \text{tickOpex}$$
 | Parámetro (`ECONOMY_CONFIG`) | Valor | Calibración vs. GDD Semilla |
 | :--- | :---: | :--- |
 | `initialBudget` | `$1,000` | Igual al GDD (`INITIAL_STATE.budget = 1000`). |
-| `baseContractRevenuePerTick` ($R_{\text{contract}}$) | `$3.50` / tick | **Calibración clave**: cuota fija de contrato SLA proporcional a `tickAvailability`. Resuelve el muro de liquidez de los minutos 3–5 (`~$3,500` de CAPEX obligatorio para superar `120 req/s`) sin inflar el tramo final (donde representa `< 6%` del ingreso). |
+| `baseContractRevenuePerTick` ($R_{\text{contract}}$) | `$3.50` / tick | **Calibración clave**: cuota fija de contrato SLA proporcional a `tickAvailability * M_sla(t)`. Resuelve el muro de liquidez de los minutos 3–5 (`~$3,500` de CAPEX obligatorio para superar `120 req/s`) sin inflar el tramo final (donde representa `< 6%` del ingreso) y se contrae orgánicamente cuando el SLA bajo provoca fuga de clientes. |
 | `revenuePerRequest` ($P_{\text{req}}$) | `$0.16` / req·tick | Ajustado `+6.7%` desde la semilla `$0.15` para garantizar viabilidad simultánea de las aperturas *Rack 1U*, *Torre* y *Logrotate-first* con `minBudget > $0`. |
 | `electricityCostPerKwTick` ($C_{\text{kW}}$) | `$0.55` / kW·tick | Ajustado `+10%` desde `$0.50` para reforzar el valor económico de la eficiencia energética (`hw_rack_2u_ent` y `tech_hot_cold_aisle`). |
 | `salvageRefundRate` | `40%` (`0.40`) | Reembolso al desmontar hardware obsoleto (p. ej. vender torre inicial recupera `$120`). |
-| `overdraftLimit` | `-$500` | Límite de deuda operativa; excederlo `30 ticks` consecutivos dispara **Bancarrota**. |
+| `overdraftLimit` | `-$500` | Límite de deuda operativa; excederlo `30 ticks` consecutivos dispara **Bancarrota** (única condición de Game Over). |
 
-**Verificación en $t = 0$ (Arranque con 1 Torre + 1 Switch Básico):**
-- Ingreso bruto: `($3.50 * 1.0 + 15 * $0.16) * 1.0 = $5.90 / tick` (`$354 / min`).
+**Verificación en $t = 0$ (Arranque con 1 Torre + 1 Switch Básico, $M_{\text{sla}}(0) = 1.0$):**
+- Ingreso bruto: `($3.50 * 1.0 * 1.0 + 15 * $0.16) * 1.0 = $5.90 / tick` (`$354 / min`).
 - OPEX: `$0.50` (mantenimiento) + `0.325 kW * $0.55` (`$0.17875`) = `$0.67875 / tick` (`$40.73 / min`).
 - **Flujo neto inicial:** **`+$5.22 / tick`** (`+$313.3 / min`, o `+$366.4 / min` con bono SLA excelente), garantizando supervivencia inmediata sin bancarrota instantánea.
 
-### 3.3 Evaluación de Ciclo de Facturación (`60 ticks`) y Penalizaciones SLA
+### 3.3 Evaluación de SLA, Ciclo de Facturación (`60 ticks`) y Multiplicador Dinámico de Tráfico
 
-Al cerrar cada ciclo de `60 ticks` se evalúa la disponibilidad media móvil:
+En cada tick se actualiza la disponibilidad media móvil:
 
 $$\text{rollingSla}(t) = \frac{1}{W} \sum_{k=0}^{W-1} \text{tickAvailability}(t - k), \qquad W = 60$$
 
-| Franja `rollingSla` | Categoría | Ajuste Económico sobre `cycleRevenue` | Multa Fija | $\Delta\text{Reputación}$ |
-| :--- | :--- | :---: | :---: | :---: |
-| `>= 99.5%` | **SLA Excelente** (`excellent`) | `+15%` bono | `$0` | `+3` |
-| `95.0% – 99.49%` | **SLA Cumplido** (`met`) | `0%` | `$0` | `+1` |
-| `85.0% – 94.99%` | **Degradación Leve** (`minor_breach`) | `-25%` penalización | `$0` | `-5` |
-| `< 85.0%` | **Violación Crítica** (`critical_breach`) | `-50%` penalización | `-$150` | `-15` |
+A partir de la banda activa de `rollingSla(t)` se evoluciona cada tick el **multiplicador dinámico de tráfico por SLA** $M_{\text{sla}}(t)$ (que escala tanto `incomingRps` como los contratos base $R_{\text{contract}}$):
 
-- **Rate Limiting activo durante `inc_traffic_spike`:** reduce la penalización económica de SLA en `40%` (`50%` con `tech_gigabit_networking`).
-- **Derrota por SLA:** `3` ciclos consecutivos cerrados con `rollingSla < 80.0%` o alcanzar `reputation <= 0`.
+$$M_{\text{sla}}(t + 1) = \operatorname{clamp}\Bigl(M_{\text{sla}}(t) + \Delta M_{\text{sla}}\bigl(\text{band}(\text{rollingSla}_t)\bigr),\; M_{\text{sla}}^{\min},\; M_{\text{sla}}^{\max}\Bigr)$$
+
+con $M_{\text{sla}}(0) = 1.00$ (`initialTrafficMultiplier`), suelo $M_{\text{sla}}^{\min} = 0.25$ (`minTrafficMultiplier`) y techo $M_{\text{sla}}^{\max} = 1.00$ (`maxTrafficMultiplier`).
+
+| Franja `rollingSla` | Categoría | Ajuste Económico sobre `cycleRevenue` | Multa Fija | $\Delta\text{Reputación}$ (ciclo) | $\Delta M_{\text{sla}}$ / tick (`/ ciclo`) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `>= 99.5%` | **SLA Excelente** (`excellent`) | `+15%` bono | `$0` | `+3` | `+0.005` (`+0.30`) |
+| `95.0% – 99.49%` | **SLA Cumplido** (`met`) | `0%` | `$0` | `+1` | `+0.002` (`+0.12`) |
+| `85.0% – 94.99%` | **Degradación Leve** (`minor_breach`) | `-25%` penalización | `$0` | `-5` | `-0.002` (`-0.12`) |
+| `< 85.0%` | **Violación Crítica** (`critical_breach`) | `-50%` penalización | `-$150` | `-15` | `-0.008` (`-0.48`) |
+
+- **Rate Limiting activo durante `inc_traffic_spike`:** reduce la penalización económica de SLA en `40%` (`50%` con `tech_gigabit_networking`) y mitiga la caída de `tickAvailability` durante el pico.
+- **Sin Game Over por SLA bajo ni reputación en 0:** la única condición de derrota es la **Bancarrota** (`overdraftTicks >= 30` con `money < -$500`). Un SLA bajo prolongado no termina la partida abruptamente: en su lugar, provoca fuga de clientes ($M_{\text{sla}}$ cae de `1.00` hasta `0.25` en `94 ticks` de violación crítica), desploma los ingresos y aplica multas de ciclo que presionan orgánicamente hacia la bancarrota si el OPEX supera la recaudación.
+- **Recuperación garantizada con SLA alto:** al estabilizar la infraestructura y volver a `rollingSla >= 95%`, los clientes regresan gradualmente (`150 ticks` para recuperar de `0.25` a `1.00` en `excellent`, o `375 ticks` en `met`), y la reputación vuelve a subir (`+1` / `+3` por ciclo). Incluso en el peor escenario ($M_{\text{sla}} = 0.25$, $\text{rep} = 0$) sirviendo el mínimo `floorRps = 5 req/s`, el hardware base (1 Torre + 1 Switch, OPEX `$0.68/t`) genera `$1.17/t > $0.68/t`, demostrando que la recuperación siempre es matemáticamente viable si el jugador corrige la avería o ajusta su OPEX.
 
 ---
 

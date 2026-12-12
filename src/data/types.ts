@@ -319,14 +319,16 @@ export interface SlaBand {
   readonly cycleRevenuePenaltyRate: number;
   readonly flatFine: number;
   readonly reputationDelta: number;
+  readonly trafficMultiplierDeltaPerTick: number;
 }
 
 export interface SlaConfig {
   readonly initialReputation: number;
   readonly minReputation: number;
   readonly maxReputation: number;
-  readonly criticalBreachThreshold: number;
-  readonly consecutiveBreachCyclesForGameOver: number;
+  readonly initialTrafficMultiplier: number;
+  readonly minTrafficMultiplier: number;
+  readonly maxTrafficMultiplier: number;
   readonly bands: readonly SlaBand[];
 }
 

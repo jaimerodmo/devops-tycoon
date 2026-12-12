@@ -129,6 +129,7 @@ function simulateEra1Progression(
 ): ProgressionSimulationResult {
   let budget = ECONOMY_CONFIG.initialBudget;
   let reputation = SLA_CONFIG.initialReputation;
+  let slaTrafficMultiplier = SLA_CONFIG.initialTrafficMultiplier;
   let roomTempC = THERMAL_CONFIG.ambientTempC;
 
   const inventory: Record<HardwareId, number> = {
@@ -314,7 +315,9 @@ function simulateEra1Progression(
         Math.sin((2 * Math.PI * tick) / ERA1_TRAFFIC_CONFIG.cyclePeriodTicks);
     const incomingRps = Math.max(
       ERA1_TRAFFIC_CONFIG.floorRps,
-      computeBaseTraffic(tick, reputation) * waveMultiplier,
+      computeBaseTraffic(tick, reputation) *
+        slaTrafficMultiplier *
+        waveMultiplier,
     );
     const routedRps = Math.min(incomingRps, switchCapacityRps);
     const servedRps = Math.min(routedRps, effectiveComputeRps);
@@ -327,7 +330,9 @@ function simulateEra1Progression(
         ((reputation - ECONOMY_CONFIG.neutralReputation) /
           ECONOMY_CONFIG.neutralReputation);
     const tickRevenue =
-      (ECONOMY_CONFIG.baseContractRevenuePerTick * tickAvailability +
+      (ECONOMY_CONFIG.baseContractRevenuePerTick *
+        tickAvailability *
+        slaTrafficMultiplier +
         servedRps * ECONOMY_CONFIG.revenuePerRequest) *
       repRevenueMultiplier;
 
@@ -382,7 +387,7 @@ function simulateEra1Progression(
     roomTempC = Math.max(THERMAL_CONFIG.ambientTempC, roomTempC + deltaTempC);
     maxTempC = Math.max(maxTempC, roomTempC);
 
-    // 7. Rolling SLA & sustained RPS tracking.
+    // 7. Rolling SLA, dynamic SLA traffic multiplier & sustained RPS tracking.
     availabilityWindow.push(tickAvailability);
     if (availabilityWindow.length > SIMULATION_CONFIG.slaRollingWindowTicks) {
       availabilityWindow.shift();
@@ -394,6 +399,15 @@ function simulateEra1Progression(
     if (tick >= 45) {
       minRollingSlaAfterWarmup = Math.min(minRollingSlaAfterWarmup, rollingSla);
     }
+
+    const tickSlaBand = getSlaBand(rollingSla);
+    slaTrafficMultiplier = Math.max(
+      SLA_CONFIG.minTrafficMultiplier,
+      Math.min(
+        SLA_CONFIG.maxTrafficMultiplier,
+        slaTrafficMultiplier + tickSlaBand.trafficMultiplierDeltaPerTick,
+      ),
+    );
 
     servedRpsWindow.push(servedRps);
     if (servedRpsWindow.length > SIMULATION_CONFIG.sustainedRpsWindowTicks) {
@@ -852,7 +866,15 @@ describe('Era 1 Data Invariants & Sanity', () => {
       }
     }
 
-    // SLA bands: cover [0, 1] contiguously from highest to lowest
+    // SLA bands: cover [0, 1] contiguously from highest to lowest & dynamic traffic multiplier bounds
+    expect(SLA_CONFIG.minTrafficMultiplier).toBeGreaterThan(0);
+    expect(SLA_CONFIG.minTrafficMultiplier).toBeLessThan(
+      SLA_CONFIG.initialTrafficMultiplier,
+    );
+    expect(SLA_CONFIG.initialTrafficMultiplier).toBeLessThanOrEqual(
+      SLA_CONFIG.maxTrafficMultiplier,
+    );
+    expect(SLA_CONFIG.maxTrafficMultiplier).toBe(1.0);
     expect(SLA_CONFIG.bands[0].maxSla).toBe(1);
     expect(SLA_CONFIG.bands[SLA_CONFIG.bands.length - 1].minSla).toBe(0);
     for (let i = 0; i < SLA_CONFIG.bands.length; i++) {
@@ -862,10 +884,19 @@ describe('Era 1 Data Invariants & Sanity', () => {
       expect(isUnitProbability(band.cycleRevenueBonusRate)).toBe(true);
       expect(isUnitProbability(band.cycleRevenuePenaltyRate)).toBe(true);
       expect(band.flatFine).toBeGreaterThanOrEqual(0);
+      expect(Number.isFinite(band.trafficMultiplierDeltaPerTick)).toBe(true);
+      if (band.id === 'excellent' || band.id === 'met') {
+        expect(band.trafficMultiplierDeltaPerTick).toBeGreaterThan(0);
+      } else {
+        expect(band.trafficMultiplierDeltaPerTick).toBeLessThan(0);
+      }
       if (i > 0) {
         expect(band.maxSla).toBe(SLA_CONFIG.bands[i - 1].minSla);
         expect(band.reputationDelta).toBeLessThan(
           SLA_CONFIG.bands[i - 1].reputationDelta,
+        );
+        expect(band.trafficMultiplierDeltaPerTick).toBeLessThan(
+          SLA_CONFIG.bands[i - 1].trafficMultiplierDeltaPerTick,
         );
       }
     }
@@ -1042,6 +1073,62 @@ describe('Startup Survivability & Hardware ROI Balance', () => {
 
     expect(ticksToFull).toBeGreaterThan(60);
     expect(ticksToFull).toBeLessThan(200);
+  });
+
+  it('balances dynamic SLA traffic multiplier churn, recovery speed, and worst-case recoverability', () => {
+    const excellentBand = getSlaBand(1.0);
+    const metBand = getSlaBand(0.96);
+    const minorBand = getSlaBand(0.9);
+    const criticalBand = getSlaBand(0.5);
+
+    const span =
+      SLA_CONFIG.maxTrafficMultiplier - SLA_CONFIG.minTrafficMultiplier;
+    const ticksToFloorCritical = Math.ceil(
+      span / Math.abs(criticalBand.trafficMultiplierDeltaPerTick),
+    );
+    const ticksToRecoverExcellent = Math.ceil(
+      span / excellentBand.trafficMultiplierDeltaPerTick,
+    );
+    const ticksToRecoverMet = Math.ceil(
+      span / metBand.trafficMultiplierDeltaPerTick,
+    );
+
+    // Churn is fast enough to hurt (~1-2 cycles) while recovery takes meaningful sustained uptime (~2-3 cycles)
+    expect(ticksToFloorCritical).toBeGreaterThanOrEqual(60);
+    expect(ticksToFloorCritical).toBeLessThanOrEqual(120);
+    expect(ticksToRecoverExcellent).toBeGreaterThanOrEqual(100);
+    expect(ticksToRecoverExcellent).toBeLessThanOrEqual(240);
+    expect(ticksToRecoverMet).toBeGreaterThan(ticksToRecoverExcellent);
+    expect(Math.abs(criticalBand.trafficMultiplierDeltaPerTick)).toBeGreaterThan(
+      Math.abs(minorBand.trafficMultiplierDeltaPerTick),
+    );
+
+    // Worst-case recoverability: even at minTrafficMultiplier and reputation 0,
+    // starter hardware serving floorRps stays cashflow positive once online
+    const minRepRevMult =
+      1 +
+      ECONOMY_CONFIG.reputationRevenueBonusMax *
+        ((SLA_CONFIG.minReputation - ECONOMY_CONFIG.neutralReputation) /
+          ECONOMY_CONFIG.neutralReputation);
+    const worstCaseFloorRev =
+      (ECONOMY_CONFIG.baseContractRevenuePerTick *
+        SLA_CONFIG.minTrafficMultiplier +
+        ERA1_TRAFFIC_CONFIG.floorRps * ECONOMY_CONFIG.revenuePerRequest) *
+      minRepRevMult;
+    const starterOpex = ERA1_INITIAL_INVENTORY.reduce(
+      (sum, entry) =>
+        sum + computeOpexPerTick(HARDWARE_BY_ID[entry.hardwareId]) * entry.quantity,
+      0,
+    );
+    expect(worstCaseFloorRev).toBeGreaterThan(starterOpex);
+
+    // Conversely, an over-expanded datacenter (3 Rack 1U + Gigabit + 1 A/C) bleeds cash at floor demand,
+    // creating organic bankruptcy pressure if low SLA is left unresolved
+    const heavyOpex =
+      computeOpexPerTick(HARDWARE_BY_ID.hw_rack_1u) * 3 +
+      computeOpexPerTick(HARDWARE_BY_ID.hw_switch_gigabit) +
+      computeOpexPerTick(HARDWARE_BY_ID.hw_cooling_ac_basic);
+    expect(worstCaseFloorRev).toBeLessThan(heavyOpex);
   });
 });
 
