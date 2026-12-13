@@ -69,11 +69,11 @@ $$\text{incomingRps}(t) = \max\Biggl(R_{\text{floor}},\; R_{\text{base}}(t, \tex
 
 | Tiempo | Tick | Reputación ref. | $R_{\text{base}}(\text{rep}=50)$ | $R_{\text{base}}(\text{rep})$ | Pico de onda (`+15%`) | Pico viral (`2.0x`) | Hito de infraestructura asociado |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `0 min` | `0` | `50` | `15.0` | `15.0` | `17.3` | — | Arranque seguro (Torre `25 req/s`, Switch `120 req/s`). |
+| `0 min` | `0` | `50` | `15.0` | `15.0` | `17.3` | — | Arranque seguro (Servidor 1U `80 req/s`, ToR FE `350 req/s`). |
 | `1 min` | `60` | `53` | `34.9` | `35.5` | `40.8` | — | Supera 1 Torre; llega 1.er Rack 1U (`105 req/s`) o 2.ª Torre. |
 | `2 min` | `120` | `56` | `60.1` | `61.9` | `71.2` | `123.9` | Se habilitan picos virales; sala calienta → 1.er A/C. |
-| `3 min` | `180` | `59` | `90.7` | `94.8` | `109.0` | `189.5` | Se acerca al techo del Switch Básico (`120 req/s`). |
-| `4 min` | `240` | `62` | `125.8` | `133.4` | `153.4` | `266.8` | Obliga a migrar a **Switch Gigabit (`600 req/s`)** y 2.º Rack 1U. |
+| `3 min` | `180` | `59` | `90.7` | `94.8` | `109.0` | `189.5` | Escala servidores 1U bajo el ToR FE (`350 req/s`, hasta `4× 1U = 320 req/s`). |
+| `4 min` | `240` | `62` | `125.8` | `133.4` | `153.4` | `266.8` | Demanda supera 1–2 servidores; prepara transición a **2U Enterprise** y **Switch Gigabit (`800 req/s`)**. |
 | `6 min` | `360` | `68` | `203.2` | `221.4` | `254.7` | `442.9` | 3–4 Rack 1U; tensión con circuito de `3,000 W` y 2.º A/C. |
 | `8 min` | `480` | `74` | `274.4` | `307.3` | `353.4` | `614.6` | Cruza el umbral de `300 req/s`; salto a **Rack 2U Enterprise + 5 kW**. |
 | `9 min` | `540` | `77` | `303.1` | `344.1` | `395.7` | `688.1` | Media móvil (`120t`) supera `300 req/s` e inicia conteo de `180 ticks`. |
@@ -142,8 +142,8 @@ donde $\text{load}_i(t) \in [0, 1]$ es `cpuLoad` en servidores, `routedRps / max
 | **`hw_rack_2u_ent`** (Servidor 2U) | Rack Payload (`2U`) | `245 W` | `700 W` | **`3.50 W/RPS`** (`-33.3%`) | `$0.3850` | `$23.10` |
 | **`hw_tower_recycled`** (Torre) | Suelo (`4U` eq.) | `140 W` | `280 W` | `11.20 W/RPS` | `$0.1540` | `$9.24` |
 | **`hw_firewall_edge`** (Firewall Perimetral) | Entrada (`0U`) | `30 W` | `45 W` | `0.08 W/RPS` | `$0.0248` | `$1.49` |
-| **`hw_switch_basic`** (Switch ToR FE) | Rack ToR (`1U`) | `30 W` | `45 W` | `0.38 W/RPS` | `$0.0248` | `$1.49` |
-| **`hw_switch_gigabit`** (Switch ToR GbE) | Rack ToR (`1U`) | `65 W` | `110 W` | `0.18 W/RPS` | `$0.0605` | `$3.63` |
+| **`hw_switch_basic`** (Switch ToR FE) | Rack ToR (`1U`) | `30 W` | `45 W` | `0.13 W/RPS` (`350 req/s`) | `$0.0248` | `$1.49` |
+| **`hw_switch_gigabit`** (Switch ToR GbE) | Rack ToR (`1U`) | `65 W` | `110 W` | `0.14 W/RPS` (`800 req/s`) | `$0.0605` | `$3.63` |
 | **`hw_cooling_ac_basic`** (A/C Split) | Pared (`0U`) | `180 W` | `600 W` (`510 W` Hot/Cold) | — | `$0.3300` | `$19.80` |
 | **`hw_ups_basic`** (SAI de Rack 2000VA) | Rack Payload (`2U`) | `45 W` | `60 W` | — | `$0.0330` | `$1.98` |
 | **`hw_ups_floor`** (SAI de Suelo 4000VA) | Zona Energía (`0U`) | `65 W` | `95 W` | — | `$0.0523` | `$3.14` |
@@ -290,8 +290,8 @@ Evaluado en condiciones nominales neutras (`reputation = 50`, `revenuePerRequest
 | :--- | :---: | :---: | :---: | :--- | :---: | :--- |
 | **`hw_rack_cabinet_5u`** (`5U`: `1U ToR + 4U`) | `$350` | `19 t` | `$0.164` | Habilita `1U` superior reservada para Switch ToR + `4U` inferiores para servidores `1U`/`2U` o SAI `2U` (`0 req/s` propios). | Incluido #1; #2 se amortiza en `< 10 t` al montarle carga | Estructura obligatoria para escalar servidores `1U`/`2U` en el suelo técnico. |
 | **`hw_firewall_edge`** (`600 req/s`, `0U`) | `$400` | `19 t` | `$0.175` | Gestiona el tráfico entrante global de Internet, aplica Rate Limiting y filtra `-20%` incidentes de red sin consumir Us. | Incluido en `t=0` | Frontera de red del CPD; protege toda la sala frente a picos y fallos de enlace. |
-| **`hw_switch_basic`** (ToR FE `120 req/s`, `1U`) | `$200` | `14 t` | `$0.125` | Incluido en Armario #1 (`1U ToR`). Indispensable en cada armario para que sus servidores reciban tráfico. Salvage: `+$80`. | Incluido en `t=0` | Switch ToR de arranque hasta `120 req/s` por armario. |
-| **`hw_switch_gigabit`** (ToR GbE `600 req/s`, `1U`) | `$650` (`$570` neto tras salvage) | `29 t` | `$0.361` (`+$0.236` delta) | Desbloquea tráfico `> 120 req/s` en su armario y reduce `-35%` fallos de enlace. | **`~93 t` puro** (`122 t` total) | Mejora clave alrededor del minuto 3–4 para superar los `120 req/s` por armario. |
+| **`hw_switch_basic`** (ToR FE `350 req/s`, `1U`) | `$200` | `14 t` | `$0.125` | Incluido en Armario #1 (`1U ToR`). Soporta hasta `4× hw_rack_1u` (`320 req/s`) sin cuello de botella. Salvage: `+$80`. | Incluido en `t=0` | Switch ToR de arranque hasta `350 req/s` por armario. |
+| **`hw_switch_gigabit`** (ToR GbE `800 req/s`, `1U`) | `$650` (`$570` neto tras salvage) | `29 t` | `$0.361` (`+$0.236` delta) | Desbloquea tráfico `> 350 req/s` en su armario (imprescindible para racks `2U Enterprise` de `400+ req/s` o mejoras) y reduce `-35%` fallos de enlace. | **`~93 t` puro** (`122 t` total) | Mejora clave para racks de alta densidad (`2× 2U Enterprise = 400 req/s` o mejoras avanzadas). |
 | **`hw_cooling_ac_basic`** (`-14.0 heat`, `0U`) | `$500` | `34 t` | `$0.780` (`$0.731` con Hot/Cold) | Evita degradación térmica (`-15%` en *Warm* y `-45%` en *Throttling*) y `1.5x–3.0x` desgaste PSU. | **`41 – 287 t` puro** (según carga) | Imprescindible a partir del 2.º servidor; exige vigilar sus `600 W` en el circuito eléctrico. |
 | **`hw_ups_basic`** (SAI Rack `2000 VA`, `2U`) | `$450` | `24 t` | `$0.283` | Disponible desde el inicio en las `4U` inferiores (ocupa `2U`). Reduce `-70%` `inc_psu_burnout` y absorbe sobrecargas (`2000 W / 30t`). | **`~180 – 250 t`** | Protección eléctrica inicial; ocupa `2U` en el armario hasta migrar a Zona de Energía. |
 | **`hw_ups_floor`** (SAI Suelo `4000 VA`, `0U`) | `$700` (+ `$550` mejora) | `30 t` | `$0.402` | Se instala en la Zona de Energía externa (`0U` en armarios), reduce `-80%` fallos PSU y libera `2U` por armario para servidores. | **`~150 – 220 t`** | Escalado energético definitivo: máxima densidad de cómputo en los armarios `5U`. |

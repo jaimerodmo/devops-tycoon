@@ -93,6 +93,9 @@ function assertStateInvariants(state: GameState): void {
   );
   expect(state.traffic.incomingRps).toBeGreaterThanOrEqual(0);
   expect(state.traffic.servedRps).toBeGreaterThanOrEqual(0);
+  expect(state.trafficMetrics.servedRps).toBeLessThanOrEqual(
+    state.trafficMetrics.totalComputeCapacityRps + 1e-9,
+  );
   expect(state.traffic.droppedRps).toBeGreaterThanOrEqual(0);
   expect(state.traffic.tickAvailability).toBeGreaterThanOrEqual(0);
   expect(state.traffic.tickAvailability).toBeLessThanOrEqual(1 + 1e-9);
@@ -412,7 +415,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       computeBaseTrafficRps(state.tick + 55, state.sla.reputation) *
         state.sla.trafficMultiplier *
         peakWave >
-        95;
+        280;
 
     // Reserve cash for Gigabit ToR upgrade once unlocked and needed
     const waitingToBuyGigabit = needGigabit && hasTech('tech_gigabit_networking');

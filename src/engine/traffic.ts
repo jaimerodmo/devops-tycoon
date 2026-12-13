@@ -596,17 +596,27 @@ export function simulateTrafficAndComputeStep(params: {
     groups.map((g) => g.maxDeliverableRps),
   );
 
-  // Level 2: distribute each rack's allocated traffic across its own mounted servers
+  // Level 2: distribute each rack's allocated traffic across its own mounted servers.
+  // Never feed group-level dropped503 back into served traffic so per-rack ToR caps are strictly enforced.
   for (let gIdx = 0; gIdx < groups.length; gIdx++) {
     const group = groups[gIdx];
     const groupCaps = group.memberPositions.map((pos) => capacities[pos]);
-    const groupRouted =
-      groupAlloc.servedByServer[gIdx] + groupAlloc.droppedByServer[gIdx];
+    const groupRouted = groupAlloc.servedByServer[gIdx];
     const memberDist = distributeRoundRobinTraffic(groupRouted, groupCaps);
+    const activeMembers = group.memberPositions.filter(
+      (pos) => capacities[pos] > 0,
+    );
+    const groupDropped = groupAlloc.droppedByServer[gIdx];
+    const perMemberDrop =
+      groupDropped > 0 && activeMembers.length > 0
+        ? groupDropped / activeMembers.length
+        : 0;
     for (let m = 0; m < group.memberPositions.length; m++) {
       const pos = group.memberPositions[m];
       servedByServer[pos] = memberDist.servedByServer[m];
-      droppedByServer[pos] = memberDist.droppedByServer[m];
+      droppedByServer[pos] =
+        memberDist.droppedByServer[m] +
+        (capacities[pos] > 0 ? perMemberDrop : 0);
     }
   }
 
