@@ -10,6 +10,7 @@ import {
   computeBaseTrafficRps,
   computeNextSlaTrafficMultiplier,
   createInitialState,
+  distributeEdgeTraffic,
   distributeRoundRobinTraffic,
   stepTick,
 } from './index.ts';
@@ -263,5 +264,207 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     const cleaned = state.hardware.find((h) => h.id === tower.id)!;
     expect(cleaned.diskUsedRatio).toBeLessThan(0.35);
     expect(state.engineer.activeTask).toBeNull();
+  });
+
+  it('balances incoming CPD traffic across active Edge/FWs proportionally without duplicating load', () => {
+    // 2 equal 600 RPS Edges with 59 RPS -> 1200 total capacity, 30/600 + 29/600
+    const equalSplit = distributeEdgeTraffic(59, [600, 600]);
+    expect(equalSplit.totalEdgeCapacityRps).toBe(1200);
+    expect(equalSplit.trafficEnteringCpdRps).toBe(59);
+    expect(equalSplit.loadByEdge[0]).toBe(30);
+    expect(equalSplit.loadByEdge[1]).toBe(29);
+    expect(equalSplit.droppedByEdge).toEqual([0, 0]);
+
+    // Fractional RPS preserves exact flow sum AND clean integer display split (30 + 29 = 59)
+    const fracSplit = distributeEdgeTraffic(59.3, [600, 600]);
+    expect(fracSplit.loadByEdge[0] + fracSplit.loadByEdge[1]).toBeCloseTo(59.3, 6);
+    expect(Math.round(fracSplit.loadByEdge[0])).toBe(30);
+    expect(Math.round(fracSplit.loadByEdge[1])).toBe(29);
+
+    // Asymmetric capacities (e.g. boosted 720 vs 600) split proportionally
+    const asymSplit = distributeEdgeTraffic(132, [600, 720]);
+    expect(asymSplit.totalEdgeCapacityRps).toBe(1320);
+    expect(asymSplit.loadByEdge[0]).toBeCloseTo(60, 6);
+    expect(asymSplit.loadByEdge[1]).toBeCloseTo(72, 6);
+
+    // Overload caps at 1200 and distributes edge-dropped RPS proportionally
+    const overloaded = distributeEdgeTraffic(1400, [600, 600]);
+    expect(overloaded.trafficEnteringCpdRps).toBe(1200);
+    expect(overloaded.loadByEdge).toEqual([600, 600]);
+    expect(overloaded.droppedByEdge).toEqual([100, 100]);
+  });
+
+  it('sums two active Edge/FWs to 1200 RPS in stepTick, splits individual Edge loads, and avoids Edge bottleneck under >600 RPS spikes', () => {
+    let state = createInitialState({ initialBudget: 20000 });
+    const fw1 = state.hardware.find((h) => h.hardwareId === 'hw_firewall_edge')!;
+    const torTemplate = state.hardware.find(
+      (h) => h.hardwareId === 'hw_switch_basic',
+    )!;
+    const srvTemplate = state.hardware.find((h) => h.category === 'compute')!;
+
+    // Add a 2nd 5U rack so compute capacity exceeds 600 RPS (4x 2U Ent = 800 RPS across 2 Gigabit ToRs = 1200 RPS)
+    state = applyAction(state, { type: 'BUY_RACK_CABINET' });
+    const rack1 = state.racks[0];
+    const rack2 = state.racks[1];
+
+    const fw2 = {
+      ...fw1,
+      id: 'hw_fw_2',
+      hostname: 'fw-edge-02',
+    };
+    const gigTor1 = {
+      ...torTemplate,
+      id: 'hw_tor_g1',
+      hardwareId: 'hw_switch_gigabit' as const,
+      rackId: rack1.id,
+      hostname: 'tor-gbe-01',
+    };
+    const gigTor2 = {
+      ...torTemplate,
+      id: 'hw_tor_g2',
+      hardwareId: 'hw_switch_gigabit' as const,
+      rackId: rack2.id,
+      hostname: 'tor-gbe-02',
+    };
+    const entServers = [0, 1, 2, 3].map((idx) => ({
+      ...srvTemplate,
+      id: `hw_ent_${idx}`,
+      hardwareId: 'hw_rack_2u_ent' as const,
+      rackId: idx < 2 ? rack1.id : rack2.id,
+      hostname: `srv-ent2u-${idx + 1}`,
+    }));
+
+    // 1. Moderate traffic tick (~59-100 RPS) with 2 active Edges: totalEdgeCapacityRps = 1200 and load is split
+    const twoEdgeModerate = stepTick(
+      {
+        ...state,
+        tick: 150,
+        hardware: [fw1, fw2, gigTor1, gigTor2, ...entServers],
+      },
+      NEUTRAL_RNG,
+    );
+
+    const outFw1 = twoEdgeModerate.hardware.find((h) => h.id === fw1.id)!;
+    const outFw2 = twoEdgeModerate.hardware.find((h) => h.id === fw2.id)!;
+    expect(twoEdgeModerate.trafficMetrics.totalEdgeCapacityRps).toBe(1200);
+    expect(twoEdgeModerate.traffic.perimeterCapacityRps).toBe(1200);
+    expect(outFw1.effectiveRps).toBe(600);
+    expect(outFw2.effectiveRps).toBe(600);
+    expect(outFw1.servedRps).toBeGreaterThan(0);
+    expect(outFw2.servedRps).toBeGreaterThan(0);
+    expect(outFw1.servedRps).toBeLessThan(
+      twoEdgeModerate.trafficMetrics.trafficEnteringCpdRps,
+    );
+    expect(outFw1.servedRps + outFw2.servedRps).toBeCloseTo(
+      twoEdgeModerate.trafficMetrics.trafficEnteringCpdRps,
+      6,
+    );
+    expect(
+      Math.round(outFw1.servedRps) + Math.round(outFw2.servedRps),
+    ).toBe(Math.round(twoEdgeModerate.trafficMetrics.trafficEnteringCpdRps));
+    expect(twoEdgeModerate.trafficMetrics.bottleneck).toBe('none');
+
+    // 2. Viral spike > 600 RPS: 1 Edge hits 'edge' bottleneck, while 2 Edges absorb it cleanly
+    const spikeIncident = {
+      id: 'inc_viral_test',
+      incidentId: 'inc_traffic_spike' as const,
+      targetHardwareId: null,
+      startedAtTick: 390,
+      remainingTicks: 10,
+      trafficMultiplier: 3.0,
+      availabilitySum: 0,
+      availabilitySamples: 0,
+      watchdogTriggered: false,
+    };
+
+    const oneEdgeSpike = stepTick(
+      {
+        ...state,
+        tick: 400,
+        activeIncidents: [spikeIncident],
+        hardware: [fw1, gigTor1, gigTor2, ...entServers],
+      },
+      NEUTRAL_RNG,
+    );
+    expect(oneEdgeSpike.trafficMetrics.incomingDemandRps).toBeGreaterThan(600);
+    expect(oneEdgeSpike.trafficMetrics.totalEdgeCapacityRps).toBe(600);
+    expect(oneEdgeSpike.trafficMetrics.trafficEnteringCpdRps).toBe(600);
+    expect(oneEdgeSpike.trafficMetrics.droppedRps).toBeGreaterThan(0);
+    expect(oneEdgeSpike.trafficMetrics.bottleneck).toBe('edge');
+
+    const twoEdgeSpike = stepTick(
+      {
+        ...state,
+        tick: 400,
+        activeIncidents: [spikeIncident],
+        hardware: [fw1, fw2, gigTor1, gigTor2, ...entServers],
+      },
+      NEUTRAL_RNG,
+    );
+    expect(twoEdgeSpike.trafficMetrics.totalEdgeCapacityRps).toBe(1200);
+    expect(twoEdgeSpike.trafficMetrics.trafficEnteringCpdRps).toBeGreaterThan(
+      600,
+    );
+    expect(twoEdgeSpike.trafficMetrics.servedRps).toBeCloseTo(
+      twoEdgeSpike.trafficMetrics.incomingDemandRps,
+      6,
+    );
+    expect(twoEdgeSpike.trafficMetrics.droppedRps).toBe(0);
+    expect(twoEdgeSpike.trafficMetrics.bottleneck).toBe('none');
+  });
+
+  it('exposes accurate 3-stage trafficMetrics for reputation scaling and compute vs edge bottlenecks', () => {
+    const base = createInitialState();
+
+    // Reputation 80 -> 1.15x demand boost
+    const highRep = stepTick(
+      {
+        ...base,
+        tick: 100,
+        sla: { ...base.sla, reputation: 80, trafficMultiplier: 1.0 },
+      },
+      NEUTRAL_RNG,
+    );
+    expect(highRep.trafficMetrics.reputationMultiplier).toBeCloseTo(1.15, 6);
+    expect(highRep.trafficMetrics.incomingDemandRps).toBeCloseTo(
+      highRep.trafficMetrics.baseDemandRps * 1.15,
+      6,
+    );
+
+    // Compute bottleneck: Edge allows traffic in (600 RPS), starter Rack caps at 80 RPS
+    const computeBottleneck = stepTick(
+      {
+        ...base,
+        tick: 300,
+      },
+      NEUTRAL_RNG,
+    );
+    expect(computeBottleneck.trafficMetrics.totalEdgeCapacityRps).toBe(600);
+    expect(computeBottleneck.trafficMetrics.totalComputeCapacityRps).toBe(80);
+    expect(computeBottleneck.trafficMetrics.trafficEnteringCpdRps).toBeGreaterThan(
+      80,
+    );
+    expect(computeBottleneck.trafficMetrics.servedRps).toBeCloseTo(80, 6);
+    expect(computeBottleneck.trafficMetrics.droppedRps).toBeGreaterThan(0);
+    expect(computeBottleneck.trafficMetrics.bottleneck).toBe('compute');
+
+    // Offline Edge -> edge bottleneck while healthy Racks still report 80 RPS capacity
+    const edgeOffline = stepTick(
+      {
+        ...base,
+        tick: 100,
+        hardware: base.hardware.map((u) =>
+          u.hardwareId === 'hw_firewall_edge'
+            ? { ...u, status: 'OFFLINE_MANUAL' as const }
+            : u,
+        ),
+      },
+      NEUTRAL_RNG,
+    );
+    expect(edgeOffline.trafficMetrics.totalEdgeCapacityRps).toBe(0);
+    expect(edgeOffline.trafficMetrics.trafficEnteringCpdRps).toBe(0);
+    expect(edgeOffline.trafficMetrics.totalComputeCapacityRps).toBe(80);
+    expect(edgeOffline.trafficMetrics.servedRps).toBe(0);
+    expect(edgeOffline.trafficMetrics.bottleneck).toBe('edge');
   });
 });

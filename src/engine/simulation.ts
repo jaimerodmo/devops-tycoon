@@ -30,7 +30,13 @@ import {
 } from './modifiers.ts';
 import { DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 import { simulateThermalStep } from './thermal.ts';
-import { computeBaseTrafficRps, simulateTrafficAndComputeStep } from './traffic.ts';
+import {
+  computeBaseTrafficRps,
+  computeRawCurveTrafficRps,
+  computeReputationTrafficFactor,
+  distributeEdgeTraffic,
+  simulateTrafficAndComputeStep,
+} from './traffic.ts';
 import type {
   EngineInitConfig,
   Era2ProgressState,
@@ -41,6 +47,7 @@ import type {
   PendingDelivery,
   RackCabinetInstance,
   Rng,
+  TrafficBottleneck,
 } from './types.ts';
 
 const DEFAULT_MAX_LOG_ENTRIES = 200;
@@ -160,24 +167,30 @@ export function createInitialState(config?: EngineInitConfig): GameState {
   const usage = computeRoomResourceUsage(hardware, [], modifiers, [], racks);
   const thermalBand = getThermalBand(THERMAL_CONFIG.ambientTempC, false);
   const burnoutBand = getBurnoutBand(BURNOUT_CONFIG.initialBurnout, 0);
+  const initialRawBaseRps = computeRawCurveTrafficRps(0);
   const initialBaseRps = computeBaseTrafficRps(0, SLA_CONFIG.initialReputation);
   const initialSlaTrafficMultiplier = SLA_CONFIG.initialTrafficMultiplier;
+  const initialReputationMultiplier =
+    computeReputationTrafficFactor(SLA_CONFIG.initialReputation) *
+    initialSlaTrafficMultiplier;
   const initialIncomingRps = Math.max(
     ERA1_TRAFFIC_CONFIG.floorRps,
-    initialBaseRps * initialSlaTrafficMultiplier,
+    initialRawBaseRps * initialReputationMultiplier,
   );
 
   let perimeterCapacityRps = 0;
   let totalTorCapacityRps = 0;
   let effectiveComputeRps = 0;
-  for (const unit of hardware) {
+  const initialEdgeIndices: number[] = [];
+  const initialEdgeCaps: number[] = [];
+  for (let i = 0; i < hardware.length; i++) {
+    const unit = hardware[i];
     const spec = HARDWARE_BY_ID[unit.hardwareId];
     if (spec.specs.kind === 'network') {
       if (spec.specs.networkRole === 'perimeter') {
-        perimeterCapacityRps = Math.max(
-          perimeterCapacityRps,
-          spec.specs.maxRps,
-        );
+        perimeterCapacityRps += spec.specs.maxRps;
+        initialEdgeIndices.push(i);
+        initialEdgeCaps.push(spec.specs.maxRps);
       } else if (spec.specs.networkRole === 'tor') {
         totalTorCapacityRps += spec.specs.maxRps;
       }
@@ -185,7 +198,42 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       effectiveComputeRps += spec.specs.nominalRps;
     }
   }
+  const initialEdgeDist = distributeEdgeTraffic(
+    initialIncomingRps,
+    initialEdgeCaps,
+  );
+  for (let e = 0; e < initialEdgeIndices.length; e++) {
+    const hwIdx = initialEdgeIndices[e];
+    const cap = initialEdgeCaps[e];
+    const load = initialEdgeDist.loadByEdge[e];
+    hardware[hwIdx] = {
+      ...hardware[hwIdx],
+      effectiveRps: cap,
+      servedRps: load,
+      dropped503Rps: initialEdgeDist.droppedByEdge[e],
+      cpuLoadRatio: cap > 0 ? Math.min(1, load / cap) : 0,
+    };
+  }
+
   const switchCapacityRps = Math.min(perimeterCapacityRps, totalTorCapacityRps);
+  const initialTotalComputeCapacityRps = Math.min(
+    totalTorCapacityRps,
+    effectiveComputeRps,
+  );
+  const initialTrafficEnteringCpdRps = initialEdgeDist.trafficEnteringCpdRps;
+  const initialServedRps = Math.min(
+    initialTrafficEnteringCpdRps,
+    initialTotalComputeCapacityRps,
+  );
+  const initialDroppedRps = Math.max(0, initialIncomingRps - initialServedRps);
+  const initialBottleneck: TrafficBottleneck =
+    initialDroppedRps <= 1e-6
+      ? 'none'
+      : initialIncomingRps > perimeterCapacityRps &&
+          (initialTrafficEnteringCpdRps <= initialTotalComputeCapacityRps ||
+            perimeterCapacityRps <= initialTotalComputeCapacityRps)
+        ? 'edge'
+        : 'compute';
 
   const incidentCooldowns: Record<IncidentId, number> = {
     inc_disk_full_logs: 0,
@@ -263,14 +311,22 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       routedRps: Math.min(initialIncomingRps, switchCapacityRps),
       networkDroppedRps: Math.max(0, initialIncomingRps - switchCapacityRps),
       effectiveComputeRps,
-      servedRps: Math.min(
-        Math.min(initialIncomingRps, switchCapacityRps),
-        effectiveComputeRps,
-      ),
-      droppedRps: 0,
+      servedRps: initialServedRps,
+      droppedRps: initialDroppedRps < 1e-6 ? 0 : initialDroppedRps,
       tickAvailability: 1.0,
       rateLimitRemainingTicks: 0,
       rateLimitUsedInCycle: false,
+    },
+    trafficMetrics: {
+      baseDemandRps: initialRawBaseRps,
+      reputationMultiplier: initialReputationMultiplier,
+      incomingDemandRps: initialIncomingRps,
+      totalEdgeCapacityRps: perimeterCapacityRps,
+      trafficEnteringCpdRps: initialTrafficEnteringCpdRps,
+      totalComputeCapacityRps: initialTotalComputeCapacityRps,
+      servedRps: initialServedRps,
+      droppedRps: initialDroppedRps < 1e-6 ? 0 : initialDroppedRps,
+      bottleneck: initialBottleneck,
     },
     economy: {
       lastTickRevenue: 0,
@@ -478,6 +534,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   });
   hardware = [...trafficRes.hardware];
   traffic = trafficRes.traffic;
+  const trafficMetrics = trafficRes.trafficMetrics;
   logs = trafficRes.logs;
   nextLogId = trafficRes.nextLogId;
 
@@ -770,6 +827,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       ...traffic,
       rateLimitUsedInCycle,
     },
+    trafficMetrics,
     economy: {
       lastTickRevenue: tickRevenue,
       lastTickMaintenance: tickMaintenance,

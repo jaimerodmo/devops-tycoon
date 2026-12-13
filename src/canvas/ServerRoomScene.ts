@@ -188,6 +188,7 @@ export class ServerRoomScene {
   private patrolTiles: GridPoint[] = [DESK_STAND_TILE];
   private fiberIngressPoint: Point2D = isoToScreen(0, 1, 50);
   private switchPacketPoint: Point2D = isoToScreen(0, 1, 35);
+  private switchPacketPoints: Point2D[] = [];
   private serverPacketTargets: Point2D[] = [];
 
   // Spawn pop / squash & stretch tracking across state updates
@@ -1543,17 +1544,23 @@ export class ServerRoomScene {
       NETWORK_SLOTS[0].gy,
       36,
     );
+    this.switchPacketPoints = [];
+    const hasMultipleEdges =
+      networkUnits.length > 1 || pendingNetwork.length > 0;
     for (let i = 0; i < networkUnits.length && i < NETWORK_SLOTS.length; i++) {
       const unit = networkUnits[i];
       const slot = NETWORK_SLOTS[i];
       const spec = HARDWARE_BY_ID[unit.hardwareId];
-      const maxRps = spec.specs.kind === 'network' ? spec.specs.maxRps : 600;
+      const baseMaxRps = spec.specs.kind === 'network' ? spec.specs.maxRps : 600;
+      const maxRps =
+        unit.effectiveRps > 0 ? Math.round(unit.effectiveRps) : baseMaxRps;
       const handle = buildIsoNetworkFirewallSprite({
         unit,
         gx: slot.gx,
         gy: slot.gy,
-        routedRps: state.traffic.routedRps,
+        routedRps: unit.servedRps,
         maxRps,
+        badgePlacement: i === 0 && hasMultipleEdges ? 'top' : 'bottom',
         rateLimitActive,
         hasTrafficSpike,
         isSelected:
@@ -1564,6 +1571,9 @@ export class ServerRoomScene {
       registerMachine(handle);
       if (i === 0) {
         this.switchPacketPoint = handle.packetAnchor;
+      }
+      if (handle.isOperational) {
+        this.switchPacketPoints.push(handle.packetAnchor);
       }
     }
     for (let i = 0; i < pendingNetwork.length; i++) {
@@ -1963,6 +1973,14 @@ export class ServerRoomScene {
       cableColor,
       3,
     );
+    if (this.switchPacketPoints.length > 1) {
+      this.drawChunkyIsoCable(
+        this.fiberIngressPoint,
+        this.switchPacketPoints[1],
+        cableColor,
+        2.5,
+      );
+    }
 
     const switchBase = isoToScreen(NETWORK_SLOTS[0].gx, NETWORK_SLOTS[0].gy);
     for (const handle of this.machineHandles) {
@@ -2294,7 +2312,8 @@ export class ServerRoomScene {
     );
     const dropRatio = incomingRps > 0 ? droppedRps / incomingRps : 0;
     const origin = this.fiberIngressPoint;
-    const mid = this.switchPacketPoint;
+    const edgeAnchors = this.switchPacketPoints;
+    const fallbackMid = this.switchPacketPoint;
     const targets = this.serverPacketTargets;
 
     for (let i = 0; i < this.trafficParticles.length; i++) {
@@ -2308,6 +2327,11 @@ export class ServerRoomScene {
       p.progress =
         (p.progress + dt * p.speed * speedFactor * (hasTrafficSpike ? 1.45 : 1)) %
         1;
+
+      const mid =
+        edgeAnchors.length > 0
+          ? edgeAnchors[p.routeIndex % edgeAnchors.length]
+          : fallbackMid;
 
       const isError =
         dropRatio > 0.05 &&

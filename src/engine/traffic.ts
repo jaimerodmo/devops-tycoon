@@ -17,8 +17,42 @@ import type {
   HardwareInstance,
   LogEntry,
   Rng,
+  TrafficBottleneck,
+  TrafficMetrics,
   TrafficState,
 } from './types.ts';
+
+/**
+ * Pure time-based logistic curve before reputation or SLA multipliers.
+ */
+export function computeRawCurveTrafficRps(tick: number): number {
+  const {
+    initialBaseRps,
+    asymptoticCapRps,
+    logisticSlope,
+    logisticMidpointTick,
+  } = ERA1_TRAFFIC_CONFIG;
+
+  const logistic = (t: number) =>
+    1 / (1 + Math.exp(-logisticSlope * (t - logisticMidpointTick)));
+  const l0 = logistic(0);
+  const normalized = (logistic(tick) - l0) / (1 - l0);
+
+  return initialBaseRps + (asymptoticCapRps - initialBaseRps) * normalized;
+}
+
+/**
+ * Direct reputation multiplier around neutralReputation (e.g. rep=80 -> 1.15x).
+ */
+export function computeReputationTrafficFactor(reputation: number): number {
+  const { reputationTrafficSensitivity, neutralReputation } =
+    ERA1_TRAFFIC_CONFIG;
+  return (
+    1 +
+    reputationTrafficSensitivity *
+      ((reputation - neutralReputation) / neutralReputation)
+  );
+}
 
 /**
  * Exact normalized logistic base traffic curve from docs/ECONOMY.md Section 2.1.
@@ -28,28 +62,133 @@ export function computeBaseTrafficRps(
   tick: number,
   reputation: number,
 ): number {
-  const {
-    initialBaseRps,
-    asymptoticCapRps,
-    logisticSlope,
-    logisticMidpointTick,
-    reputationTrafficSensitivity,
-    neutralReputation,
-  } = ERA1_TRAFFIC_CONFIG;
-
-  const logistic = (t: number) =>
-    1 / (1 + Math.exp(-logisticSlope * (t - logisticMidpointTick)));
-  const l0 = logistic(0);
-  const normalized = (logistic(tick) - l0) / (1 - l0);
-  const repMultiplier =
-    1 +
-    reputationTrafficSensitivity *
-      ((reputation - neutralReputation) / neutralReputation);
-
   return (
-    (initialBaseRps + (asymptoticCapRps - initialBaseRps) * normalized) *
-    repMultiplier
+    computeRawCurveTrafficRps(tick) * computeReputationTrafficFactor(reputation)
   );
+}
+
+/**
+ * Distributes incoming CPD ingress traffic proportionally across active Edge/FW units.
+ * Uses Hamilton largest-remainder allocation for rounded integer RPS so paired equal
+ * Edge devices display clean split loads (e.g. 59 RPS -> 30/600 and 29/600) while
+ * conserving exact floating-point flow sum === trafficEnteringCpdRps.
+ */
+export function distributeEdgeTraffic(
+  incomingDemandRps: number,
+  edgeCapacities: readonly number[],
+): {
+  readonly totalEdgeCapacityRps: number;
+  readonly trafficEnteringCpdRps: number;
+  readonly loadByEdge: readonly number[];
+  readonly droppedByEdge: readonly number[];
+} {
+  const n = edgeCapacities.length;
+  const loadByEdge = new Array<number>(n).fill(0);
+  const droppedByEdge = new Array<number>(n).fill(0);
+
+  const activeIndices: number[] = [];
+  let totalEdgeCapacityRps = 0;
+  for (let i = 0; i < n; i++) {
+    const cap = edgeCapacities[i];
+    if (cap > 0) {
+      activeIndices.push(i);
+      totalEdgeCapacityRps += cap;
+    }
+  }
+
+  const clampedDemand = Math.max(0, incomingDemandRps);
+  const trafficEnteringCpdRps = Math.min(clampedDemand, totalEdgeCapacityRps);
+  const edgeDropped = Math.max(0, clampedDemand - trafficEnteringCpdRps);
+
+  if (activeIndices.length === 0 || totalEdgeCapacityRps <= 0) {
+    return {
+      totalEdgeCapacityRps: 0,
+      trafficEnteringCpdRps: 0,
+      loadByEdge,
+      droppedByEdge,
+    };
+  }
+
+  if (trafficEnteringCpdRps > 0) {
+    if (activeIndices.length === 1) {
+      loadByEdge[activeIndices[0]] = trafficEnteringCpdRps;
+    } else {
+      const totalRounded = Math.round(trafficEnteringCpdRps);
+      if (totalRounded === 0) {
+        for (const idx of activeIndices) {
+          loadByEdge[idx] =
+            trafficEnteringCpdRps *
+            (edgeCapacities[idx] / totalEdgeCapacityRps);
+        }
+      } else {
+        const intShares = new Map<number, number>();
+        const remainders: { readonly idx: number; readonly rem: number }[] = [];
+        let floorSum = 0;
+
+        for (const idx of activeIndices) {
+          const exact =
+            totalRounded * (edgeCapacities[idx] / totalEdgeCapacityRps);
+          const floored = Math.floor(exact);
+          intShares.set(idx, floored);
+          floorSum += floored;
+          remainders.push({ idx, rem: exact - floored });
+        }
+
+        remainders.sort((a, b) =>
+          Math.abs(b.rem - a.rem) > 1e-12 ? b.rem - a.rem : a.idx - b.idx,
+        );
+
+        const leftover = totalRounded - floorSum;
+        for (let r = 0; r < leftover && r < remainders.length; r++) {
+          const idx = remainders[r].idx;
+          intShares.set(idx, (intShares.get(idx) ?? 0) + 1);
+        }
+
+        const fracRem = trafficEnteringCpdRps - totalRounded;
+        if (fracRem > 0) {
+          let spareSum = 0;
+          for (const idx of activeIndices) {
+            spareSum += Math.max(
+              0,
+              edgeCapacities[idx] - (intShares.get(idx) ?? 0),
+            );
+          }
+          for (const idx of activeIndices) {
+            const base = intShares.get(idx) ?? 0;
+            const spare = Math.max(0, edgeCapacities[idx] - base);
+            loadByEdge[idx] =
+              spareSum > 0 ? base + fracRem * (spare / spareSum) : base;
+          }
+        } else if (fracRem < 0) {
+          for (const idx of activeIndices) {
+            const base = intShares.get(idx) ?? 0;
+            loadByEdge[idx] = Math.max(
+              0,
+              base + fracRem * (base / totalRounded),
+            );
+          }
+        } else {
+          for (const idx of activeIndices) {
+            loadByEdge[idx] = intShares.get(idx) ?? 0;
+          }
+        }
+      }
+    }
+  }
+
+  if (edgeDropped > 0) {
+    for (const idx of activeIndices) {
+      droppedByEdge[idx] =
+        edgeDropped * (edgeCapacities[idx] / totalEdgeCapacityRps);
+    }
+  }
+
+  return {
+    totalEdgeCapacityRps,
+    trafficEnteringCpdRps,
+    loadByEdge,
+    droppedByEdge,
+  };
 }
 
 /**
@@ -119,13 +258,14 @@ export function distributeRoundRobinTraffic(
 export interface TrafficComputeStepResult {
   readonly hardware: readonly HardwareInstance[];
   readonly traffic: TrafficState;
+  readonly trafficMetrics: TrafficMetrics;
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
 }
 
 /**
- * Executes Step 2 (traffic generation & routing) and compute resource updates
- * (disk /var/log growth, auto-logrotate, RAM usage, and progressive memory leak).
+ * Executes the 3-stage traffic funnel (Demand -> Edge/FW -> Compute Racks)
+ * and compute resource updates (disk /var/log growth, auto-logrotate, RAM & memory leak).
  */
 export function simulateTrafficAndComputeStep(params: {
   readonly tick: number;
@@ -158,94 +298,8 @@ export function simulateTrafficAndComputeStep(params: {
   let logs = params.logs;
   let nextLogId = params.nextLogId;
 
-  // 1. Network topology: Perimeter Firewall (global ingress) + per-rack ToR Switches
-  let perimeterCapacityRps = 0;
-  let networkBoostActive = false;
-  let totalStandaloneFloorCompute = 0;
-  const rackTorCapacityMap = new Map<string, number>();
-  const rackTorPortsMap = new Map<string, number>();
-
-  for (const unit of params.hardware) {
-    if (unit.category === 'compute' && unit.rackId === null) {
-      totalStandaloneFloorCompute += 1;
-    }
-    if (unit.category !== 'network' || !isHardwareOperational(unit.status)) {
-      continue;
-    }
-    const spec = HARDWARE_BY_ID[unit.hardwareId];
-    if (spec.specs.kind !== 'network') continue;
-
-    const unitBoost =
-      unit.maintenanceBoostRemainingTicks > 0
-        ? 1 + MAINTENANCE_CONFIG.networkCapacityBonusRatio
-        : 1.0;
-    if (unit.maintenanceBoostRemainingTicks > 0) {
-      networkBoostActive = true;
-    }
-    const unitMaxRps = spec.specs.maxRps * unitBoost;
-
-    if (spec.specs.networkRole === 'perimeter') {
-      perimeterCapacityRps += unitMaxRps;
-    } else if (spec.specs.networkRole === 'tor' && unit.rackId !== null) {
-      const prevCap = rackTorCapacityMap.get(unit.rackId) ?? 0;
-      rackTorCapacityMap.set(unit.rackId, Math.max(prevCap, unitMaxRps));
-      const prevPorts = rackTorPortsMap.get(unit.rackId) ?? 0;
-      rackTorPortsMap.set(unit.rackId, prevPorts + spec.specs.ports);
-    }
-  }
-
-  let totalTorCapacityRps = 0;
-  for (const cap of rackTorCapacityMap.values()) {
-    totalTorCapacityRps += cap;
-  }
-
-  // Effective aggregate network ceiling:
-  // Global ingress passes through Perimeter Firewall, then distributes to racks via their ToR switches
-  // (plus direct perimeter connectivity for any floor-standing towers).
-  const switchCapacityRps =
-    perimeterCapacityRps <= 0
-      ? 0
-      : totalStandaloneFloorCompute > 0
-        ? perimeterCapacityRps
-        : Math.min(perimeterCapacityRps, totalTorCapacityRps);
-
-  // 2. Incoming traffic generation (logistic base * SLA retention multiplier * wave * PRNG noise * damped viral spike)
-  const baseRps = computeBaseTrafficRps(tick, reputation);
-  const waveMultiplier =
-    1 +
-    ERA1_TRAFFIC_CONFIG.cycleAmplitude *
-      Math.sin((2 * Math.PI * tick) / ERA1_TRAFFIC_CONFIG.cyclePeriodTicks);
-  const noise = (rng() * 2 - 1) * ERA1_TRAFFIC_CONFIG.noiseMaxAmplitude;
-
-  const activeSpike = activeIncidents.find(
-    (inc) => inc.incidentId === 'inc_traffic_spike',
-  );
-  const rawSpikeMultiplier = activeSpike?.trafficMultiplier ?? 1.0;
-  const spikeMultiplier =
-    networkBoostActive && rawSpikeMultiplier > 1
-      ? 1 +
-        (rawSpikeMultiplier - 1) *
-          (1 - MAINTENANCE_CONFIG.networkSpikeDampingRatio)
-      : rawSpikeMultiplier;
-
-  const incomingRps = Math.max(
-    ERA1_TRAFFIC_CONFIG.floorRps,
-    baseRps *
-      slaTrafficMultiplier *
-      waveMultiplier *
-      (1 + noise) *
-      spikeMultiplier,
-  );
-
-  const routedRps = Math.min(incomingRps, switchCapacityRps);
-  const networkDroppedRps = Math.max(0, incomingRps - routedRps);
-
-  // 3. Compute effective capacity per server (racked servers require an operational ToR in their rack!)
   const isThermalThrottling =
     !thermalShutdownActive && thermalBand.id === 'throttling';
-  const capacities: number[] = [];
-  const computeIndices: number[] = [];
-  const rackConnectedCount = new Map<string, number>();
 
   const workingHardware: HardwareInstance[] = params.hardware.map((unit) => {
     // Advance autonomous reboot countdowns (e.g. Watchdog daemon auto-restarts)
@@ -282,6 +336,125 @@ export function simulateTrafficAndComputeStep(params: {
     return unit;
   });
 
+  // 1. Network topology: Perimeter Edge/FW (global ingress) + per-rack ToR Switches
+  let networkBoostActive = false;
+  let totalStandaloneFloorCompute = 0;
+  const edgeIndices: number[] = [];
+  const edgeCapacities: number[] = [];
+  const rackTorCapacityMap = new Map<string, number>();
+  const rackTorPortsMap = new Map<string, number>();
+
+  for (let i = 0; i < workingHardware.length; i++) {
+    const unit = workingHardware[i];
+    if (unit.category === 'compute' && unit.rackId === null) {
+      totalStandaloneFloorCompute += 1;
+    }
+    if (unit.category !== 'network') {
+      continue;
+    }
+    const spec = HARDWARE_BY_ID[unit.hardwareId];
+    if (spec.specs.kind !== 'network') continue;
+
+    const derivedNetStatus = deriveHardwareStatus(
+      unit,
+      activeIncidents,
+      thermalShutdownActive,
+      isThermalThrottling,
+    );
+    const operational = isHardwareOperational(derivedNetStatus);
+
+    const unitBoost =
+      unit.maintenanceBoostRemainingTicks > 0
+        ? 1 + MAINTENANCE_CONFIG.networkCapacityBonusRatio
+        : 1.0;
+    if (operational && unit.maintenanceBoostRemainingTicks > 0) {
+      networkBoostActive = true;
+    }
+    const unitMaxRps = operational ? spec.specs.maxRps * unitBoost : 0;
+
+    if (spec.specs.networkRole === 'perimeter') {
+      edgeIndices.push(i);
+      edgeCapacities.push(unitMaxRps);
+    } else if (operational && spec.specs.networkRole === 'tor' && unit.rackId !== null) {
+      const prevCap = rackTorCapacityMap.get(unit.rackId) ?? 0;
+      rackTorCapacityMap.set(unit.rackId, Math.max(prevCap, unitMaxRps));
+      const prevPorts = rackTorPortsMap.get(unit.rackId) ?? 0;
+      rackTorPortsMap.set(unit.rackId, prevPorts + spec.specs.ports);
+    }
+  }
+
+  let totalTorCapacityRps = 0;
+  for (const cap of rackTorCapacityMap.values()) {
+    totalTorCapacityRps += cap;
+  }
+
+  // Stage 1: Exterior Demand = Base Demand * Reputation/SLA Multiplier
+  const rawCurveRps = computeRawCurveTrafficRps(tick);
+  const repFactor = computeReputationTrafficFactor(reputation);
+  const baseRps = rawCurveRps * repFactor;
+  const waveMultiplier =
+    1 +
+    ERA1_TRAFFIC_CONFIG.cycleAmplitude *
+      Math.sin((2 * Math.PI * tick) / ERA1_TRAFFIC_CONFIG.cyclePeriodTicks);
+  const noise = (rng() * 2 - 1) * ERA1_TRAFFIC_CONFIG.noiseMaxAmplitude;
+
+  const activeSpike = activeIncidents.find(
+    (inc) => inc.incidentId === 'inc_traffic_spike',
+  );
+  const rawSpikeMultiplier = activeSpike?.trafficMultiplier ?? 1.0;
+  const spikeMultiplier =
+    networkBoostActive && rawSpikeMultiplier > 1
+      ? 1 +
+        (rawSpikeMultiplier - 1) *
+          (1 - MAINTENANCE_CONFIG.networkSpikeDampingRatio)
+      : rawSpikeMultiplier;
+
+  const baseDemandRps =
+    rawCurveRps * waveMultiplier * (1 + noise) * spikeMultiplier;
+  const reputationMultiplier = repFactor * slaTrafficMultiplier;
+  const incomingDemandRps = Math.max(
+    ERA1_TRAFFIC_CONFIG.floorRps,
+    baseDemandRps * reputationMultiplier,
+  );
+  const incomingRps = incomingDemandRps;
+
+  // Stage 2 & 3: Edge Ingress capacity (sum of all active Edge/FWs) and balanced load per Edge
+  const edgeDist = distributeEdgeTraffic(incomingDemandRps, edgeCapacities);
+  const perimeterCapacityRps = edgeDist.totalEdgeCapacityRps;
+  const totalEdgeCapacityRps = edgeDist.totalEdgeCapacityRps;
+  const trafficEnteringCpdRps = edgeDist.trafficEnteringCpdRps;
+
+  for (let e = 0; e < edgeIndices.length; e++) {
+    const hwIndex = edgeIndices[e];
+    const unit = workingHardware[hwIndex];
+    const edgeCap = edgeCapacities[e];
+    const edgeLoad = edgeDist.loadByEdge[e];
+    const edgeDropped = edgeDist.droppedByEdge[e];
+    workingHardware[hwIndex] = {
+      ...unit,
+      effectiveRps: edgeCap,
+      servedRps: edgeLoad,
+      dropped503Rps: edgeDropped,
+      cpuLoadRatio: edgeCap > 0 ? Math.min(1, edgeLoad / edgeCap) : 0,
+    };
+  }
+
+  // Effective aggregate network ceiling for ToR routing telemetry
+  const switchCapacityRps =
+    perimeterCapacityRps <= 0
+      ? 0
+      : totalStandaloneFloorCompute > 0
+        ? perimeterCapacityRps
+        : Math.min(perimeterCapacityRps, totalTorCapacityRps);
+
+  const routedRps = Math.min(incomingRps, switchCapacityRps);
+  const networkDroppedRps = Math.max(0, incomingRps - routedRps);
+
+  // Stage 4: Compute effective capacity per server (racked servers require an operational ToR in their rack!)
+  const capacities: number[] = [];
+  const computeIndices: number[] = [];
+  const rackConnectedCount = new Map<string, number>();
+
   for (let i = 0; i < workingHardware.length; i++) {
     const unit = workingHardware[i];
     if (unit.category !== 'compute') continue;
@@ -300,7 +473,7 @@ export function simulateTrafficAndComputeStep(params: {
       isThermalThrottling,
     );
 
-    if (!isHardwareOperational(derivedStatus) || perimeterCapacityRps <= 0) {
+    if (!isHardwareOperational(derivedStatus)) {
       capacities.push(0);
       continue;
     }
@@ -374,15 +547,18 @@ export function simulateTrafficAndComputeStep(params: {
   }
 
   const groups: RoutingGroup[] = [];
+  let totalComputeCapacityRps = 0;
   for (const [rackId, memberPositions] of rackGroups.entries()) {
     const torCap = rackTorCapacityMap.get(rackId) ?? 0;
     const computeSum = memberPositions.reduce(
       (sum, pos) => sum + capacities[pos],
       0,
     );
+    const rackEffectiveCap = Math.min(torCap, computeSum);
+    totalComputeCapacityRps += rackEffectiveCap;
     groups.push({
       memberPositions,
-      maxDeliverableRps: Math.min(torCap, computeSum),
+      maxDeliverableRps: rackEffectiveCap,
       computeCapacitySum: computeSum,
     });
   }
@@ -391,6 +567,7 @@ export function simulateTrafficAndComputeStep(params: {
       (sum, pos) => sum + capacities[pos],
       0,
     );
+    totalComputeCapacityRps += computeSum;
     groups.push({
       memberPositions: floorPositions,
       maxDeliverableRps: Math.min(perimeterCapacityRps, computeSum),
@@ -434,15 +611,41 @@ export function simulateTrafficAndComputeStep(params: {
   }
 
   const servedRps = servedByServer.reduce((sum, value) => sum + value, 0);
-  const droppedRps = Math.max(0, incomingRps - servedRps);
+  const rawDroppedRps = Math.max(0, incomingDemandRps - servedRps);
+  const droppedRps = rawDroppedRps < 1e-6 ? 0 : rawDroppedRps;
   const effectiveDroppedForSla =
     rateLimitActive && activeSpike !== undefined
       ? droppedRps * (1 - modifiers.rateLimitSlaPenaltyReduction)
       : droppedRps;
   const tickAvailability =
-    incomingRps > 0
-      ? Math.max(0, Math.min(1, 1 - effectiveDroppedForSla / incomingRps))
+    incomingDemandRps > 0
+      ? Math.max(0, Math.min(1, 1 - effectiveDroppedForSla / incomingDemandRps))
       : 1.0;
+
+  let bottleneck: TrafficBottleneck = 'none';
+  if (droppedRps > 0) {
+    if (
+      incomingDemandRps > totalEdgeCapacityRps &&
+      (trafficEnteringCpdRps <= totalComputeCapacityRps ||
+        totalEdgeCapacityRps <= totalComputeCapacityRps)
+    ) {
+      bottleneck = 'edge';
+    } else {
+      bottleneck = 'compute';
+    }
+  }
+
+  const trafficMetrics: TrafficMetrics = {
+    baseDemandRps,
+    reputationMultiplier,
+    incomingDemandRps,
+    totalEdgeCapacityRps,
+    trafficEnteringCpdRps,
+    totalComputeCapacityRps,
+    servedRps,
+    droppedRps,
+    bottleneck,
+  };
 
   // 4. Update per-server telemetry, disk /var/log growth, auto-logrotate, RAM & memory leak
   for (let c = 0; c < computeIndices.length; c++) {
@@ -603,6 +806,7 @@ export function simulateTrafficAndComputeStep(params: {
       rateLimitRemainingTicks: nextRateLimitRemaining,
       rateLimitUsedInCycle: params.rateLimitUsedInCycle || rateLimitActive,
     },
+    trafficMetrics,
     logs,
     nextLogId,
   };

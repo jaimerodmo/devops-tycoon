@@ -32,7 +32,7 @@ interface HudOverlayProps {
   readonly onReset: () => void;
 }
 
-type DrawerTab = 'node' | 'shop' | 'tech' | 'logs' | null;
+type DrawerTab = 'node' | 'shop' | 'tech' | 'logs' | 'traffic' | null;
 
 const SPEED_OPTIONS: readonly { readonly speed: SimulationSpeed; readonly label: string }[] = [
   { speed: 0, label: '||' },
@@ -197,6 +197,32 @@ export function HudOverlay({
   const moneyClass =
     gameState.money < 0 ? 'hud-val-err' : netDelta >= 0 ? 'hud-val-ok' : 'hud-val-warn';
 
+  const {
+    baseDemandRps,
+    reputationMultiplier,
+    incomingDemandRps,
+    totalEdgeCapacityRps,
+    trafficEnteringCpdRps,
+    totalComputeCapacityRps,
+    servedRps,
+    droppedRps,
+    bottleneck,
+  } = gameState.trafficMetrics;
+  const rpsDropRatio =
+    incomingDemandRps > 0 ? droppedRps / incomingDemandRps : 0;
+  const rpsState: 'ok' | 'warn' | 'err' =
+    droppedRps > 0
+      ? rpsDropRatio >= 0.15 || servedRps <= 0
+        ? 'err'
+        : 'warn'
+      : 'ok';
+  const rpsClass =
+    rpsState === 'err'
+      ? 'hud-val-err'
+      : rpsState === 'warn'
+        ? 'hud-val-warn'
+        : '';
+
   const burnoutClass =
     gameState.engineer.burnout >= 80
       ? 'hud-val-err'
@@ -350,20 +376,39 @@ export function HudOverlay({
               </span>
             </span>
 
-            <span className="hud-pill">
+            <button
+              type="button"
+              className={`hud-pill hud-pill-btn ${openTab === 'traffic' ? 'hud-pill-btn-active' : ''}`}
+              aria-expanded={openTab === 'traffic'}
+              aria-controls="traffic-monitor-sheet"
+              aria-label={`SLA ${slaPct.toFixed(1)}% — Abrir Monitor de Tráfico`}
+              onClick={() => toggleTab('traffic')}
+            >
               <span className="hud-pill-label">SLA</span>
               <span className={`hud-pill-value ${slaClass}`}>
                 {slaPct.toFixed(1)}%
               </span>
-            </span>
+            </button>
 
-            <span className="hud-pill">
+            <button
+              type="button"
+              className={`hud-pill hud-pill-btn ${
+                rpsState === 'err'
+                  ? 'hud-pill-rps-err'
+                  : rpsState === 'warn'
+                    ? 'hud-pill-rps-warn'
+                    : ''
+              } ${openTab === 'traffic' ? 'hud-pill-btn-active' : ''}`}
+              aria-expanded={openTab === 'traffic'}
+              aria-controls="traffic-monitor-sheet"
+              aria-label={`Tráfico ${servedRps.toFixed(0)} de ${totalComputeCapacityRps.toFixed(0)} RPS — Abrir Monitor de Tráfico`}
+              onClick={() => toggleTab('traffic')}
+            >
               <span className="hud-pill-label">RPS</span>
-              <span className="hud-pill-value">
-                {gameState.traffic.servedRps.toFixed(0)}/
-                {gameState.traffic.effectiveComputeRps.toFixed(0)}
+              <span className={`hud-pill-value ${rpsClass}`}>
+                {servedRps.toFixed(0)}/{totalComputeCapacityRps.toFixed(0)}
               </span>
-            </span>
+            </button>
 
             <span className="hud-pill">
               <span className="hud-pill-label">TEMP</span>
@@ -464,18 +509,29 @@ export function HudOverlay({
         ) : null}
 
         {openTab !== null ? (
-          <section className="hud-drawer" aria-label="Panel operativo">
+          <section
+            id={openTab === 'traffic' ? 'traffic-monitor-sheet' : undefined}
+            className={`hud-drawer ${openTab === 'traffic' ? 'hud-traffic-sheet' : ''}`}
+            aria-label={
+              openTab === 'traffic' ? 'Monitor de Tráfico' : 'Panel operativo'
+            }
+          >
+            {openTab === 'traffic' ? (
+              <div className="hud-sheet-handle" aria-hidden="true" />
+            ) : null}
             <div className="hud-drawer-header">
               <h2 className="hud-drawer-title">
-                {openTab === 'node'
-                  ? selectedRack
-                    ? `Armario ${selectedRack.name}`
-                    : 'Inspector de Hardware'
-                  : openTab === 'shop'
-                    ? `Tienda Era 1 (${gameState.room.usedRackUnits}/${gameState.room.maxRackUnits}U · ⚡ ${Math.round(gameState.totalPowerWatts)}/${gameState.maxPowerWatts}W)`
-                    : openTab === 'tech'
-                      ? `I+D Era 1 (${gameState.research.completedTechIds.length}/${ERA1_TECH_TREE.length})`
-                      : 'Consola Syslog'}
+                {openTab === 'traffic'
+                  ? 'Monitor de Tráfico'
+                  : openTab === 'node'
+                    ? selectedRack
+                      ? `Armario ${selectedRack.name}`
+                      : 'Inspector de Hardware'
+                    : openTab === 'shop'
+                      ? `Tienda Era 1 (${gameState.room.usedRackUnits}/${gameState.room.maxRackUnits}U · ⚡ ${Math.round(gameState.totalPowerWatts)}/${gameState.maxPowerWatts}W)`
+                      : openTab === 'tech'
+                        ? `I+D Era 1 (${gameState.research.completedTechIds.length}/${ERA1_TECH_TREE.length})`
+                        : 'Consola Syslog'}
               </h2>
               <button
                 type="button"
@@ -485,6 +541,178 @@ export function HudOverlay({
                 Cerrar
               </button>
             </div>
+
+            {openTab === 'traffic' ? (
+              <div className="hud-list">
+                <div className="hud-card">
+                  <div className="hud-card-meta">
+                    <span className="hud-card-title">Demanda Exterior</span>
+                    <span className="hud-card-sub">
+                      {baseDemandRps.toFixed(1)} ×{' '}
+                      {reputationMultiplier.toFixed(2)}x ={' '}
+                      <strong>{incomingDemandRps.toFixed(1)} RPS</strong>
+                    </span>
+                    <div className="hud-badge-row">
+                      {reputationMultiplier > 1.005 ? (
+                        <span className="hud-badge hud-badge-ok">
+                          ↑ Reputación subiendo clientes (+
+                          {((reputationMultiplier - 1) * 100).toFixed(0)}%)
+                        </span>
+                      ) : reputationMultiplier < 0.995 ? (
+                        <span className="hud-badge hud-badge-warn">
+                          ↓ Reputación bajando clientes (
+                          {((reputationMultiplier - 1) * 100).toFixed(0)}%)
+                        </span>
+                      ) : (
+                        <span className="hud-badge">
+                          • Demanda neutral (1.00x)
+                        </span>
+                      )}
+                      <span className="hud-badge">
+                        SLA {slaPct.toFixed(1)}% · Rep{' '}
+                        {Math.round(gameState.sla.reputation)}/100
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="hud-card">
+                  <div className="hud-card-meta">
+                    <div className="hud-traffic-stage-row">
+                      <span className="hud-card-title">
+                        Entrada (Edge / FW)
+                      </span>
+                      <span className="hud-card-sub">
+                        {Math.round(trafficEnteringCpdRps)} /{' '}
+                        {Math.round(totalEdgeCapacityRps)} RPS
+                      </span>
+                    </div>
+                    <div className="hud-traffic-bar" aria-hidden="true">
+                      <div
+                        className={`hud-traffic-fill ${
+                          incomingDemandRps > totalEdgeCapacityRps
+                            ? 'hud-traffic-fill-err'
+                            : totalEdgeCapacityRps > 0 &&
+                                trafficEnteringCpdRps / totalEdgeCapacityRps >=
+                                  0.85
+                              ? 'hud-traffic-fill-warn'
+                              : 'hud-traffic-fill-net'
+                        }`}
+                        style={{
+                          width: `${
+                            totalEdgeCapacityRps > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (trafficEnteringCpdRps /
+                                      totalEdgeCapacityRps) *
+                                      100,
+                                  ),
+                                )
+                              : 100
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    {incomingDemandRps > totalEdgeCapacityRps ? (
+                      <span className="hud-badge hud-badge-err">
+                        -{(incomingDemandRps - trafficEnteringCpdRps).toFixed(1)}{' '}
+                        RPS saturados en Edge
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="hud-card">
+                  <div className="hud-card-meta">
+                    <div className="hud-traffic-stage-row">
+                      <span className="hud-card-title">Cómputo (Racks)</span>
+                      <span className="hud-card-sub">
+                        {Math.round(servedRps)} /{' '}
+                        {Math.round(totalComputeCapacityRps)} RPS
+                      </span>
+                    </div>
+                    <div className="hud-traffic-bar" aria-hidden="true">
+                      <div
+                        className={`hud-traffic-fill ${
+                          trafficEnteringCpdRps > totalComputeCapacityRps
+                            ? 'hud-traffic-fill-err'
+                            : totalComputeCapacityRps > 0 &&
+                                servedRps / totalComputeCapacityRps >= 0.85
+                              ? 'hud-traffic-fill-warn'
+                              : 'hud-traffic-fill-ok'
+                        }`}
+                        style={{
+                          width: `${
+                            totalComputeCapacityRps > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (servedRps / totalComputeCapacityRps) * 100,
+                                  ),
+                                )
+                              : 100
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    {trafficEnteringCpdRps > totalComputeCapacityRps ? (
+                      <span className="hud-badge hud-badge-err">
+                        -{(trafficEnteringCpdRps - servedRps).toFixed(1)} RPS
+                        perdidos en Racks (503)
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div
+                  className={`hud-card ${
+                    bottleneck === 'none'
+                      ? 'hud-tor-card'
+                      : 'hud-traffic-diag-alert'
+                  }`}
+                >
+                  <div className="hud-card-meta">
+                    <div className="hud-badge-row">
+                      <span
+                        className={`hud-badge ${
+                          bottleneck === 'none'
+                            ? 'hud-badge-ok'
+                            : 'hud-badge-err'
+                        }`}
+                      >
+                        {bottleneck === 'none'
+                          ? '✓ Sistema holgado'
+                          : bottleneck === 'edge'
+                            ? '⚠ Cuello de botella en Edge'
+                            : '⚠ Cuello de botella en Racks'}
+                      </span>
+                      {droppedRps > 0 ? (
+                        <span className="hud-badge hud-badge-warn">
+                          -{droppedRps.toFixed(1)} RPS perdidos
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="hud-card-sub">
+                      {bottleneck === 'none'
+                        ? 'Edge y Racks absorben toda la demanda actual sin errores 503.'
+                        : bottleneck === 'edge'
+                          ? `La demanda (${incomingDemandRps.toFixed(1)} RPS) supera la capacidad Edge (${Math.round(totalEdgeCapacityRps)} RPS). Añade otro Edge/FW o repara la acometida.`
+                          : `Entran ${Math.round(trafficEnteringCpdRps)} RPS pero los racks procesan ${Math.round(totalComputeCapacityRps)} RPS. Añade servidores o mejora el Switch ToR.`}
+                    </span>
+                  </div>
+                  {bottleneck !== 'none' ? (
+                    <button
+                      type="button"
+                      className="hud-btn hud-btn-active"
+                      onClick={() => setOpenTab('shop')}
+                    >
+                      {bottleneck === 'edge' ? 'Escalar Edge' : 'Escalar Racks'}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
 
             {openTab === 'node' && selectedRack ? (
               <div className="hud-list">
