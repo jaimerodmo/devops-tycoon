@@ -6,6 +6,7 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
@@ -19,7 +20,7 @@ import {
   computeRoomResourceUsage,
   createRackCabinetInstance,
   deriveHardwareStatus,
-  findRackWithFreeSpace,
+  findRackForHardware,
   getBurnoutBand,
   getDerivedModifiers,
   getThermalBand,
@@ -301,6 +302,78 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       );
     }
 
+    case 'BUY_POWER_ZONE_UPGRADE': {
+      const techId = POWER_ZONE_CONFIG.upgradeTechId;
+      if (
+        state.room.powerZoneUnlocked ||
+        state.research.completedTechIds.includes(techId)
+      ) {
+        return rejectAction(
+          state,
+          action,
+          'Zona de Energía / SAI de Suelo ya desbloqueada',
+        );
+      }
+
+      const cost = POWER_ZONE_CONFIG.unlockCost;
+      if (state.money < cost) {
+        return rejectAction(
+          state,
+          action,
+          `Insufficient funds ($${state.money.toFixed(0)} < $${cost})`,
+        );
+      }
+
+      const completedTechIds = [...state.research.completedTechIds, techId];
+      const activeResearch =
+        state.research.activeResearch?.techId === techId
+          ? null
+          : state.research.activeResearch;
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'shop',
+        `Desbloqueada Zona de Energía / SAI de Suelo (-$${cost}) — SAIs de suelo (0U) habilitados`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        'Zona Energía OK (0U)',
+        'success',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - cost,
+          room: {
+            ...state.room,
+            powerZoneUnlocked: true,
+          },
+          research: {
+            completedTechIds,
+            activeResearch,
+          },
+          economy: {
+            ...state.economy,
+            totalCapexSpent: state.economy.totalCapexSpent + cost,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
     case 'BUY_SERVER':
     case 'BUY_HARDWARE': {
       const item = HARDWARE_BY_ID[action.hardwareId];
@@ -312,9 +385,38 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
+      const powerZoneReady =
+        state.room.powerZoneUnlocked ||
+        state.research.completedTechIds.includes(
+          POWER_ZONE_CONFIG.upgradeTechId,
+        );
+
+      if (item.mountType === 'power_zone' && !powerZoneReady) {
+        const warnMsg =
+          'Zona de Energía bloqueada: compra la mejora "Zona de Energía / SAI de Suelo" primero';
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'WARN',
+          'shop',
+          warnMsg,
+        );
+        return rejectAction(
+          { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
+          action,
+          warnMsg,
+        );
+      }
+
       if (
         item.requiredTechId !== null &&
-        !state.research.completedTechIds.includes(item.requiredTechId)
+        !state.research.completedTechIds.includes(item.requiredTechId) &&
+        !(
+          item.requiredTechId === POWER_ZONE_CONFIG.upgradeTechId &&
+          powerZoneReady
+        )
       ) {
         return rejectAction(
           state,
@@ -345,21 +447,85 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         }
       }
 
+      if (
+        item.specs.kind === 'network' &&
+        item.specs.networkRole === 'perimeter' &&
+        item.specs.maxUnitsInRoom !== undefined
+      ) {
+        const existingPerimeter =
+          state.hardware.filter((u) => u.hardwareId === item.id).length +
+          state.pendingDeliveries.filter((d) => d.hardwareId === item.id)
+            .length;
+        if (existingPerimeter >= item.specs.maxUnitsInRoom) {
+          return rejectAction(
+            state,
+            action,
+            `Límite de Firewall Perimetral alcanzado (máx. ${item.specs.maxUnitsInRoom})`,
+          );
+        }
+      }
+
+      if (item.mountType === 'power_zone') {
+        const maxFloorUps =
+          item.specs.kind === 'power' && item.specs.maxUnitsInRoom !== undefined
+            ? item.specs.maxUnitsInRoom
+            : POWER_ZONE_CONFIG.maxFloorUpsUnits;
+        const existingFloorUps =
+          state.hardware.filter(
+            (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'power_zone',
+          ).length +
+          state.pendingDeliveries.filter(
+            (d) => HARDWARE_BY_ID[d.hardwareId].mountType === 'power_zone',
+          ).length;
+        if (existingFloorUps >= maxFloorUps) {
+          return rejectAction(
+            state,
+            action,
+            `Zona de Energía llena (máx. ${maxFloorUps} SAIs de suelo)`,
+          );
+        }
+      }
+
       const syncedRacks = syncRacksUsage(
         state.racks,
         state.hardware,
         state.pendingDeliveries,
       );
       let targetRackId: string | null = null;
-      if (item.mountType === 'rack') {
-        const assignedRack = findRackWithFreeSpace(
+      if (item.mountType === 'rack_tor') {
+        const assignedRack = findRackForHardware(
           syncedRacks,
-          item.rackUnits,
+          item.id,
           action.rackId,
         );
         if (!assignedRack) {
           const warnMsg =
-            'Sin espacio en racks: compra un Armario 4U primero';
+            'Sin bahía ToR libre (1U): compra un Armario 5U o retira un Switch ToR existente';
+          const logRes = appendLog(
+            state.logs,
+            state.nextLogId,
+            state.maxLogEntries,
+            state.tick,
+            'WARN',
+            'shop',
+            warnMsg,
+          );
+          return rejectAction(
+            { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
+            action,
+            warnMsg,
+          );
+        }
+        targetRackId = assignedRack.id;
+      } else if (item.mountType === 'rack') {
+        const assignedRack = findRackForHardware(
+          syncedRacks,
+          item.id,
+          action.rackId,
+        );
+        if (!assignedRack) {
+          const warnMsg =
+            'Sin espacio en racks (4U inferiores): compra un Armario 5U o libera Us';
           const logRes = appendLog(
             state.logs,
             state.nextLogId,
@@ -732,12 +898,17 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         message = 'Powered off manually';
       }
 
+      const racks = syncRacksUsage(
+        state.racks,
+        hardware,
+        state.pendingDeliveries,
+      );
       const usage = computeRoomResourceUsage(
         hardware,
         state.pendingDeliveries,
         modifiers,
         state.activeIncidents,
-        state.racks,
+        racks,
       );
       const logRes = appendLog(
         state.logs,
@@ -755,6 +926,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           totalPowerWatts: usage.currentPowerWatts,
           maxPowerWatts: modifiers.maxPowerWatts,
           energyCostPerTick: usage.energyCostPerTick,
+          racks,
           hardware,
           room: {
             ...state.room,
@@ -1460,6 +1632,9 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         const pctNet = Math.round(
           MAINTENANCE_CONFIG.networkCapacityBonusRatio * 100,
         );
+        const netSpec = HARDWARE_BY_ID[target.hardwareId].specs;
+        const isPerimeter =
+          netSpec.kind === 'network' && netSpec.networkRole === 'perimeter';
         hardware = state.hardware.map((u) =>
           u.id === target.id
             ? {
@@ -1471,8 +1646,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
               }
             : u,
         );
-        logMessage = `Caché purgada y reglas revisadas (+${pctNet}% red por ${MAINTENANCE_CONFIG.networkBoostDurationTicks}t)`;
-        feedbackText = `Caché OK · +${pctNet}% Red`;
+        logMessage = isPerimeter
+          ? `Firewall Perimetral: caché purgada y filtros actualizados (+${pctNet}% red por ${MAINTENANCE_CONFIG.networkBoostDurationTicks}t)`
+          : `Switch ToR: tablas ARP/CAM purgadas y enlaces optimizados (+${pctNet}% red por ${MAINTENANCE_CONFIG.networkBoostDurationTicks}t)`;
+        feedbackText = isPerimeter
+          ? `Caché OK · +${pctNet}% FW`
+          : `Caché OK · +${pctNet}% ToR`;
         feedbackTone = 'info';
       } else {
         const pctPower = Math.round(

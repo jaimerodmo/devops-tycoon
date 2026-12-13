@@ -60,6 +60,8 @@ export function getDerivedModifiers(
     INCIDENTS_BY_ID.inc_traffic_spike.resolution.slaPenaltyReductionRatio ?? 0;
 
   let maxPowerWatts = SIMULATION_CONFIG.initialMaxPowerWatts;
+  let powerZoneUnlocked = false;
+  let psuFailureMultiplier = 1.0;
   let serverCpuOverheadRatio = 0;
   let autoLogRotateThresholdRatio: number | null = null;
   let autoWatchdogDelayTicks: number | null = null;
@@ -82,6 +84,13 @@ export function getDerivedModifiers(
       switch (modifier.target) {
         case 'room.maxPowerWatts':
           maxPowerWatts = applyModifierOp(maxPowerWatts, modifier);
+          break;
+        case 'room.powerZoneUnlocked':
+          powerZoneUnlocked =
+            applyModifierOp(powerZoneUnlocked ? 1 : 0, modifier) >= 1;
+          break;
+        case 'power.psuFailureMultiplier':
+          psuFailureMultiplier = applyModifierOp(psuFailureMultiplier, modifier);
           break;
         case 'server.cpuOverheadRatio':
           serverCpuOverheadRatio = applyModifierOp(
@@ -161,6 +170,8 @@ export function getDerivedModifiers(
 
   return {
     maxPowerWatts,
+    powerZoneUnlocked,
+    psuFailureMultiplier: Math.max(0.1, Math.min(1, psuFailureMultiplier)),
     serverCpuOverheadRatio: Math.max(0, Math.min(0.95, serverCpuOverheadRatio)),
     autoLogRotateThresholdRatio,
     autoWatchdogDelayTicks,
@@ -317,7 +328,7 @@ export function getHardwarePowerWatts(
 }
 
 /**
- * Creates a fresh JSON-serializable RackCabinetInstance (e.g., 4U Industrial Rack Cabinet).
+ * Creates a fresh JSON-serializable 5U RackCabinetInstance (1U reserved ToR + 4U lower payload).
  */
 export function createRackCabinetInstance(
   cabinetId: RackCabinetId,
@@ -333,14 +344,22 @@ export function createRackCabinetInstance(
     totalU: spec.capacityU,
     usedU: 0,
     freeU: spec.capacityU,
+    torCapacityU: spec.torSlotU,
+    torUsedU: 0,
+    torFreeU: spec.torSlotU,
+    torSwitchId: null,
+    hasOperationalTor: false,
+    payloadCapacityU: spec.payloadCapacityU,
+    payloadUsedU: 0,
+    payloadFreeU: spec.payloadCapacityU,
     installedHardwareIds: [],
     purchasedAtTick,
   };
 }
 
 /**
- * Recomputes each rack cabinet's occupied U, free U, and installed hardware IDs
- * from the authoritative hardware and pendingDeliveries arrays.
+ * Recomputes each 5U rack cabinet's ToR slot (1U) and lower payload bays (4U),
+ * total occupied/free U, ToR operational status, and installed hardware IDs.
  */
 export function syncRacksUsage(
   racks: readonly RackCabinetInstance[],
@@ -348,34 +367,109 @@ export function syncRacksUsage(
   pendingDeliveries: readonly PendingDelivery[],
 ): readonly RackCabinetInstance[] {
   return racks.map((rack) => {
+    const spec = RACK_CABINETS_BY_ID[rack.cabinetId];
+    const torCapacityU = spec?.torSlotU ?? rack.torCapacityU ?? 1;
+    const payloadCapacityU =
+      spec?.payloadCapacityU ?? rack.payloadCapacityU ?? 4;
+    const totalU = torCapacityU + payloadCapacityU;
+
     const installedIds: string[] = [];
-    let usedU = 0;
+    let torUsedU = 0;
+    let payloadUsedU = 0;
+    let torSwitchId: string | null = null;
+    let hasOperationalTor = false;
 
     for (const unit of hardware) {
-      if (unit.rackId === rack.id) {
-        installedIds.push(unit.id);
-        usedU += HARDWARE_BY_ID[unit.hardwareId].rackUnits;
+      if (unit.rackId !== rack.id) continue;
+      const item = HARDWARE_BY_ID[unit.hardwareId];
+      installedIds.push(unit.id);
+      if (item.mountType === 'rack_tor') {
+        torUsedU += item.rackUnits;
+        if (torSwitchId === null) {
+          torSwitchId = unit.id;
+        }
+        if (isHardwareOperational(unit.status)) {
+          hasOperationalTor = true;
+        }
+      } else if (item.mountType === 'rack') {
+        payloadUsedU += item.rackUnits;
       }
     }
 
     for (const delivery of pendingDeliveries) {
-      if (delivery.targetRackId === rack.id) {
-        usedU += HARDWARE_BY_ID[delivery.hardwareId].rackUnits;
+      if (delivery.targetRackId !== rack.id) continue;
+      const item = HARDWARE_BY_ID[delivery.hardwareId];
+      if (item.mountType === 'rack_tor') {
+        torUsedU += item.rackUnits;
+      } else if (item.mountType === 'rack') {
+        payloadUsedU += item.rackUnits;
       }
     }
 
+    const torFreeU = Math.max(0, torCapacityU - torUsedU);
+    const payloadFreeU = Math.max(0, payloadCapacityU - payloadUsedU);
+    const usedU = torUsedU + payloadUsedU;
+    const freeU = torFreeU + payloadFreeU;
+
     return {
       ...rack,
+      totalU,
       usedU,
-      freeU: Math.max(0, rack.totalU - usedU),
+      freeU,
+      torCapacityU,
+      torUsedU,
+      torFreeU,
+      torSwitchId,
+      hasOperationalTor,
+      payloadCapacityU,
+      payloadUsedU,
+      payloadFreeU,
       installedHardwareIds: installedIds,
     };
   });
 }
 
 /**
- * Finds a rack cabinet with at least requiredU free space.
- * If preferredRackId is provided, validates that specific rack; otherwise returns the first rack with room.
+ * Finds a 5U rack cabinet with free capacity matching the hardware's exact mount slot:
+ * - 'rack_tor' (1U Switch ToR) -> requires free space in top reserved 1U ToR slot
+ * - 'rack' (1U/2U Servers or 2U Rack UPS) -> requires free space in lower 4U payload bays
+ */
+export function findRackForHardware(
+  racks: readonly RackCabinetInstance[],
+  hardwareId: HardwareId,
+  preferredRackId?: string,
+): RackCabinetInstance | null {
+  const item = HARDWARE_BY_ID[hardwareId];
+  const hasRoom = (rack: RackCabinetInstance): boolean => {
+    if (item.mountType === 'rack_tor') {
+      return rack.torFreeU >= item.rackUnits;
+    }
+    if (item.mountType === 'rack') {
+      return rack.payloadFreeU >= item.rackUnits;
+    }
+    return false;
+  };
+
+  if (preferredRackId !== undefined) {
+    const target = racks.find((rack) => rack.id === preferredRackId);
+    if (!target || !hasRoom(target)) {
+      return null;
+    }
+    return target;
+  }
+
+  // Prefer a rack that already has an operational ToR (highest bandwidth first) when auto-placing compute servers
+  if (item.category === 'compute' && item.mountType === 'rack') {
+    const withTor = racks.filter((rack) => rack.hasOperationalTor && hasRoom(rack));
+    if (withTor.length > 0) {
+      return withTor[withTor.length - 1];
+    }
+  }
+  return racks.find((rack) => hasRoom(rack)) ?? null;
+}
+
+/**
+ * Finds a rack cabinet with at least requiredU free in its lower 4U payload bays.
  */
 export function findRackWithFreeSpace(
   racks: readonly RackCabinetInstance[],
@@ -384,16 +478,17 @@ export function findRackWithFreeSpace(
 ): RackCabinetInstance | null {
   if (preferredRackId !== undefined) {
     const target = racks.find((rack) => rack.id === preferredRackId);
-    if (!target || target.freeU < requiredU) {
+    if (!target || target.payloadFreeU < requiredU) {
       return null;
     }
     return target;
   }
-  return racks.find((rack) => rack.freeU >= requiredU) ?? null;
+  return racks.find((rack) => rack.payloadFreeU >= requiredU) ?? null;
 }
 
 /**
  * Computes room rack unit usage, active/pending electrical load, and live energy cost per tick.
+ * Floor/wall/power_zone hardware (Perimeter Firewall, Wall A/C, Floor UPS) consumes 0U.
  */
 export function computeRoomResourceUsage(
   hardware: readonly HardwareInstance[],
@@ -425,14 +520,17 @@ export function computeRoomResourceUsage(
 
   for (const unit of hardware) {
     const item = HARDWARE_BY_ID[unit.hardwareId];
-    if (item.mountType === 'rack') {
+    if (item.mountType === 'rack' || item.mountType === 'rack_tor') {
       usedRackUnits += item.rackUnits;
     }
     const liveWatts = getHardwarePowerWatts(unit, modifiers, activeIncidents);
     currentPowerWatts += liveWatts;
-    if (liveWatts > 0) {
-      const ratedMult =
-        item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
+    const ratedMult =
+      item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
+    if (
+      unit.status !== 'AWAITING_INSTALL' &&
+      unit.status !== 'OFFLINE_MANUAL'
+    ) {
       ratedPowerWatts += item.powerDrawWatts * ratedMult;
     }
     if (
@@ -451,9 +549,18 @@ export function computeRoomResourceUsage(
   let pendingRackUnits = 0;
   let pendingPowerWatts = 0;
 
+  for (const unit of hardware) {
+    if (unit.status === 'AWAITING_INSTALL') {
+      const item = HARDWARE_BY_ID[unit.hardwareId];
+      const mult =
+        item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
+      pendingPowerWatts += item.powerDrawWatts * mult;
+    }
+  }
+
   for (const delivery of pendingDeliveries) {
     const item = HARDWARE_BY_ID[delivery.hardwareId];
-    if (item.mountType === 'rack') {
+    if (item.mountType === 'rack' || item.mountType === 'rack_tor') {
       pendingRackUnits += item.rackUnits;
     }
     const mult =
@@ -504,14 +611,18 @@ export function formatHostname(hardwareId: HardwareId, seq: number): string {
       return `srv-rack1u-${padded}`;
     case 'hw_rack_2u_ent':
       return `srv-ent2u-${padded}`;
+    case 'hw_firewall_edge':
+      return `fw-edge-${padded}`;
     case 'hw_switch_basic':
-      return `sw-fe-${padded}`;
+      return `tor-fe-${padded}`;
     case 'hw_switch_gigabit':
-      return `sw-gbe-${padded}`;
+      return `tor-gbe-${padded}`;
     case 'hw_cooling_ac_basic':
       return `ac-split-${padded}`;
     case 'hw_ups_basic':
       return `ups-rack-${padded}`;
+    case 'hw_ups_floor':
+      return `ups-floor-${padded}`;
   }
 }
 

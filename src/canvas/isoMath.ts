@@ -36,14 +36,14 @@ export const DOOR_WALL_GY = 5.4;
 
 /**
  * Deterministic CPD slot map:
- * - Back-Left Wall (gx = 0): Fiber Ingress & Network/Firewall zone + Access Blast Door
+ * - Back-Left Wall (gx = 0): Fiber Ingress & Perimeter Firewall / Edge Router zone + Access Blast Door
  * - Back-Right Wall (gy = 0): Wall-Mounted Split A/C units blowing across central aisles
- * - Central Rows (gy = 2 & gy = 4): Compute servers with walkable aisles at gy = 1, 3, 5, 6
- * - Right End of Rows (gx = 7): UPS / Power backup modules
+ * - Central Rows (gy = 2 & gy = 4): 5U Rack Cabinets (1U ToR + 4U Servers/Rack-UPS) with walkable aisles at gy = 1, 3, 5, 6
+ * - Right End of Rows (gx = 7): Dedicated Floor Power Zone (locked until upgrade) for Centralized Floor UPS (0U)
  */
 export const NETWORK_SLOTS: readonly FloorSlot[] = [
-  { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW/SW' },
-  { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'SW-2' },
+  { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
+  { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
 ];
 
 export const COOLING_SLOTS: readonly FloorSlot[] = [
@@ -70,8 +70,8 @@ export const COMPUTE_SLOTS: readonly FloorSlot[] = [
 ];
 
 export const POWER_SLOTS: readonly FloorSlot[] = [
-  { id: 'ups_1', gx: 7, gy: 2, zone: 'power', label: 'UPS-1' },
-  { id: 'ups_2', gx: 7, gy: 4, zone: 'power', label: 'UPS-2' },
+  { id: 'ups_1', gx: 7, gy: 2, zone: 'power', label: 'SAI-1' },
+  { id: 'ups_2', gx: 7, gy: 4, zone: 'power', label: 'SAI-2' },
 ];
 
 /**

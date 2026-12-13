@@ -6,6 +6,7 @@ import type {
   InitialRackSetup,
   MaintenanceConfig,
   PowerGridConfig,
+  PowerZoneConfig,
   RackArchitectureConfig,
   SimulationConfig,
   SlaConfig,
@@ -33,33 +34,50 @@ export const SIMULATION_CONFIG: SimulationConfig = {
 } as const;
 
 /**
- * Era 1 modular 4U rack cabinet architecture.
- * Players place 4U cabinets on CPD floor slots and mount 1U/2U servers, switches, and UPS units inside them.
+ * Era 1 structured 5U rack cabinet architecture.
+ * Each 5U cabinet provides:
+ * - 1U reserved top bay exclusively for a Top-of-Rack (ToR) Switch
+ * - 4U lower payload bays for 1U/2U compute servers or a 2U rackmount UPS
  */
 export const RACK_ARCHITECTURE_CONFIG: RackArchitectureConfig = {
-  defaultCabinetId: 'hw_rack_cabinet_4u',
-  cabinetCapacityU: 4,
+  defaultCabinetId: 'hw_rack_cabinet_5u',
+  cabinetCapacityU: 5,
+  torSlotCapacityU: 1,
+  payloadCapacityU: 4,
   initialCabinetsInstalled: 1,
   maxCabinetsEra1: 4,
   mountableCategories: ['compute', 'network', 'power'] as const,
 } as const;
 
 /**
- * Target starting rack setup for the 4U cabinet system at tick 0:
- * 1x 4U Rack Cabinet (4U capacity) housing 1x 1U Server (1U, 80 RPS) + 1x Basic Switch (1U, 120 RPS),
- * leaving 2U free inside Cabinet #1 for immediate expansion while starting cashflow-positive and thermally optimal.
+ * Unlockable external CPD Power Zone configuration for 0U Floor Centralized UPS units.
  */
-export const ERA1_RACK_INITIAL_SETUP: InitialRackSetup = {
-  cabinets: [{ cabinetId: 'hw_rack_cabinet_4u', quantity: 1 }] as const,
-  mountedHardware: [
-    { hardwareId: 'hw_rack_1u', quantity: 1 },
-    { hardwareId: 'hw_switch_basic', quantity: 1 },
-  ] as const,
+export const POWER_ZONE_CONFIG: PowerZoneConfig = {
+  upgradeTechId: 'tech_power_zone_ups',
+  unlockCost: 550,
+  maxFloorUpsUnits: 2,
+  floorUpsHardwareId: 'hw_ups_floor',
 } as const;
 
 /**
- * Legacy starting physical inventory kept for current headless engine compatibility until
- * 03-engine-dev migrates createInitialState to ERA1_RACK_INITIAL_SETUP.
+ * Target starting physical setup for the 5U cabinet + Perimeter Firewall architecture at tick 0:
+ * - 1x Perimeter Firewall / Edge Router (0U, CPD ingress zone)
+ * - 1x 5U Rack Cabinet (1U ToR + 4U payload) housing:
+ *   - 1x Switch ToR Fast Ethernet (1U top slot, 120 RPS)
+ *   - 1x 1U Server (1U lower payload, 80 RPS)
+ * Leaves 3U free in lower payload bays (enough for e.g. 2U Rack UPS + 1U Server or 3x 1U Servers).
+ */
+export const ERA1_RACK_INITIAL_SETUP: InitialRackSetup = {
+  cabinets: [{ cabinetId: 'hw_rack_cabinet_5u', quantity: 1 }] as const,
+  mountedHardware: [
+    { hardwareId: 'hw_switch_basic', quantity: 1 },
+    { hardwareId: 'hw_rack_1u', quantity: 1 },
+  ] as const,
+  floorHardware: [{ hardwareId: 'hw_firewall_edge', quantity: 1 }] as const,
+} as const;
+
+/**
+ * Legacy starting physical inventory kept for simplified balance simulations.
  * Fits within initialRackUnits (5U / 12U) and initialMaxPowerWatts (325 W / 3000 W).
  */
 export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [

@@ -81,29 +81,92 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     expect(overload.droppedByServer[1]).toBeCloseTo(12.5, 6);
   });
 
-  it('enforces the switch network ceiling before routing traffic to compute servers', () => {
+  it('enforces the ToR switch network ceiling and Perimeter Firewall ingress before routing traffic to compute servers', () => {
     const base = createInitialState();
-    // Advance state to tick 350 with high compute capacity but only Basic Switch (120 req/s)
-    const tower = base.hardware[0];
-    const basicSwitch = base.hardware[1];
+    // Advance state to tick 350 with high compute capacity in Rack 1 + Basic ToR (120 req/s) + Perimeter FW (600 req/s)
+    const server = base.hardware.find((h) => h.category === 'compute')!;
+    const basicTor = base.hardware.find(
+      (h) => h.hardwareId === 'hw_switch_basic',
+    )!;
+    const perimeterFw = base.hardware.find(
+      (h) => h.hardwareId === 'hw_firewall_edge',
+    )!;
     const highComputeState = {
       ...base,
       tick: 350,
       hardware: [
-        basicSwitch,
-        { ...tower, id: 'hw_c1', hardwareId: 'hw_rack_1u' as const },
-        { ...tower, id: 'hw_c2', hardwareId: 'hw_rack_1u' as const },
-        { ...tower, id: 'hw_c3', hardwareId: 'hw_rack_1u' as const },
+        perimeterFw,
+        basicTor,
+        { ...server, id: 'hw_c1', hardwareId: 'hw_rack_1u' as const },
+        { ...server, id: 'hw_c2', hardwareId: 'hw_rack_1u' as const },
+        { ...server, id: 'hw_c3', hardwareId: 'hw_rack_1u' as const },
       ],
     };
 
     const next = stepTick(highComputeState, NEUTRAL_RNG);
     expect(next.traffic.incomingRps).toBeGreaterThan(120);
+    expect(next.traffic.perimeterCapacityRps).toBe(600);
     expect(next.traffic.switchCapacityRps).toBe(120);
     expect(next.traffic.routedRps).toBeCloseTo(120, 6);
     expect(next.traffic.networkDroppedRps).toBeGreaterThan(0);
     expect(next.traffic.servedRps).toBeCloseTo(120, 6);
     expect(next.traffic.tickAvailability).toBeLessThan(1);
+  });
+
+  it('requires an operational Switch ToR inside each 5U rack for its mounted servers to receive traffic', () => {
+    let state = createInitialState({ initialBudget: 10000 });
+    // Buy a 2nd empty 5U rack cabinet (no ToR switch installed yet)
+    state = applyAction(state, { type: 'BUY_RACK_CABINET' });
+    const rack2 = state.racks[1];
+    expect(rack2.hasOperationalTor).toBe(false);
+
+    const starterServer = state.hardware.find((h) => h.category === 'compute')!;
+    const rack2Server = {
+      ...starterServer,
+      id: 'hw_srv_r2',
+      rackId: rack2.id,
+      hostname: 'srv-rack1u-r2',
+    };
+
+    // High traffic tick where Rack 1 alone (80 RPS) is saturated, while Rack 2 has a server with NO ToR
+    const withoutTor = stepTick(
+      {
+        ...state,
+        tick: 250,
+        hardware: [...state.hardware, rack2Server],
+      },
+      NEUTRAL_RNG,
+    );
+    const srvInRack2NoTor = withoutTor.hardware.find(
+      (h) => h.id === 'hw_srv_r2',
+    )!;
+    expect(srvInRack2NoTor.effectiveRps).toBe(0);
+    expect(srvInRack2NoTor.servedRps).toBe(0);
+
+    // Now install an online ToR switch in Rack 2 -> Rack 2 server immediately receives traffic!
+    const starterTor = state.hardware.find(
+      (h) => h.hardwareId === 'hw_switch_basic',
+    )!;
+    const rack2Tor = {
+      ...starterTor,
+      id: 'hw_tor_r2',
+      rackId: rack2.id,
+      hostname: 'tor-fe-r2',
+    };
+    const withTor = stepTick(
+      {
+        ...state,
+        tick: 250,
+        hardware: [...state.hardware, rack2Server, rack2Tor],
+      },
+      NEUTRAL_RNG,
+    );
+    const srvInRack2WithTor = withTor.hardware.find(
+      (h) => h.id === 'hw_srv_r2',
+    )!;
+    expect(srvInRack2WithTor.effectiveRps).toBeGreaterThan(0);
+    expect(srvInRack2WithTor.servedRps).toBeGreaterThan(0);
+    expect(withTor.racks[1].hasOperationalTor).toBe(true);
   });
 
   it('applies RAM swapping throughput penalty (-50%) when ramUsedRatio >= 90%', () => {

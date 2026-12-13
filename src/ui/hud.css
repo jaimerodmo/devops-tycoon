@@ -421,6 +421,13 @@
   color: #a7f3d0;
 }
 
+.hud-bay-slot-ups {
+  grid-column: span 2;
+  border-color: #f59e0b;
+  background: rgba(120, 53, 15, 0.55);
+  color: #fde68a;
+}
+
 .hud-bay-slot-pending {
   border-style: dashed;
   border-color: #38bdf8;
@@ -435,6 +442,33 @@
   color: #64748b;
 }
 
+.hud-tor-card {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(6, 78, 59, 0.28);
+}
+
+.hud-tor-card-missing {
+  border-color: rgba(245, 158, 11, 0.75);
+  background: rgba(120, 53, 15, 0.32);
+}
+
+.hud-card-power-zone {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(120, 53, 15, 0.24);
+}
+
+.hud-badge-net {
+  border-color: #34d399;
+  background: rgba(6, 95, 70, 0.45);
+  color: #a7f3d0;
+}
+
+.hud-badge-ups {
+  border-color: #f59e0b;
+  background: rgba(120, 53, 15, 0.5);
+  color: #fde68a;
+}
+
 .hud-quick-mount-row {
   display: flex;
   flex-wrap: wrap;
@@ -444,7 +478,7 @@
 }
 
 .hud-quick-mount-row .hud-btn {
-  flex: 1 1 130px;
+  flex: 1 1 120px;
   font-size: 12px;
   padding: 0 10px;
 }

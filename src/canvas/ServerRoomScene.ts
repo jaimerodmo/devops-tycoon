@@ -13,7 +13,7 @@ import {
   buildDevOpsDeskSprite,
   buildIsoDeliveryCrateSprite,
   buildIsoNetworkFirewallSprite,
-  buildIsoRackCabinet4uSprite,
+  buildIsoRackCabinet5uSprite,
   buildIsoRackServerSprite,
   buildIsoTowerSprite,
   buildIsoUpsSprite,
@@ -909,8 +909,8 @@ export class ServerRoomScene {
 
     if (!bestMatch) return;
 
-    // Select tapped 4U rack cabinet or standalone hardware node so the "Nodo" panel shows its details
-    if (bestMatch.kind === 'rackCabinet4u' && bestMatch.rackCabinetId != null) {
+    // Select tapped 5U rack cabinet or standalone hardware node so the "Nodo" panel shows its details
+    if (bestMatch.kind === 'rackCabinet5u' && bestMatch.rackCabinetId != null) {
       this.onSelectRack(bestMatch.rackCabinetId);
       if (bestMatch.hardwareInstanceId !== null) {
         this.onSelectHardware(bestMatch.hardwareInstanceId);
@@ -919,7 +919,7 @@ export class ServerRoomScene {
         this.spawnFloatingText(
           bestMatch.fxOrigin.x,
           bestMatch.fxOrigin.y - 16,
-          `Armario vacío · ${rack ? `${rack.usedU}/${rack.totalU}U` : '0/4U'}`,
+          `Armario vacío · ${rack ? `${rack.usedU}/${rack.totalU}U` : '0/5U'}`,
           'info',
         );
         return;
@@ -1469,24 +1469,36 @@ export class ServerRoomScene {
     );
     const rateLimitActive = state.traffic.rateLimitRemainingTicks > 0;
 
-    // Partition owned hardware by zone (deterministic order by purchase/id)
-    const networkUnits = state.hardware.filter((u) => u.category === 'network');
+    // Partition owned hardware by physical zone (deterministic order by purchase/id)
+    // Perimeter Firewalls (floor) render on NETWORK_SLOTS; ToR switches (rack_tor) render inside 5U cabinets.
+    // Floor Centralized UPS (power_zone) renders on POWER_SLOTS; 2U Rack UPS (rack) renders inside 5U cabinets.
+    const networkUnits = state.hardware.filter(
+      (u) =>
+        u.category === 'network' &&
+        HARDWARE_BY_ID[u.hardwareId].mountType === 'floor',
+    );
     const coolingUnits = state.hardware.filter((u) => u.category === 'cooling');
     const computeUnits = state.hardware.filter((u) => u.category === 'compute');
-    const powerUnits = state.hardware.filter((u) => u.category === 'power');
-
-    const pendingNetwork = state.pendingDeliveries.filter(
-      (d) => HARDWARE_BY_ID[d.hardwareId].category === 'network',
+    const powerUnits = state.hardware.filter(
+      (u) =>
+        u.category === 'power' &&
+        HARDWARE_BY_ID[u.hardwareId].mountType === 'power_zone',
     );
+
+    const pendingNetwork = state.pendingDeliveries.filter((d) => {
+      const spec = HARDWARE_BY_ID[d.hardwareId];
+      return spec.category === 'network' && spec.mountType === 'floor';
+    });
     const pendingCooling = state.pendingDeliveries.filter(
       (d) => HARDWARE_BY_ID[d.hardwareId].category === 'cooling',
     );
     const pendingCompute = state.pendingDeliveries.filter(
       (d) => HARDWARE_BY_ID[d.hardwareId].category === 'compute',
     );
-    const pendingPower = state.pendingDeliveries.filter(
-      (d) => HARDWARE_BY_ID[d.hardwareId].category === 'power',
-    );
+    const pendingPower = state.pendingDeliveries.filter((d) => {
+      const spec = HARDWARE_BY_ID[d.hardwareId];
+      return spec.category === 'power' && spec.mountType === 'power_zone';
+    });
 
     const occupiedSlotKeys = new Set<string>();
     const currentEntityKeys = new Set<string>();
@@ -1525,7 +1537,7 @@ export class ServerRoomScene {
       }
     };
 
-    // 2. Network / Firewall Zone
+    // 2. Perimeter Firewall / Edge Router Ingress Zone (gx = 0)
     this.switchPacketPoint = isoToScreen(
       NETWORK_SLOTS[0].gx,
       NETWORK_SLOTS[0].gy,
@@ -1535,7 +1547,7 @@ export class ServerRoomScene {
       const unit = networkUnits[i];
       const slot = NETWORK_SLOTS[i];
       const spec = HARDWARE_BY_ID[unit.hardwareId];
-      const maxRps = spec.specs.kind === 'network' ? spec.specs.maxRps : 120;
+      const maxRps = spec.specs.kind === 'network' ? spec.specs.maxRps : 600;
       const handle = buildIsoNetworkFirewallSprite({
         unit,
         gx: slot.gx,
@@ -1544,7 +1556,8 @@ export class ServerRoomScene {
         maxRps,
         rateLimitActive,
         hasTrafficSpike,
-        isSelected: unit.id === this.selectedHardwareId,
+        isSelected:
+          this.selectedRackId === null && unit.id === this.selectedHardwareId,
         hasIncident: incidentHardwareIds.has(unit.id),
         styles: this.spriteStyles,
       });
@@ -1577,7 +1590,8 @@ export class ServerRoomScene {
           gx: slot.gx,
           gy: slot.gy,
           roomTempC: tempC,
-          isSelected: unit.id === this.selectedHardwareId,
+          isSelected:
+            this.selectedRackId === null && unit.id === this.selectedHardwareId,
           styles: this.spriteStyles,
         }),
       );
@@ -1596,9 +1610,10 @@ export class ServerRoomScene {
       );
     }
 
-    // 4. Central 4U Rack Cabinets (Row 1: R1-A..R1-D) housing mounted 1U/2U servers
+    // 4. Central 5U Rack Cabinets (Row 1: R1-A..R1-D) housing 1U ToR + 4U Servers / 2U Rack UPS
     const mountedComputeIds = new Set<string>();
     const rackPendingIds = new Set<string>();
+    const rackById = new Map(state.racks.map((r) => [r.id, r]));
 
     for (let i = 0; i < state.racks.length && i < 4; i++) {
       const rack = state.racks[i];
@@ -1616,19 +1631,19 @@ export class ServerRoomScene {
         rackPendingIds.add(d.id);
       }
 
-      // Prioritize an incident or awaiting-install compute server as the primary tap target
+      // Prioritize any mounted unit with an incident (ToR, server, or Rack UPS) or awaiting install
       const primaryTarget =
-        mountedCompute.find((u) => incidentHardwareIds.has(u.id)) ??
-        mountedCompute.find((u) => u.status === 'AWAITING_INSTALL') ??
+        mountedUnits.find((u) => incidentHardwareIds.has(u.id)) ??
+        mountedUnits.find((u) => u.status === 'AWAITING_INSTALL') ??
         mountedCompute[0] ??
         mountedUnits[0] ??
         null;
 
-      const rackHasIncident = mountedCompute.some((u) =>
+      const rackHasIncident = mountedUnits.some((u) =>
         incidentHardwareIds.has(u.id),
       );
       let rackIncidentKind: IncidentVisualKind | null = null;
-      for (const u of mountedCompute) {
+      for (const u of mountedUnits) {
         const kind = resolveIncidentVisualKind(u);
         if (kind !== null) {
           rackIncidentKind = kind;
@@ -1640,9 +1655,9 @@ export class ServerRoomScene {
         this.selectedRackId === rack.id ||
         (this.selectedRackId === null &&
           this.selectedHardwareId !== null &&
-          mountedCompute.some((u) => u.id === this.selectedHardwareId));
+          mountedUnits.some((u) => u.id === this.selectedHardwareId));
 
-      const cabinetHandle = buildIsoRackCabinet4uSprite({
+      const cabinetHandle = buildIsoRackCabinet5uSprite({
         rack,
         rackNumber: i + 1,
         mountedUnits,
@@ -1657,21 +1672,21 @@ export class ServerRoomScene {
       });
       registerMachine(cabinetHandle);
 
-      // Map every mounted compute server to its cabinet handle for floating feedback & engineer pathing
-      let newlyMountedServer = false;
-      for (const u of mountedCompute) {
+      // Map EVERY mounted unit (ToR switch, compute server, 2U Rack UPS) to its cabinet handle
+      // so engineer pathing & floating repair feedback target this cabinet cleanly
+      let newlyMountedUnit = false;
+      for (const u of mountedUnits) {
         this.machineById.set(u.id, cabinetHandle);
-        const srvKey = `rack_srv_${u.id}`;
-        currentEntityKeys.add(srvKey);
+        const unitKey = `rack_unit_${u.id}`;
+        currentEntityKeys.add(unitKey);
         if (
           this.hasInitializedKnownEntities &&
-          !this.knownEntityKeys.has(srvKey)
+          !this.knownEntityKeys.has(unitKey)
         ) {
-          newlyMountedServer = true;
+          newlyMountedUnit = true;
         }
       }
-      if (newlyMountedServer) {
-        // Trigger squash & stretch pop on the cabinet when a new 1U/2U server mounts inside it
+      if (newlyMountedUnit) {
         this.spawnPopTimers.set(cabinetHandle.entityKey, 0);
         for (let k = 0; k < 3; k++) {
           this.spawnFxParticle({
@@ -1687,7 +1702,11 @@ export class ServerRoomScene {
         }
       }
 
-      if (mountedCompute.some((u) => u.status !== 'OFFLINE_MANUAL')) {
+      // Only send animated traffic packets to racks with an operational ToR switch and active servers
+      if (
+        rack.hasOperationalTor &&
+        mountedCompute.some((u) => u.status !== 'OFFLINE_MANUAL')
+      ) {
         this.serverPacketTargets.push(cabinetHandle.packetAnchor);
       }
     }
@@ -1747,7 +1766,7 @@ export class ServerRoomScene {
       );
     }
 
-    // 5. UPS / Power Zone
+    // 5. External Floor Power Zone (gx = 7 — Centralized Floor UPS, 0U, unlocked via upgrade)
     for (let i = 0; i < powerUnits.length && i < POWER_SLOTS.length; i++) {
       const unit = powerUnits[i];
       const slot = POWER_SLOTS[i];
@@ -1783,16 +1802,13 @@ export class ServerRoomScene {
     }
     this.hasInitializedKnownEntities = true;
 
-    // 6. Subtly mark empty slots with clean dashed outlines so installed 4U racks pop
+    // 6. Empty Rack Slots + External Floor Power Zone (Locked/Reserved vs Unlocked)
     const hintGraphics = new Graphics();
-    const visibleEmptySlots = [
-      ...COMPUTE_SLOTS.slice(0, 4),
-      ...POWER_SLOTS.slice(0, 1),
-    ];
-    for (const slot of visibleEmptySlots) {
+    const powerZoneUnlocked = state.room.powerZoneUnlocked;
+
+    for (const slot of COMPUTE_SLOTS.slice(0, 4)) {
       if (occupiedSlotKeys.has(tileKey(slot.gx, slot.gy))) continue;
       const p = isoToScreen(slot.gx, slot.gy);
-      const strokeColor = slot.zone === 'power' ? 0xb45309 : 0x64748b;
       drawIsoDiamond(
         hintGraphics,
         p.x,
@@ -1806,7 +1822,7 @@ export class ServerRoomScene {
         cy: p.y,
         halfW: HALF_TILE_W - 11,
         halfH: HALF_TILE_H - 5.5,
-        color: strokeColor,
+        color: 0x64748b,
         width: 1.4,
         alpha: 0.52,
         dashesPerEdge: 4,
@@ -1820,6 +1836,96 @@ export class ServerRoomScene {
       slotTag.alpha = 0.52;
       slotTag.position.set(p.x, p.y);
       this.slotHintLayer.addChild(slotTag);
+    }
+
+    // Dedicated External Floor Power Zone (POWER_SLOTS at gx = 7)
+    for (let i = 0; i < POWER_SLOTS.length; i++) {
+      const slot = POWER_SLOTS[i];
+      if (occupiedSlotKeys.has(tileKey(slot.gx, slot.gy))) continue;
+      const p = isoToScreen(slot.gx, slot.gy);
+
+      if (!powerZoneUnlocked) {
+        // Locked / reserved floor pad with diagonal caution hatch + padlock icon
+        drawIsoDiamond(
+          hintGraphics,
+          p.x,
+          p.y,
+          HALF_TILE_W - 9,
+          HALF_TILE_H - 4.5,
+        ).fill({ color: 0x1e293b, alpha: 0.32 });
+        drawDashedIsoDiamond({
+          g: hintGraphics,
+          cx: p.x,
+          cy: p.y,
+          halfW: HALF_TILE_W - 9,
+          halfH: HALF_TILE_H - 4.5,
+          color: PALETTE.power,
+          width: 1.8,
+          alpha: 0.72,
+          dashesPerEdge: 4,
+        });
+
+        // Subtle caution cross-lines inside reserved pad
+        hintGraphics
+          .moveTo(p.x - 16, p.y - 3)
+          .lineTo(p.x + 16, p.y - 3)
+          .moveTo(p.x - 16, p.y + 3)
+          .lineTo(p.x + 16, p.y + 3)
+          .stroke({ color: PALETTE.power, width: 1.1, alpha: 0.35 });
+
+        // Mini chunky padlock icon on top slot (SAI-1) & reserved label
+        if (i === 0) {
+          hintGraphics
+            .arc(p.x, p.y - 7, 4.2, Math.PI, 0)
+            .stroke({ color: PALETTE.powerBright, width: 2 });
+          hintGraphics
+            .roundRect(p.x - 5.5, p.y - 7, 11, 8.5, 2)
+            .fill({ color: PALETTE.power })
+            .stroke({ color: PALETTE.outline, width: 1.4 });
+        }
+
+        const lockPill = createPillBadge({
+          text: i === 0 ? 'ZONA ENERGÍA' : 'BLOQUEADA',
+          style: this.spriteStyles.pillMono,
+          borderColor: PALETTE.power,
+          padX: 5,
+          padY: 1.5,
+        });
+        lockPill.alpha = 0.88;
+        lockPill.position.set(p.x, p.y + 11);
+        this.slotHintLayer.addChild(lockPill);
+      } else {
+        // Unlocked floor power pad ready for Centralized Floor UPS (0U)
+        drawIsoDiamond(
+          hintGraphics,
+          p.x,
+          p.y,
+          HALF_TILE_W - 9,
+          HALF_TILE_H - 4.5,
+        ).fill({ color: PALETTE.power, alpha: 0.16 });
+        drawDashedIsoDiamond({
+          g: hintGraphics,
+          cx: p.x,
+          cy: p.y,
+          halfW: HALF_TILE_W - 9,
+          halfH: HALF_TILE_H - 4.5,
+          color: PALETTE.powerBright,
+          width: 1.8,
+          alpha: 0.85,
+          dashesPerEdge: 4,
+        });
+
+        const unlockedPill = createPillBadge({
+          text: `${slot.label} · 0U`,
+          style: this.spriteStyles.pillMono,
+          borderColor: PALETTE.powerBright,
+          padX: 5,
+          padY: 1.5,
+        });
+        unlockedPill.alpha = 0.9;
+        unlockedPill.position.set(p.x, p.y);
+        this.slotHintLayer.addChild(unlockedPill);
+      }
     }
     this.slotHintLayer.addChildAt(hintGraphics, 0);
 
@@ -1843,7 +1949,7 @@ export class ServerRoomScene {
     }
     this.patrolTiles = patrolList;
 
-    // 8. Draw chunky under-floor/aisle isometric cables: Fiber -> Firewall/Switch -> Compute Servers
+    // 8. Draw chunky under-floor/aisle isometric cables: Fiber -> Perimeter Firewall -> 5U Rack ToR
     const cableColor =
       state.traffic.networkDroppedRps > 0.1
         ? PALETTE.danger
@@ -1860,11 +1966,34 @@ export class ServerRoomScene {
 
     const switchBase = isoToScreen(NETWORK_SLOTS[0].gx, NETWORK_SLOTS[0].gy);
     for (const handle of this.machineHandles) {
-      if (
+      if (handle.kind === 'rackCabinet5u' && handle.rackCabinetId != null) {
+        const rack = rackById.get(handle.rackCabinetId);
+        if (!rack) continue;
+        const hasTorLink = rack.hasOperationalTor;
+        const srvBase = isoToScreen(handle.gx, handle.gy);
+        const cornerA = isoToScreen(handle.gx, NETWORK_SLOTS[0].gy);
+        this.cableLayer
+          .moveTo(switchBase.x, switchBase.y)
+          .lineTo(cornerA.x, cornerA.y)
+          .lineTo(srvBase.x, srvBase.y)
+          .stroke({
+            color: PALETTE.outline,
+            width: 4.5,
+            alpha: hasTorLink ? 0.65 : 0.35,
+          });
+        this.cableLayer
+          .moveTo(switchBase.x, switchBase.y)
+          .lineTo(cornerA.x, cornerA.y)
+          .lineTo(srvBase.x, srvBase.y)
+          .stroke({
+            color: hasTorLink ? PALETTE.compute : PALETTE.power,
+            width: 2,
+            alpha: hasTorLink ? 0.72 : 0.45,
+          });
+      } else if (
         (handle.kind === 'tower' ||
           handle.kind === 'rack1u' ||
-          handle.kind === 'rack2u' ||
-          handle.kind === 'rackCabinet4u') &&
+          handle.kind === 'rack2u') &&
         handle.isOperational
       ) {
         const srvBase = isoToScreen(handle.gx, handle.gy);

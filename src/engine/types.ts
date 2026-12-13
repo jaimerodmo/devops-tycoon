@@ -49,7 +49,9 @@ export type HardwareStatus =
   | 'OFFLINE_MANUAL';
 
 /**
- * A 4U physical rack cabinet placed on a CPD floor slot that houses mountable 1U/2U hardware.
+ * A structured 5U physical rack cabinet placed on a CPD floor slot:
+ * - Top 1U reserved exclusively for a Top-of-Rack (ToR) Switch
+ * - Lower 4U payload bays for 1U/2U compute servers or a 2U rackmount UPS
  */
 export interface RackCabinetInstance {
   readonly id: string;
@@ -58,6 +60,14 @@ export interface RackCabinetInstance {
   readonly totalU: number;
   readonly usedU: number;
   readonly freeU: number;
+  readonly torCapacityU: number;
+  readonly torUsedU: number;
+  readonly torFreeU: number;
+  readonly torSwitchId: string | null;
+  readonly hasOperationalTor: boolean;
+  readonly payloadCapacityU: number;
+  readonly payloadUsedU: number;
+  readonly payloadFreeU: number;
   readonly installedHardwareIds: readonly string[];
   readonly purchasedAtTick: number;
 }
@@ -169,6 +179,7 @@ export interface RoomState {
   readonly pendingPowerWatts: number;
   readonly powerLoadRatio: number;
   readonly powerOverloadActive: boolean;
+  readonly powerZoneUnlocked: boolean;
   readonly temperatureC: number;
   readonly thermalState: ThermalStateId;
   readonly thermalShutdownActive: boolean;
@@ -185,6 +196,7 @@ export interface TrafficState {
   readonly baseRps: number;
   readonly slaTrafficMultiplier: number;
   readonly incomingRps: number;
+  readonly perimeterCapacityRps: number;
   readonly switchCapacityRps: number;
   readonly routedRps: number;
   readonly networkDroppedRps: number;
@@ -360,6 +372,8 @@ export interface EngineInitConfig {
  */
 export interface DerivedModifiers {
   readonly maxPowerWatts: number;
+  readonly powerZoneUnlocked: boolean;
+  readonly psuFailureMultiplier: number;
   readonly serverCpuOverheadRatio: number;
   readonly autoLogRotateThresholdRatio: number | null;
   readonly autoWatchdogDelayTicks: number | null;
@@ -379,6 +393,7 @@ export interface DerivedModifiers {
  */
 export type GameAction =
   | { readonly type: 'BUY_RACK_CABINET'; readonly cabinetId?: RackCabinetId }
+  | { readonly type: 'BUY_POWER_ZONE_UPGRADE' }
   | {
       readonly type: 'BUY_HARDWARE';
       readonly hardwareId: HardwareId;

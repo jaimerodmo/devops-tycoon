@@ -270,11 +270,11 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
 
   it('Priority 2 (Network Firewall/Switch): purges cache, boosts switch RPS ceiling, and damps traffic spikes', () => {
     const base = createInitialState({ seed: 505 });
-    const sw = base.hardware.find((h) => h.category === 'network')!;
+    const sw = base.hardware.find((h) => h.hardwareId === 'hw_switch_basic')!;
     const swSpec = HARDWARE_BY_ID[sw.hardwareId].specs;
     const baseMaxRps = swSpec.kind === 'network' ? swSpec.maxRps : 120;
 
-    // Compare incoming traffic during a spike with vs without firewall maintenance boost
+    // Compare incoming traffic during a spike with vs without network maintenance boost
     const withSpike: GameState = {
       ...base,
       activeIncidents: [

@@ -6,18 +6,21 @@ import type {
 } from './types.ts';
 
 /**
- * Era 1 (Bare Metal) structural rack cabinets placed on CPD floor slots.
- * Cabinets do not process traffic themselves (nominalRps = 0); they provide mountable U bays
- * for 1U/2U servers, switches, and rackmount UPS modules.
+ * Era 1 (Bare Metal) structural 5U rack cabinets placed on CPD floor slots.
+ * Each 5U cabinet is strictly partitioned into:
+ * - Top 1U reserved exclusively for a Top-of-Rack (ToR) Switch (required for rack traffic).
+ * - Lower 4U payload bays for 1U/2U compute servers or a 2U rackmount UPS.
  */
 export const ERA1_RACK_CABINETS: readonly RackCabinetDefinition[] = [
   {
-    id: 'hw_rack_cabinet_4u',
+    id: 'hw_rack_cabinet_5u',
     era: 1,
-    name: 'Armario Rack 4U Industrial',
+    name: 'Armario Rack 5U Industrial',
     description:
-      'Armario técnico de suelo con 4U útiles, regleta PDU y ventilación de chasis. No procesa tráfico por sí solo, pero aloja servidores 1U/2U, switches y SAI.',
-    capacityU: 4,
+      'Armario técnico de suelo de 5U: 1U superior reservada para Switch ToR y 4U inferiores para Servidores (1U/2U) o SAI de Rack (2U). Necesita Switch ToR para recibir tráfico.',
+    capacityU: 5,
+    torSlotU: 1,
+    payloadCapacityU: 4,
     floorSlotCost: 1,
     maxCabinetsInRoom: 4,
     purchaseCost: 350,
@@ -81,7 +84,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     mountType: 'rack',
     name: 'Servidor Rack 1U Estándar',
     description:
-      'Caballo de batalla montable en 1U dentro de cualquier armario 4U. Barato de arrancar, pero con menor eficiencia energética (5.25 W/RPS) que un 2U.',
+      'Caballo de batalla montable en 1U dentro de las 4U inferiores de un armario 5U. Requiere Switch ToR operativo en el mismo armario para recibir tráfico.',
     rackUnits: 1,
     purchaseCost: 750,
     maintenanceCostPerTick: 0.65,
@@ -111,7 +114,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     mountType: 'rack',
     name: 'Servidor Rack 2U Enterprise',
     description:
-      'Nodo de 2U montable en armario 4U con RAID-1 y doble NIC Gigabit. Mayor inversión inicial, pero 33% más eficiente en W/RPS y 35% menos calor por RPS.',
+      'Nodo de 2U montable en las 4U inferiores de un armario 5U con RAID-1 y doble NIC Gigabit. 33% más eficiente en W/RPS y 35% menos calor por RPS.',
     rackUnits: 2,
     purchaseCost: 1800,
     maintenanceCostPerTick: 1.35,
@@ -135,13 +138,43 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     requiredTechId: 'tech_enterprise_hardware',
   },
   {
+    id: 'hw_firewall_edge',
+    era: 1,
+    category: 'network',
+    mountType: 'floor',
+    name: 'Firewall Perimetral / Edge Router',
+    description:
+      'Equipo de frontera en la acometida del CPD (0U). Gestiona el tráfico entrante global de Internet (hasta 600 req/s), aplica Rate Limiting y filtra un 20% de incidentes de red.',
+    rackUnits: 0,
+    purchaseCost: 400,
+    maintenanceCostPerTick: 0.15,
+    deliveryTicks: 15,
+    installTicks: 4,
+    installBurnoutCost: 6,
+    idlePowerDrawWatts: 30,
+    powerDrawWatts: 45,
+    heatOutputUnits: 0.5,
+    coolingCapacityUnits: 0,
+    failureRateMultiplier: 0.7,
+    specs: {
+      kind: 'network',
+      networkRole: 'perimeter',
+      ports: 8,
+      maxRps: 600,
+      portSpeedMbps: 1000,
+      networkFaultMultiplier: 0.8,
+      maxUnitsInRoom: 2,
+    },
+    requiredTechId: null,
+  },
+  {
     id: 'hw_switch_basic',
     era: 1,
     category: 'network',
-    mountType: 'rack',
-    name: 'Switch Fast Ethernet 8p',
+    mountType: 'rack_tor',
+    name: 'Switch ToR Fast Ethernet (1U)',
     description:
-      'Switch montable en 1U de 8 puertos 100 Mbps incluido en el arranque. Impone un techo de red de 120 req/s sobre toda la sala.',
+      'Switch Top-of-Rack de 1U montado en la bahía superior reservada de un armario 5U. Reparte hasta 120 req/s entre los servidores de ese armario.',
     rackUnits: 1,
     purchaseCost: 200,
     maintenanceCostPerTick: 0.1,
@@ -155,7 +188,8 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     failureRateMultiplier: 1.0,
     specs: {
       kind: 'network',
-      ports: 8,
+      networkRole: 'tor',
+      ports: 4,
       maxRps: 120,
       portSpeedMbps: 100,
       networkFaultMultiplier: 1.0,
@@ -166,10 +200,10 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     id: 'hw_switch_gigabit',
     era: 1,
     category: 'network',
-    mountType: 'rack',
-    name: 'Switch Gigabit Gestionado 24p',
+    mountType: 'rack_tor',
+    name: 'Switch ToR Gigabit Gestionado (1U)',
     description:
-      'Switch L2/L3 montable en 1U de 24 puertos Gigabit. Eleva el techo agregado de la sala a 600 req/s y reduce un 35% los fallos de enlace.',
+      'Switch Top-of-Rack L2/L3 de 1U para la bahía superior de un armario 5U. Eleva el techo del armario a 600 req/s y reduce un 35% los fallos de enlace.',
     rackUnits: 1,
     purchaseCost: 650,
     maintenanceCostPerTick: 0.3,
@@ -183,6 +217,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     failureRateMultiplier: 0.65,
     specs: {
       kind: 'network',
+      networkRole: 'tor',
       ports: 24,
       maxRps: 600,
       portSpeedMbps: 1000,
@@ -221,9 +256,9 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     era: 1,
     category: 'power',
     mountType: 'rack',
-    name: 'SAI / UPS Rack 2000VA',
+    name: 'SAI de Rack 2000VA (2U)',
     description:
-      'Sistema de alimentación ininterrumpida en rack 2U. Filtra picos eléctricos, absorbe sobrecargas breves (2000 W / 30t) y reduce un 70% las fuentes PSU quemadas.',
+      'Batería SAI montable en las 4U inferiores de un armario (ocupa 2U, dejando 2U para servidores). Filtra picos eléctricos (2000 W / 30t) y reduce un 70% las PSU quemadas.',
     rackUnits: 2,
     purchaseCost: 450,
     maintenanceCostPerTick: 0.25,
@@ -237,11 +272,41 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     failureRateMultiplier: 0.75,
     specs: {
       kind: 'power',
+      upsPlacement: 'rack',
       backupCapacityWatts: 2000,
       backupDurationTicks: 30,
       psuFailureMultiplier: 0.3,
     },
-    requiredTechId: 'tech_ups_surge_protection',
+    requiredTechId: null,
+  },
+  {
+    id: 'hw_ups_floor',
+    era: 1,
+    category: 'power',
+    mountType: 'power_zone',
+    name: 'SAI de Suelo Centralizado 4000VA (0U)',
+    description:
+      'Banco de baterías industrial instalado en la Zona de Energía externa (0U en armarios). Respalda 4000 W / 50t, reduce un 80% los fallos de PSU y libera las 2U de los racks.',
+    rackUnits: 0,
+    purchaseCost: 700,
+    maintenanceCostPerTick: 0.35,
+    deliveryTicks: 25,
+    installTicks: 5,
+    installBurnoutCost: 6,
+    idlePowerDrawWatts: 65,
+    powerDrawWatts: 95,
+    heatOutputUnits: 1.2,
+    coolingCapacityUnits: 0,
+    failureRateMultiplier: 0.6,
+    specs: {
+      kind: 'power',
+      upsPlacement: 'floor',
+      maxUnitsInRoom: 2,
+      backupCapacityWatts: 4000,
+      backupDurationTicks: 50,
+      psuFailureMultiplier: 0.2,
+    },
+    requiredTechId: 'tech_power_zone_ups',
   },
 ] as const;
 

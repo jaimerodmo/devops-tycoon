@@ -158,27 +158,56 @@ export function simulateTrafficAndComputeStep(params: {
   let logs = params.logs;
   let nextLogId = params.nextLogId;
 
-  // 1. Network switch ceiling (online switches without uplink isolation) & active firewall boost
-  let switchCapacityRps = 0;
-  let totalSwitchPorts = 0;
+  // 1. Network topology: Perimeter Firewall (global ingress) + per-rack ToR Switches
+  let perimeterCapacityRps = 0;
   let networkBoostActive = false;
+  let totalStandaloneFloorCompute = 0;
+  const rackTorCapacityMap = new Map<string, number>();
+  const rackTorPortsMap = new Map<string, number>();
+
   for (const unit of params.hardware) {
+    if (unit.category === 'compute' && unit.rackId === null) {
+      totalStandaloneFloorCompute += 1;
+    }
     if (unit.category !== 'network' || !isHardwareOperational(unit.status)) {
       continue;
     }
     const spec = HARDWARE_BY_ID[unit.hardwareId];
-    if (spec.specs.kind === 'network') {
-      const unitBoost =
-        unit.maintenanceBoostRemainingTicks > 0
-          ? 1 + MAINTENANCE_CONFIG.networkCapacityBonusRatio
-          : 1.0;
-      if (unit.maintenanceBoostRemainingTicks > 0) {
-        networkBoostActive = true;
-      }
-      switchCapacityRps = Math.max(switchCapacityRps, spec.specs.maxRps * unitBoost);
-      totalSwitchPorts += spec.specs.ports;
+    if (spec.specs.kind !== 'network') continue;
+
+    const unitBoost =
+      unit.maintenanceBoostRemainingTicks > 0
+        ? 1 + MAINTENANCE_CONFIG.networkCapacityBonusRatio
+        : 1.0;
+    if (unit.maintenanceBoostRemainingTicks > 0) {
+      networkBoostActive = true;
+    }
+    const unitMaxRps = spec.specs.maxRps * unitBoost;
+
+    if (spec.specs.networkRole === 'perimeter') {
+      perimeterCapacityRps += unitMaxRps;
+    } else if (spec.specs.networkRole === 'tor' && unit.rackId !== null) {
+      const prevCap = rackTorCapacityMap.get(unit.rackId) ?? 0;
+      rackTorCapacityMap.set(unit.rackId, Math.max(prevCap, unitMaxRps));
+      const prevPorts = rackTorPortsMap.get(unit.rackId) ?? 0;
+      rackTorPortsMap.set(unit.rackId, prevPorts + spec.specs.ports);
     }
   }
+
+  let totalTorCapacityRps = 0;
+  for (const cap of rackTorCapacityMap.values()) {
+    totalTorCapacityRps += cap;
+  }
+
+  // Effective aggregate network ceiling:
+  // Global ingress passes through Perimeter Firewall, then distributes to racks via their ToR switches
+  // (plus direct perimeter connectivity for any floor-standing towers).
+  const switchCapacityRps =
+    perimeterCapacityRps <= 0
+      ? 0
+      : totalStandaloneFloorCompute > 0
+        ? perimeterCapacityRps
+        : Math.min(perimeterCapacityRps, totalTorCapacityRps);
 
   // 2. Incoming traffic generation (logistic base * SLA retention multiplier * wave * PRNG noise * damped viral spike)
   const baseRps = computeBaseTrafficRps(tick, reputation);
@@ -211,12 +240,12 @@ export function simulateTrafficAndComputeStep(params: {
   const routedRps = Math.min(incomingRps, switchCapacityRps);
   const networkDroppedRps = Math.max(0, incomingRps - routedRps);
 
-  // 3. Compute effective capacity per server
+  // 3. Compute effective capacity per server (racked servers require an operational ToR in their rack!)
   const isThermalThrottling =
     !thermalShutdownActive && thermalBand.id === 'throttling';
   const capacities: number[] = [];
   const computeIndices: number[] = [];
-  let connectedComputeCount = 0;
+  const rackConnectedCount = new Map<string, number>();
 
   const workingHardware: HardwareInstance[] = params.hardware.map((unit) => {
     // Advance autonomous reboot countdowns (e.g. Watchdog daemon auto-restarts)
@@ -271,15 +300,21 @@ export function simulateTrafficAndComputeStep(params: {
       isThermalThrottling,
     );
 
-    if (
-      !isHardwareOperational(derivedStatus) ||
-      connectedComputeCount >= totalSwitchPorts
-    ) {
+    if (!isHardwareOperational(derivedStatus) || perimeterCapacityRps <= 0) {
       capacities.push(0);
       continue;
     }
 
-    connectedComputeCount += 1;
+    // Racked servers MUST have an operational ToR switch in the same 5U cabinet to receive traffic
+    if (unit.rackId !== null) {
+      const torPorts = rackTorPortsMap.get(unit.rackId) ?? 0;
+      const usedPorts = rackConnectedCount.get(unit.rackId) ?? 0;
+      if (torPorts <= 0 || usedPorts >= torPorts) {
+        capacities.push(0);
+        continue;
+      }
+      rackConnectedCount.set(unit.rackId, usedPorts + 1);
+    }
 
     const ramFactor =
       unit.ramUsedRatio >= COMPUTE_RESOURCE_CONFIG.ramSwapThresholdRatio
@@ -310,18 +345,93 @@ export function simulateTrafficAndComputeStep(params: {
     capacities.push(Math.max(0, effectiveRps));
   }
 
-  const effectiveComputeRps = capacities.reduce((sum, cap) => sum + cap, 0);
+  // Group compute servers by routing domain (per-rack ToR switch vs standalone floor towers)
+  // so each rack's ToR switch strictly caps the traffic entering that specific rack.
+  const servedByServer = new Array<number>(computeIndices.length).fill(0);
+  const droppedByServer = new Array<number>(computeIndices.length).fill(0);
 
-  // If rate limiting is active, cap routed requests at effective compute capacity to avoid 503 log storms.
+  interface RoutingGroup {
+    readonly memberPositions: number[];
+    readonly maxDeliverableRps: number;
+    readonly computeCapacitySum: number;
+  }
+
+  const rackGroups = new Map<string, number[]>();
+  const floorPositions: number[] = [];
+
+  for (let pos = 0; pos < computeIndices.length; pos++) {
+    const unit = workingHardware[computeIndices[pos]];
+    if (unit.rackId !== null) {
+      const existing = rackGroups.get(unit.rackId);
+      if (existing) {
+        existing.push(pos);
+      } else {
+        rackGroups.set(unit.rackId, [pos]);
+      }
+    } else {
+      floorPositions.push(pos);
+    }
+  }
+
+  const groups: RoutingGroup[] = [];
+  for (const [rackId, memberPositions] of rackGroups.entries()) {
+    const torCap = rackTorCapacityMap.get(rackId) ?? 0;
+    const computeSum = memberPositions.reduce(
+      (sum, pos) => sum + capacities[pos],
+      0,
+    );
+    groups.push({
+      memberPositions,
+      maxDeliverableRps: Math.min(torCap, computeSum),
+      computeCapacitySum: computeSum,
+    });
+  }
+  if (floorPositions.length > 0) {
+    const computeSum = floorPositions.reduce(
+      (sum, pos) => sum + capacities[pos],
+      0,
+    );
+    groups.push({
+      memberPositions: floorPositions,
+      maxDeliverableRps: Math.min(perimeterCapacityRps, computeSum),
+      computeCapacitySum: computeSum,
+    });
+  }
+
+  const effectiveComputeRps = groups.reduce(
+    (sum, g) => sum + g.computeCapacitySum,
+    0,
+  );
+  const totalRoutableComputeRps = groups.reduce(
+    (sum, g) => sum + g.maxDeliverableRps,
+    0,
+  );
+
+  // If rate limiting is active, cap routed requests at routable compute capacity to avoid 503 log storms.
   const rateLimitActive = params.rateLimitRemainingTicks > 0;
   const effectiveRoutedForCompute = rateLimitActive
-    ? Math.min(routedRps, effectiveComputeRps)
+    ? Math.min(routedRps, totalRoutableComputeRps)
     : routedRps;
 
-  const { servedByServer, droppedByServer } = distributeRoundRobinTraffic(
+  // Level 1: distribute traffic across racks (each capped by its ToR switch) & floor towers
+  const groupAlloc = distributeRoundRobinTraffic(
     effectiveRoutedForCompute,
-    capacities,
+    groups.map((g) => g.maxDeliverableRps),
   );
+
+  // Level 2: distribute each rack's allocated traffic across its own mounted servers
+  for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+    const group = groups[gIdx];
+    const groupCaps = group.memberPositions.map((pos) => capacities[pos]);
+    const groupRouted =
+      groupAlloc.servedByServer[gIdx] + groupAlloc.droppedByServer[gIdx];
+    const memberDist = distributeRoundRobinTraffic(groupRouted, groupCaps);
+    for (let m = 0; m < group.memberPositions.length; m++) {
+      const pos = group.memberPositions[m];
+      servedByServer[pos] = memberDist.servedByServer[m];
+      droppedByServer[pos] = memberDist.droppedByServer[m];
+    }
+  }
 
   const servedRps = servedByServer.reduce((sum, value) => sum + value, 0);
   const droppedRps = Math.max(0, incomingRps - servedRps);
@@ -482,6 +592,7 @@ export function simulateTrafficAndComputeStep(params: {
       baseRps,
       slaTrafficMultiplier,
       incomingRps,
+      perimeterCapacityRps,
       switchCapacityRps,
       routedRps,
       networkDroppedRps,

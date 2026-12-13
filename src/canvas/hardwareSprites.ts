@@ -39,7 +39,7 @@ export interface IsoMachineHandle {
   readonly kind:
     | 'desk'
     | 'tower'
-    | 'rackCabinet4u'
+    | 'rackCabinet5u'
     | 'rack1u'
     | 'rack2u'
     | 'switch'
@@ -894,7 +894,8 @@ export function buildIsoNetworkFirewallSprite(params: {
     hasIncident,
     styles,
   } = params;
-  const isGigabit = unit.hardwareId === 'hw_switch_gigabit';
+  const isPerimeter = unit.hardwareId === 'hw_firewall_edge';
+  const isGigabit = unit.hardwareId === 'hw_switch_gigabit' || isPerimeter;
   const pos = isoToScreen(gx, gy);
   const running = isUnitRunning(unit);
   const incidentKind = resolveIncidentVisualKind(unit);
@@ -908,7 +909,7 @@ export function buildIsoNetworkFirewallSprite(params: {
 
   const halfW = 29;
   const halfH = 14.5;
-  const height = 70;
+  const height = isPerimeter ? 74 : 70;
 
   const g = new Graphics();
   drawProjectedIsoShadow(g, halfW, halfH, 13);
@@ -928,8 +929,8 @@ export function buildIsoNetworkFirewallSprite(params: {
     halfW,
     halfH,
     height,
-    topColor: isGigabit ? 0x22d3ee : 0x34d399,
-    leftColor: 0x1d404c,
+    topColor: isPerimeter ? 0x14b8a6 : isGigabit ? 0x22d3ee : 0x34d399,
+    leftColor: isPerimeter ? 0x164e63 : 0x1d404c,
     rightColor: 0x122b36,
     outlineColor: rateLimitActive
       ? PALETTE.power
@@ -988,7 +989,7 @@ export function buildIsoNetworkFirewallSprite(params: {
     });
   visualRoot.addChild(shieldArc);
 
-  // RJ45 port LED row along lower-left face
+  // RJ45 / SFP uplink LED row along lower-left face
   const portCount = isGigabit ? 6 : 4;
   const blinkLeds: Graphics[] = [];
   for (let i = 0; i < portCount; i++) {
@@ -1009,7 +1010,9 @@ export function buildIsoNetworkFirewallSprite(params: {
   const pill = createPillBadge({
     text: rateLimitActive
       ? 'FW · LIMIT'
-      : `FW ${Math.round(routedRps)}/${maxRps}`,
+      : isPerimeter
+        ? `FW ${Math.round(routedRps)}/${maxRps}`
+        : `SW ${Math.round(routedRps)}/${maxRps}`,
     style: hasIncident ? styles.pillDangerMono : styles.pillMono,
     borderColor: rateLimitActive
       ? PALETTE.power
@@ -1226,7 +1229,7 @@ export function buildIsoWallAcSprite(params: {
 }
 
 /**
- * 6. Isometric Industrial UPS / Battery Backup Module (hw_ups_basic) with bright amber top cap.
+ * 6. Isometric Industrial Floor Centralized UPS / Battery Cabinet (hw_ups_floor, 0U in Power Zone).
  */
 export function buildIsoUpsSprite(params: {
   readonly unit: HardwareInstance;
@@ -1236,6 +1239,7 @@ export function buildIsoUpsSprite(params: {
   readonly styles: SpriteTextStyles;
 }): IsoMachineHandle {
   const { unit, gx, gy, isSelected, styles } = params;
+  const isFloorCentral = unit.hardwareId === 'hw_ups_floor';
   const pos = isoToScreen(gx, gy);
   const running = isUnitRunning(unit);
   const incidentKind = resolveIncidentVisualKind(unit);
@@ -1247,12 +1251,12 @@ export function buildIsoUpsSprite(params: {
   const visualRoot = new Container();
   container.addChild(visualRoot);
 
-  const halfW = 27;
-  const halfH = 13.5;
-  const height = 46;
+  const halfW = isFloorCentral ? 29 : 27;
+  const halfH = isFloorCentral ? 14.5 : 13.5;
+  const height = isFloorCentral ? 56 : 46;
 
   const g = new Graphics();
-  drawProjectedIsoShadow(g, halfW, halfH, 10);
+  drawProjectedIsoShadow(g, halfW, halfH, isFloorCentral ? 12 : 10);
   visualRoot.addChild(g);
 
   let selectionHalo: Graphics | undefined;
@@ -1281,34 +1285,56 @@ export function buildIsoUpsSprite(params: {
     .fill({ color: 0x475569 })
     .stroke({ color: PALETTE.outline, width: 1.6 });
 
+  // Horizontal battery module seam on front-left face for centralized floor tower
+  if (isFloorCentral) {
+    body
+      .moveTo(-halfW + 4, -height * 0.5)
+      .lineTo(-3, -height * 0.5 + halfH - 2)
+      .stroke({ color: PALETTE.power, width: 2.2, alpha: 0.9 });
+  }
+
   // Lightning bolt emblem on right face
-  const bx = 13;
-  const by = -22;
+  const bx = 14;
+  const by = -height * 0.5;
   body
-    .circle(bx, by, 8.5)
+    .circle(bx, by, 9)
     .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.powerBright, width: 2 });
+    .stroke({ color: PALETTE.powerBright, width: 2.2 });
   body
-    .poly([bx + 1, by - 5, bx - 3.5, by + 0.5, bx, by + 0.5, bx - 1, by + 5, bx + 3.5, by - 0.5, bx + 0.4, by - 0.5])
+    .poly([
+      bx + 1.2,
+      by - 5.5,
+      bx - 3.8,
+      by + 0.5,
+      bx,
+      by + 0.5,
+      bx - 1.2,
+      by + 5.5,
+      bx + 3.8,
+      by - 0.5,
+      bx + 0.4,
+      by - 0.5,
+    ])
     .fill({ color: PALETTE.powerBright });
 
   visualRoot.addChild(body);
 
   // Pulsing segmented battery bar on left face
   const pulseBar = new Graphics();
-  for (let i = 0; i < 4; i++) {
-    const sx = -halfW + 6 + i * 5;
-    const sy = -18 + i * 2.5;
+  const segCount = isFloorCentral ? 5 : 4;
+  for (let i = 0; i < segCount; i++) {
+    const sx = -halfW + 6 + i * 4.4;
+    const sy = -18 + i * 2.2;
     pulseBar
-      .circle(sx, sy, 3)
-      .fill({ color: i < 3 ? PALETTE.ledGreen : PALETTE.powerBright })
+      .circle(sx, sy, 2.7)
+      .fill({ color: i < segCount - 1 ? PALETTE.ledGreen : PALETTE.powerBright })
       .stroke({ color: PALETTE.outline, width: 0.9 });
   }
   pulseBar.visible = running;
   visualRoot.addChild(pulseBar);
 
   const pill = createPillBadge({
-    text: 'UPS 2kVA',
+    text: isFloorCentral ? 'SAI 4kVA' : 'SAI 2kVA',
     style: styles.pillMono,
     borderColor: PALETTE.power,
   });
@@ -1337,7 +1363,7 @@ export function buildIsoUpsSprite(params: {
       w: (halfW + 6) * 2,
       h: height + halfH + 22,
     },
-    packetAnchor: { x: pos.x, y: pos.y - 22 },
+    packetAnchor: { x: pos.x, y: pos.y - 24 },
     fxOrigin: { x: pos.x, y: pos.y - height },
     isOperational: running,
     loadRatio: running ? 0.8 : 0,
@@ -1461,13 +1487,16 @@ export function buildIsoDeliveryCrateSprite(params: {
 }
 
 /**
- * 8. Progressive Isometric 4U Rack Cabinet (hw_rack_cabinet_4u).
- * Draws a chunky metallic 4U frame with 4 distinct horizontal U bays.
- * Empty bays reveal dark recessed rails; mounted 1U servers occupy 1 bay (sleek cyan/steel bezel)
- * and mounted 2U Enterprise servers occupy 2 bays (armored gold/cyan bezel with 4 RAID drive bays).
- * Displays a crisp pill badge (e.g. `R1 · 2/4U`) and supports pop squash & stretch animations.
+ * 8. Structured Isometric 5U Rack Cabinet (hw_rack_cabinet_5u).
+ * Draws a chunky metallic 5U frame divided into:
+ * - Top 1U bay (index 4): dedicated exclusively to a Switch ToR (emerald/cyan RJ45 port row)
+ * - Structural metallic divider separating network and payload zones
+ * - Lower 4U bays (indices 0..3): stacks 2U Rack UPS at the very bottom (amber battery chassis
+ *   with lightning bolt & charge segments), followed by 2U Enterprise servers (gold RAID bays)
+ *   and 1U servers (sleek cyan/steel bezel).
+ * Displays a crisp pill badge (e.g. `R1 · 2/5U` or `R2 · SIN ToR`) and supports pop animations.
  */
-export function buildIsoRackCabinet4uSprite(params: {
+export function buildIsoRackCabinet5uSprite(params: {
   readonly rack: RackCabinetInstance;
   readonly rackNumber: number;
   readonly mountedUnits: readonly HardwareInstance[];
@@ -1504,10 +1533,10 @@ export function buildIsoRackCabinet4uSprite(params: {
 
   const halfW = 31;
   const halfH = 15.5;
-  const height = 90;
+  const height = 104;
 
   const g = new Graphics();
-  drawProjectedIsoShadow(g, halfW, halfH, 15);
+  drawProjectedIsoShadow(g, halfW, halfH, 16);
   visualRoot.addChild(g);
 
   let selectionHalo: Graphics | undefined;
@@ -1516,7 +1545,25 @@ export function buildIsoRackCabinet4uSprite(params: {
     visualRoot.addChild(selectionHalo);
   }
 
-  // Outer chunky metallic 4U cabinet frame
+  const torMounted =
+    mountedUnits.find(
+      (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'rack_tor',
+    ) ?? null;
+  const torPending =
+    pendingDeliveries.find(
+      (d) => HARDWARE_BY_ID[d.hardwareId].mountType === 'rack_tor',
+    ) ?? null;
+  const payloadMounted = mountedUnits.filter(
+    (u) => HARDWARE_BY_ID[u.hardwareId].mountType !== 'rack_tor',
+  );
+  const payloadPending = pendingDeliveries.filter(
+    (d) => HARDWARE_BY_ID[d.hardwareId].mountType !== 'rack_tor',
+  );
+  const computeMounted = payloadMounted.filter((u) => u.category === 'compute');
+  const missingOperationalTor =
+    computeMounted.length > 0 && !rack.hasOperationalTor;
+
+  // Outer chunky metallic 5U cabinet frame
   const body = new Graphics();
   drawIsoBox({
     g: body,
@@ -1528,31 +1575,45 @@ export function buildIsoRackCabinet4uSprite(params: {
     topColor: 0x7b90ad,
     leftColor: 0x475569,
     rightColor: 0x334155,
-    outlineColor: hasIncident ? PALETTE.danger : PALETTE.outline,
+    outlineColor: hasIncident
+      ? PALETTE.danger
+      : missingOperationalTor
+        ? PALETTE.power
+        : PALETTE.outline,
     strokeWidth: STROKE_HEAVY,
   });
 
-  // Top-face metallic crown highlight
-  const hasEnterprise = mountedUnits.some(
+  // Top-face metallic crown highlight (tinted emerald if ToR active, amber if missing ToR)
+  const hasEnterprise = payloadMounted.some(
     (u) => u.hardwareId === 'hw_rack_2u_ent',
   );
   drawIsoDiamond(body, 0, -height, halfW - 6, halfH - 3)
     .fill({
-      color: hasEnterprise ? PALETTE.gold : PALETTE.computeBright,
-      alpha: 0.2,
+      color: missingOperationalTor
+        ? PALETTE.power
+        : rack.hasOperationalTor
+          ? PALETTE.networkBright
+          : hasEnterprise
+            ? PALETTE.gold
+            : PALETTE.computeBright,
+      alpha: 0.22,
     })
     .stroke({
       color: hasIncident
         ? PALETTE.danger
-        : hasEnterprise
-          ? PALETTE.gold
-          : PALETTE.compute,
+        : missingOperationalTor
+          ? PALETTE.power
+          : rack.hasOperationalTor
+            ? PALETTE.network
+            : hasEnterprise
+              ? PALETTE.gold
+              : PALETTE.compute,
       width: 2.2,
-      alpha: 0.9,
+      alpha: 0.92,
     });
 
   // Right face side ventilation louvers
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     const vy = -height + 16 + i * 13;
     body
       .moveTo(6, vy + halfH - 3)
@@ -1560,12 +1621,12 @@ export function buildIsoRackCabinet4uSprite(params: {
       .stroke({ color: 0x1e293b, width: 2.2 });
   }
 
-  // Dark recessed front-left bay opening showing the 4U interior cavity
+  // Dark recessed front-left bay opening showing the 5U interior cavity
   const cavityLeftX = -halfW + 4;
   const cavityRightX = -3.5;
-  const cavityTopYLeft = -height + 9;
+  const cavityTopYLeft = -height + 8;
   const cavityBottomYLeft = -6;
-  const faceSlopeDy = halfH - 3.5; // isometric drop from left edge to center ridge
+  const faceSlopeDy = halfH - 3.5;
 
   body
     .poly([
@@ -1581,39 +1642,57 @@ export function buildIsoRackCabinet4uSprite(params: {
     .fill({ color: PALETTE.rackInner })
     .stroke({ color: PALETTE.outline, width: 1.8 });
 
-  // Draw 4 subtle horizontal U guide rails inside the dark cavity (U1 bottom -> U4 top)
-  const totalBays = Math.max(1, rack.totalU);
+  // 5 horizontal U bays (0..3 = lower 4U payload, 4 = top 1U ToR reserved)
+  const totalBays = Math.max(5, rack.totalU);
+  const payloadBays = Math.max(1, rack.payloadCapacityU);
   const cavityHeight = cavityBottomYLeft - cavityTopYLeft;
   const bayHeight = cavityHeight / totalBays;
 
   for (let b = 0; b < totalBays; b++) {
     const railY = cavityBottomYLeft - b * bayHeight;
     if (b > 0) {
+      const isTorDivider = b === payloadBays;
       body
-        .moveTo(cavityLeftX + 1.5, railY)
-        .lineTo(cavityRightX - 1.5, railY + faceSlopeDy)
-        .stroke({ color: 0x334155, width: 1.2, alpha: 0.85 });
+        .moveTo(cavityLeftX + 1.2, railY)
+        .lineTo(cavityRightX - 1.2, railY + faceSlopeDy)
+        .stroke({
+          color: isTorDivider ? PALETTE.network : 0x334155,
+          width: isTorDivider ? 2.2 : 1.1,
+          alpha: isTorDivider ? 0.95 : 0.85,
+        });
     }
-    // Subtle empty bay slot indicator dot on left rail
+    // Subtle empty bay slot indicator dot on left rail (emerald for top ToR slot)
     body
-      .circle(cavityLeftX + 3, railY - bayHeight * 0.5 + 1.2, 1.1)
-      .fill({ color: 0x475569, alpha: 0.85 });
+      .circle(cavityLeftX + 3, railY - bayHeight * 0.5 + 1.2, 1.15)
+      .fill({
+        color: b >= payloadBays ? PALETTE.network : 0x475569,
+        alpha: 0.88,
+      });
+  }
+
+  // Highlight empty ToR bay frame if compute servers need a ToR switch
+  if (!torMounted && !torPending && computeMounted.length > 0) {
+    const torBotY = cavityBottomYLeft - payloadBays * bayHeight - 1.5;
+    const torTopY = cavityBottomYLeft - totalBays * bayHeight + 1.5;
+    body
+      .poly([
+        cavityLeftX + 1.6,
+        torTopY,
+        cavityRightX - 1.6,
+        torTopY + faceSlopeDy * 0.88,
+        cavityRightX - 1.6,
+        torBotY + faceSlopeDy * 0.88,
+        cavityLeftX + 1.6,
+        torBotY,
+      ])
+      .stroke({ color: PALETTE.powerBright, width: 1.6, alpha: 0.95 });
   }
 
   visualRoot.addChild(body);
 
-  // Stack mounted units visually from bottom bay (0) upward (1U = 1 bay, 2U = 2 bays)
   const blinkLeds: Graphics[] = [];
   const serversLayer = new Graphics();
   visualRoot.addChild(serversLayer);
-  let bayCursor = 0;
-
-  // Order compute servers first so 1U/2U servers are prominent, followed by any mounted switch/UPS
-  const orderedMounted = [...mountedUnits].sort((a, b) => {
-    const aScore = a.category === 'compute' ? 0 : 1;
-    const bScore = b.category === 'compute' ? 0 : 1;
-    return aScore - bScore;
-  });
 
   const drawBayFace = (paramsBay: {
     readonly startBay: number;
@@ -1621,8 +1700,7 @@ export function buildIsoRackCabinet4uSprite(params: {
     readonly fillColor: number;
     readonly accentColor: number;
     readonly alpha?: number;
-    readonly isEnterprise2u?: boolean;
-    readonly isPending?: boolean;
+    readonly styleKind: 'tor' | 'ups2u' | 'ent2u' | 'srv1u' | 'pending';
     readonly unit?: HardwareInstance;
   }): void => {
     const {
@@ -1631,59 +1709,140 @@ export function buildIsoRackCabinet4uSprite(params: {
       fillColor,
       accentColor,
       alpha = 1,
-      isEnterprise2u = false,
-      isPending = false,
+      styleKind,
       unit,
     } = paramsBay;
     if (startBay >= totalBays) return;
     const clampedSpan = Math.min(spanU, totalBays - startBay);
-    const pad = 1.6;
+    const pad = 1.4;
     const yBotL = cavityBottomYLeft - startBay * bayHeight - pad;
     const yTopL = cavityBottomYLeft - (startBay + clampedSpan) * bayHeight + pad;
     const xL = cavityLeftX + 1.4;
     const xR = cavityRightX - 1.4;
     const dy = faceSlopeDy * ((xR - xL) / (cavityRightX - cavityLeftX));
+    const isPending = styleKind === 'pending';
 
     serversLayer
       .poly([xL, yTopL, xR, yTopL + dy, xR, yBotL + dy, xL, yBotL])
       .fill({ color: fillColor, alpha })
       .stroke({
-        color: isPending ? PALETTE.computeBright : PALETTE.outline,
-        width: isEnterprise2u ? 2.0 : 1.5,
-        alpha: isPending ? 0.85 : 1,
+        color: isPending ? accentColor : PALETTE.outline,
+        width: styleKind === 'ent2u' || styleKind === 'ups2u' ? 2.0 : 1.5,
+        alpha: isPending ? 0.88 : 1,
       });
 
     // Top bezel accent strip
     serversLayer
-      .moveTo(xL + 1.5, yTopL + 2.2)
-      .lineTo(xR - 1.5, yTopL + dy + 2.2)
+      .moveTo(xL + 1.4, yTopL + 2.1)
+      .lineTo(xR - 1.4, yTopL + dy + 2.1)
       .stroke({
         color: accentColor,
-        width: isEnterprise2u ? 2.6 : 1.8,
-        alpha: isPending ? 0.7 : 0.95,
+        width: styleKind === 'ent2u' || styleKind === 'ups2u' ? 2.6 : 1.9,
+        alpha: isPending ? 0.72 : 0.96,
       });
 
-    if (isEnterprise2u) {
-      // 2U Enterprise armored bezel: 4 hot-swap RAID drive bays + double handle bar
+    if (styleKind === 'tor') {
+      // 1U Top-of-Rack Switch: dense row of miniature RJ45 switch port LEDs across the bezel
+      const running = unit ? isUnitRunning(unit) : false;
+      const isGb = unit?.hardwareId === 'hw_switch_gigabit';
+      for (let p = 0; p < 5; p++) {
+        const t = 0.14 + p * 0.17;
+        const px = xL + (xR - xL) * t;
+        const py = (yTopL + yBotL) * 0.5 + dy * t + 0.8;
+        const led = new Graphics();
+        led
+          .circle(px, py, 1.55)
+          .fill({
+            color: running
+              ? isGb
+                ? 0x22d3ee
+                : PALETTE.networkBright
+              : PALETTE.ledOff,
+          })
+          .stroke({ color: PALETTE.outline, width: 0.7 });
+        led.alpha = running ? 1 : 0.45;
+        visualRoot.addChild(led);
+        if (running && p % 2 === 1) {
+          blinkLeds.push(led);
+        }
+      }
+      return;
+    }
+
+    if (styleKind === 'ups2u') {
+      // 2U Rackmount UPS: bold battery chassis with miniature lightning emblem + 4 charge LEDs
+      const midY = (yTopL + yBotL) * 0.5;
+      const lx = xL + (xR - xL) * 0.24;
+      const ly = midY + dy * 0.24;
+      // Dark circular battery badge + yellow lightning bolt
+      serversLayer
+        .circle(lx, ly, 5.2)
+        .fill({ color: PALETTE.rackInner })
+        .stroke({ color: PALETTE.powerBright, width: 1.4 });
+      serversLayer
+        .poly([
+          lx + 0.8,
+          ly - 3.3,
+          lx - 2.3,
+          ly + 0.4,
+          lx,
+          ly + 0.4,
+          lx - 0.8,
+          ly + 3.4,
+          lx + 2.3,
+          ly - 0.4,
+          lx + 0.2,
+          ly - 0.4,
+        ])
+        .fill({ color: PALETTE.powerBright });
+
+      // 4 segmented battery charge bars on the right half
+      const running = unit ? isUnitRunning(unit) : false;
+      for (let s = 0; s < 4; s++) {
+        const t = 0.52 + s * 0.11;
+        const sx = xL + (xR - xL) * t;
+        const sy = midY + dy * t;
+        const seg = new Graphics();
+        seg
+          .roundRect(sx - 1.2, sy - 4.2, 2.4, 8.4, 1)
+          .fill({
+            color: !running
+              ? PALETTE.ledOff
+              : s < 3
+                ? PALETTE.ledGreen
+                : PALETTE.powerBright,
+          })
+          .stroke({ color: PALETTE.outline, width: 0.7 });
+        seg.alpha = running ? 1 : 0.45;
+        visualRoot.addChild(seg);
+        if (running && s === 3) {
+          blinkLeds.push(seg);
+        }
+      }
+      return;
+    }
+
+    if (styleKind === 'ent2u') {
+      // 2U Enterprise armored bezel: 4 hot-swap vertical RAID drive bays
       for (let d = 0; d < 4; d++) {
-        const t = 0.14 + d * 0.18;
+        const t = 0.14 + d * 0.17;
         const dx = xL + (xR - xL) * t;
         const dyPos = (yTopL + yBotL) * 0.5 + dy * t;
         serversLayer
-          .rect(dx, dyPos - 5, 3.2, 10)
+          .rect(dx, dyPos - 4.8, 3.0, 9.6)
           .fill({ color: 0x0f172a, alpha: 0.85 })
-          .stroke({ color: PALETTE.gold, width: 0.9, alpha: 0.8 });
+          .stroke({ color: PALETTE.gold, width: 0.9, alpha: 0.85 });
       }
-    } else if (!isPending) {
+    } else if (styleKind === 'srv1u') {
       // 1U Server sleek horizontal intake vent slit
       const midY = (yTopL + yBotL) * 0.5;
       serversLayer
-        .moveTo(xL + 3, midY + 1)
-        .lineTo(xL + (xR - xL) * 0.52, midY + dy * 0.52 + 1)
-        .stroke({ color: 0x0f172a, width: 2.0, alpha: 0.8 });
+        .moveTo(xL + 3, midY + 0.8)
+        .lineTo(xL + (xR - xL) * 0.52, midY + dy * 0.52 + 0.8)
+        .stroke({ color: 0x0f172a, width: 1.9, alpha: 0.82 });
     }
 
-    // Status LEDs on the right half of each mounted unit's bezel
+    // Status LEDs on the right half of each mounted compute server's bezel
     if (unit) {
       const unitHasIncident =
         unit.status === 'OFFLINE_BROKEN' ||
@@ -1695,14 +1854,14 @@ export function buildIsoRackCabinet4uSprite(params: {
       const running = isUnitRunning(unit);
       const ledColors = [leds[0], leds[1], leds[2]];
       for (let l = 0; l < ledColors.length; l++) {
-        const t = 0.64 + l * 0.13;
+        const t = 0.65 + l * 0.125;
         const lx = xL + (xR - xL) * t;
         const ly = (yTopL + yBotL) * 0.5 + dy * t;
         const led = new Graphics();
         led
-          .circle(lx, ly, isEnterprise2u ? 2.3 : 1.8)
+          .circle(lx, ly, styleKind === 'ent2u' ? 2.1 : 1.65)
           .fill({ color: ledColors[l] })
-          .stroke({ color: PALETTE.outline, width: 0.9 });
+          .stroke({ color: PALETTE.outline, width: 0.85 });
         led.alpha = running ? 1 : 0.45;
         visualRoot.addChild(led);
         if (l > 0 && running) {
@@ -1712,62 +1871,93 @@ export function buildIsoRackCabinet4uSprite(params: {
     }
   };
 
-  for (const unit of orderedMounted) {
+  // A. Render Top 1U ToR Switch (bay index = payloadBays, i.e., bay 4)
+  if (torMounted) {
+    const isGb = torMounted.hardwareId === 'hw_switch_gigabit';
+    const running = isUnitRunning(torMounted);
+    drawBayFace({
+      startBay: payloadBays,
+      spanU: 1,
+      fillColor: isGb ? 0x164e63 : 0x1e4d46,
+      accentColor: !running
+        ? PALETTE.danger
+        : isGb
+          ? 0x22d3ee
+          : PALETTE.networkBright,
+      styleKind: 'tor',
+      unit: torMounted,
+    });
+  } else if (torPending) {
+    drawBayFace({
+      startBay: payloadBays,
+      spanU: 1,
+      fillColor: PALETTE.network,
+      accentColor: PALETTE.networkBright,
+      alpha: 0.34,
+      styleKind: 'pending',
+    });
+  }
+
+  // B. Render Lower 4U Payload Bays (bottom to top: 2U Rack UPS first at bottom, then 2U Ent, then 1U servers)
+  const orderedPayload = [...payloadMounted].sort((a, b) => {
+    const rank = (u: HardwareInstance): number => {
+      if (u.category === 'power') return 0; // Heavy 2U battery UPS always sits at rack bottom
+      if (u.hardwareId === 'hw_rack_2u_ent') return 1;
+      return 2;
+    };
+    return rank(a) - rank(b);
+  });
+
+  let bayCursor = 0;
+  for (const unit of orderedPayload) {
     const spec = HARDWARE_BY_ID[unit.hardwareId];
     const spanU = Math.max(1, spec.rackUnits);
-    const is2u = unit.hardwareId === 'hw_rack_2u_ent';
-    const isNetwork = unit.category === 'network';
+    if (bayCursor + spanU > payloadBays) break;
     const isUps = unit.category === 'power';
+    const is2uEnt = unit.hardwareId === 'hw_rack_2u_ent';
     const running = isUnitRunning(unit);
 
-    const fillColor = is2u
-      ? 0x3b4d6b
-      : isNetwork
-        ? 0x1e4d46
-        : isUps
-          ? 0x5c3d12
-          : 0x334155;
+    const fillColor = isUps ? 0x422a0d : is2uEnt ? 0x3b4d6b : 0x334155;
     const accentColor =
       unit.status === 'OFFLINE_BROKEN' || unit.status === 'DISK_FULL'
         ? PALETTE.danger
         : !running
           ? 0x64748b
-          : is2u
-            ? PALETTE.gold
-            : isNetwork
-              ? PALETTE.networkBright
-              : isUps
-                ? PALETTE.powerBright
-                : PALETTE.computeBright;
+          : isUps
+            ? PALETTE.powerBright
+            : is2uEnt
+              ? PALETTE.gold
+              : PALETTE.computeBright;
 
     drawBayFace({
       startBay: bayCursor,
       spanU,
       fillColor,
       accentColor,
-      isEnterprise2u: is2u,
+      styleKind: isUps ? 'ups2u' : is2uEnt ? 'ent2u' : 'srv1u',
       unit,
     });
     bayCursor += spanU;
   }
 
-  // Pending deliveries reserved in this rack render as translucent holographic bays
-  for (const delivery of pendingDeliveries) {
+  // Pending lower-4U deliveries render as translucent holographic bays
+  for (const delivery of payloadPending) {
     const spec = HARDWARE_BY_ID[delivery.hardwareId];
     const spanU = Math.max(1, spec.rackUnits);
+    if (bayCursor + spanU > payloadBays) break;
+    const isUps = spec.category === 'power';
     drawBayFace({
       startBay: bayCursor,
       spanU,
-      fillColor: PALETTE.compute,
-      accentColor: PALETTE.computeBright,
+      fillColor: isUps ? PALETTE.power : PALETTE.compute,
+      accentColor: isUps ? PALETTE.powerBright : PALETTE.computeBright,
       alpha: 0.28,
-      isPending: true,
+      styleKind: 'pending',
     });
     bayCursor += spanU;
   }
 
   // Aggregate compute stats for the cabinet
-  const computeMounted = mountedUnits.filter((u) => u.category === 'compute');
   const anyOperational = mountedUnits.some((u) => isUnitRunning(u));
   const avgLoad =
     computeMounted.length > 0
@@ -1776,17 +1966,24 @@ export function buildIsoRackCabinet4uSprite(params: {
       : 0;
   const totalServedRps = computeMounted.reduce((sum, u) => sum + u.servedRps, 0);
 
-  // Floating pill badge showing rack index and occupied U (e.g. "R1 · 2/4U")
+  // Floating pill badge above cabinet (e.g. "R1 · 2/5U" or "R2 · SIN ToR")
   const pillBorder = hasIncident
     ? PALETTE.danger
-    : rack.freeU === 0
+    : missingOperationalTor
       ? PALETTE.power
-      : hasEnterprise
-        ? PALETTE.gold
-        : PALETTE.compute;
+      : rack.freeU === 0
+        ? PALETTE.power
+        : hasEnterprise
+          ? PALETTE.gold
+          : PALETTE.compute;
   const rackBadge = createPillBadge({
-    text: `R${rackNumber} · ${rack.usedU}/${rack.totalU}U`,
-    style: hasIncident ? styles.pillDangerMono : styles.pillMono,
+    text: missingOperationalTor
+      ? `R${rackNumber} · SIN ToR`
+      : `R${rackNumber} · ${rack.usedU}/${rack.totalU}U`,
+    style:
+      hasIncident || missingOperationalTor
+        ? styles.pillDangerMono
+        : styles.pillMono,
     borderColor: pillBorder,
     padX: 6,
     padY: 2,
@@ -1794,12 +1991,18 @@ export function buildIsoRackCabinet4uSprite(params: {
   rackBadge.position.set(0, -height - 17);
   visualRoot.addChild(rackBadge);
 
-  // Compact RPS pill below cabinet when serving compute traffic
+  // Compact RPS pill below cabinet when servers are mounted
   if (computeMounted.length > 0) {
     const rpsPill = createPillBadge({
-      text: `${Math.round(totalServedRps)} RPS`,
-      style: styles.pillMono,
-      borderColor: hasEnterprise ? PALETTE.gold : PALETTE.compute,
+      text: missingOperationalTor
+        ? '0 RPS · SIN ToR'
+        : `${Math.round(totalServedRps)} RPS`,
+      style: missingOperationalTor ? styles.pillDangerMono : styles.pillMono,
+      borderColor: missingOperationalTor
+        ? PALETTE.power
+        : hasEnterprise
+          ? PALETTE.gold
+          : PALETTE.compute,
       padX: 5,
       padY: 1.5,
     });
@@ -1822,7 +2025,7 @@ export function buildIsoRackCabinet4uSprite(params: {
   }
 
   return {
-    kind: 'rackCabinet4u',
+    kind: 'rackCabinet5u',
     entityKey: `rack_cab_${rack.id}`,
     hardwareInstanceId: primaryHardwareId,
     rackCabinetId: rack.id,
@@ -1837,7 +2040,7 @@ export function buildIsoRackCabinet4uSprite(params: {
       w: (halfW + 6) * 2,
       h: height + halfH + 46,
     },
-    packetAnchor: { x: pos.x, y: pos.y - height * 0.55 },
+    packetAnchor: { x: pos.x, y: pos.y - height * 0.58 },
     fxOrigin: { x: pos.x, y: pos.y - height - 8 },
     isOperational: anyOperational,
     loadRatio: avgLoad,
