@@ -424,4 +424,125 @@ describe('Hardware purchase, 4U rack cabinets, delivery, installation & decommis
     expect(state.racks[0].usedU).toBe(1);
     expect(state.racks[0].freeU).toBe(3);
   });
+
+  it('completes full flow: buy empty 4U cabinet -> buy 1U server -> buy 2U server and increases totalPowerWatts & energyCostPerTick', () => {
+    let state = createInitialState({ initialBudget: 15000 });
+    // Unlock enterprise 2U server tech so we can verify the full 1U + 2U flow in the new 4U cabinet
+    state = {
+      ...state,
+      research: {
+        ...state.research,
+        completedTechIds: [
+          'tech_cable_management',
+          'tech_gigabit_networking',
+          'tech_ups_surge_protection',
+          'tech_enterprise_hardware',
+        ],
+      },
+    };
+
+    const initialPowerW = state.totalPowerWatts;
+    const initialEnergyCost = state.energyCostPerTick;
+
+    // 1. Buy an empty 4U Rack Cabinet
+    state = applyAction(state, {
+      type: 'BUY_RACK_CABINET',
+      cabinetId: 'hw_rack_cabinet_4u',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.length).toBe(2);
+    const newRack = state.racks[1];
+    expect(newRack.totalU).toBe(4);
+    expect(newRack.usedU).toBe(0);
+    expect(newRack.freeU).toBe(4);
+    expect(state.totalPowerWatts).toBeGreaterThan(initialPowerW);
+    expect(state.energyCostPerTick).toBeGreaterThan(initialEnergyCost);
+
+    const powerAfterCabinetW = state.totalPowerWatts;
+    const energyAfterCabinet = state.energyCostPerTick;
+
+    // 2. Buy a 1U server directly into the new 4U rack, deliver & install it
+    state = applyAction(state, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_1u',
+      rackId: newRack.id,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.find((r) => r.id === newRack.id)?.usedU).toBe(1);
+    expect(state.racks.find((r) => r.id === newRack.id)?.freeU).toBe(3);
+
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_1u.deliveryTicks; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    const server1u = state.hardware.find(
+      (h) =>
+        h.rackId === newRack.id &&
+        h.hardwareId === 'hw_rack_1u' &&
+        h.status === 'AWAITING_INSTALL',
+    );
+    expect(server1u).toBeDefined();
+
+    state = applyAction(state, {
+      type: 'INSTALL_HARDWARE',
+      instanceId: server1u!.id,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_1u.installTicks + 1; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    expect(state.hardware.find((h) => h.id === server1u!.id)?.status).toBe(
+      'ONLINE',
+    );
+    expect(state.totalPowerWatts).toBeGreaterThan(powerAfterCabinetW);
+    expect(state.energyCostPerTick).toBeGreaterThan(energyAfterCabinet);
+    expect(state.totalPowerWatts).toBe(state.room.currentPowerWatts);
+    expect(state.energyCostPerTick).toBeCloseTo(
+      state.economy.energyCostPerTick,
+      6,
+    );
+
+    const powerAfter1uW = state.totalPowerWatts;
+    const energyAfter1u = state.energyCostPerTick;
+
+    // 3. Buy a 2U Enterprise server directly into the same 4U rack (1U + 2U = 3U / 4U), deliver & install it
+    state = applyAction(state, {
+      type: 'BUY_SERVER',
+      hardwareId: 'hw_rack_2u_ent',
+      rackId: newRack.id,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.racks.find((r) => r.id === newRack.id)?.usedU).toBe(3);
+    expect(state.racks.find((r) => r.id === newRack.id)?.freeU).toBe(1);
+
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_2u_ent.deliveryTicks; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    const server2u = state.hardware.find(
+      (h) =>
+        h.rackId === newRack.id &&
+        h.hardwareId === 'hw_rack_2u_ent' &&
+        h.status === 'AWAITING_INSTALL',
+    );
+    expect(server2u).toBeDefined();
+
+    state = applyAction(state, {
+      type: 'INSTALL_HARDWARE',
+      instanceId: server2u!.id,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    for (let i = 0; i < HARDWARE_BY_ID.hw_rack_2u_ent.installTicks + 1; i++) {
+      state = stepTick(state, QUIET_RNG);
+    }
+    expect(state.hardware.find((h) => h.id === server2u!.id)?.status).toBe(
+      'ONLINE',
+    );
+    expect(state.totalPowerWatts).toBeGreaterThan(powerAfter1uW);
+    expect(state.energyCostPerTick).toBeGreaterThan(energyAfter1u);
+    expect(state.totalPowerWatts).toBe(state.room.currentPowerWatts);
+    expect(state.energyCostPerTick).toBeCloseTo(
+      state.economy.energyCostPerTick,
+      6,
+    );
+    expect(state.maxPowerWatts).toBe(state.room.maxPowerWatts);
+  });
 });

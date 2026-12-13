@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  ECONOMY_CONFIG,
   ERA1_HARDWARE,
   ERA1_RACK_CABINETS,
+  ERA1_TECH_TREE,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   POWER_CONFIG,
@@ -13,6 +15,7 @@ import type {
   GameAction,
   GameState,
   HardwareInstance,
+  PendingDelivery,
   SimulationSpeed,
 } from '../engine/index.ts';
 import './hud.css';
@@ -21,13 +24,14 @@ interface HudOverlayProps {
   readonly gameState: GameState;
   readonly selectedHardwareId: string | null;
   readonly selectedRackId: string | null;
+  readonly rackInspectNonce?: number;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onDispatch: (action: GameAction) => void;
   readonly onReset: () => void;
 }
 
-type DrawerTab = 'node' | 'shop' | 'logs' | null;
+type DrawerTab = 'node' | 'shop' | 'tech' | 'logs' | null;
 
 const SPEED_OPTIONS: readonly { readonly speed: SimulationSpeed; readonly label: string }[] = [
   { speed: 0, label: '||' },
@@ -35,6 +39,73 @@ const SPEED_OPTIONS: readonly { readonly speed: SimulationSpeed; readonly label:
   { speed: 2, label: '2x' },
   { speed: 4, label: '4x' },
 ];
+
+interface RackBayVisual {
+  readonly key: string;
+  readonly label: string;
+  readonly spanU: number;
+  readonly kind: '1u' | '2u' | 'infra' | 'pending' | 'empty';
+}
+
+function buildRackBayVisuals(
+  totalU: number,
+  units: readonly HardwareInstance[],
+  pending: readonly PendingDelivery[],
+): readonly RackBayVisual[] {
+  const bays: RackBayVisual[] = [];
+  let used = 0;
+
+  const orderedUnits = [...units].sort((a, b) => {
+    const aScore = a.category === 'compute' ? 0 : 1;
+    const bScore = b.category === 'compute' ? 0 : 1;
+    return aScore - bScore;
+  });
+
+  for (const unit of orderedUnits) {
+    const spec = HARDWARE_BY_ID[unit.hardwareId];
+    const spanU = Math.max(1, Math.min(spec.rackUnits, totalU - used));
+    if (used >= totalU) break;
+    bays.push({
+      key: unit.id,
+      label:
+        spec.category === 'compute'
+          ? `[${spec.rackUnits}U] ${unit.hostname}`
+          : `[${spec.rackUnits}U] ${spec.category === 'network' ? 'Switch' : 'SAI'}`,
+      spanU,
+      kind:
+        spec.category !== 'compute'
+          ? 'infra'
+          : spec.rackUnits >= 2
+            ? '2u'
+            : '1u',
+    });
+    used += spanU;
+  }
+
+  for (const delivery of pending) {
+    const spec = HARDWARE_BY_ID[delivery.hardwareId];
+    const spanU = Math.max(1, Math.min(spec.rackUnits, totalU - used));
+    if (used >= totalU) break;
+    bays.push({
+      key: delivery.id,
+      label: `[${spec.rackUnits}U] En ruta (${delivery.remainingTicks}t)`,
+      spanU,
+      kind: 'pending',
+    });
+    used += spanU;
+  }
+
+  for (let i = used; i < totalU; i++) {
+    bays.push({
+      key: `empty_${i}`,
+      label: '[Vacío]',
+      spanU: 1,
+      kind: 'empty',
+    });
+  }
+
+  return bays;
+}
 
 function estimateUnitDisplayWatts(unit: HardwareInstance): number {
   if (
@@ -62,12 +133,20 @@ export function HudOverlay({
   gameState,
   selectedHardwareId,
   selectedRackId,
+  rackInspectNonce = 0,
   onSelectHardware,
   onSelectRack,
   onDispatch,
   onReset,
 }: HudOverlayProps) {
   const [openTab, setOpenTab] = useState<DrawerTab>(null);
+
+  // Automatically open the Rack Inspector when the user taps a 4U cabinet on the canvas
+  useEffect(() => {
+    if (rackInspectNonce > 0 && selectedRackId !== null) {
+      setOpenTab('node');
+    }
+  }, [rackInspectNonce, selectedRackId]);
 
   const selectedRack =
     selectedRackId !== null
@@ -96,10 +175,17 @@ export function HudOverlay({
         : 'hud-val-ok';
 
   const powerLoadRatio = gameState.room.powerLoadRatio;
-  const powerClass =
+  const powerPct = Math.max(0, Math.min(100, Math.round(powerLoadRatio * 100)));
+  const powerState: 'ok' | 'warn' | 'err' =
     powerLoadRatio > POWER_CONFIG.overloadThresholdRatio
-      ? 'hud-val-err'
+      ? 'err'
       : powerLoadRatio >= POWER_CONFIG.warningLoadRatio
+        ? 'warn'
+        : 'ok';
+  const powerClass =
+    powerState === 'err'
+      ? 'hud-val-err'
+      : powerState === 'warn'
         ? 'hud-val-warn'
         : 'hud-val-ok';
 
@@ -118,15 +204,16 @@ export function HudOverlay({
     setOpenTab((current) => (current === tab ? null : tab));
   };
 
-  // Shop catalog partitioned into Armarios (4U), Servidores (1U/2U), and Infraestructura (AC/Red/SAI)
-  const serverShopItems = ERA1_HARDWARE.filter(
-    (item) => item.category === 'compute',
-  );
+  // Shop catalog dynamically driven from src/data/ (Armarios 4U, Servidores 1U/2U, Infraestructura)
+  const serverShopItems = [...ERA1_HARDWARE]
+    .filter((item) => item.category === 'compute')
+    .sort((a, b) => {
+      const aRank = a.mountType === 'rack' ? a.rackUnits : 99;
+      const bRank = b.mountType === 'rack' ? b.rackUnits : 99;
+      return aRank - bRank;
+    });
   const infraShopItems = ERA1_HARDWARE.filter(
-    (item) =>
-      item.category !== 'compute' &&
-      (item.requiredTechId === null ||
-        gameState.research.completedTechIds.includes(item.requiredTechId)),
+    (item) => item.category !== 'compute',
   );
 
   const maxFreeUInAnyRack = gameState.racks.reduce(
@@ -136,7 +223,7 @@ export function HudOverlay({
 
   const recentLogs = gameState.logs.slice(-14).reverse();
 
-  // Compute live rack power & mounted list when a 4U cabinet is selected
+  // Compute live rack power, mounted units, and visual 4U bays when a 4U cabinet is selected
   const selectedRackUnits = selectedRack
     ? gameState.hardware.filter((u) => u.rackId === selectedRack.id)
     : [];
@@ -152,6 +239,19 @@ export function HudOverlay({
         0,
       )
     : 0;
+  const selectedRackBays = selectedRack
+    ? buildRackBayVisuals(
+        selectedRack.totalU,
+        selectedRackUnits,
+        selectedRackPending,
+      )
+    : [];
+
+  const server1uSpec = HARDWARE_BY_ID.hw_rack_1u;
+  const server2uSpec = HARDWARE_BY_ID.hw_rack_2u_ent;
+  const is2uUnlocked =
+    server2uSpec.requiredTechId === null ||
+    gameState.research.completedTechIds.includes(server2uSpec.requiredTechId);
 
   return (
     <div className="hud-root" aria-label="HUD de telemetría y controles">
@@ -162,17 +262,39 @@ export function HudOverlay({
               Era 1 · T:{String(gameState.tick).padStart(4, '0')}
             </span>
 
-            <span className="hud-pill">
+            <span className="hud-pill" aria-label="Presupuesto y balance neto por tick">
               <span className="hud-pill-label">$</span>
               <span className={`hud-pill-value ${moneyClass}`}>
                 {Math.round(gameState.money).toLocaleString('en-US')}
               </span>
+              <span
+                className={`hud-net-delta ${netDelta >= 0 ? 'hud-val-ok' : 'hud-val-warn'}`}
+              >
+                {netDelta >= 0 ? '+' : ''}
+                {netDelta.toFixed(1)}/t
+              </span>
             </span>
 
-            <span className="hud-pill" aria-label="Consumo eléctrico y coste por tick">
+            <span
+              className={`hud-pill hud-pill-power ${
+                powerState === 'err'
+                  ? 'hud-pill-power-err'
+                  : powerState === 'warn'
+                    ? 'hud-pill-power-warn'
+                    : ''
+              }`}
+              aria-label="Consumo eléctrico actual, límite en vatios y coste por tick"
+            >
               <span className="hud-pill-label">⚡</span>
               <span className={`hud-pill-value ${powerClass}`}>
-                {Math.round(gameState.totalPowerWatts)}W
+                {Math.round(gameState.totalPowerWatts)}W /{' '}
+                {Math.round(gameState.maxPowerWatts)}W
+              </span>
+              <span className="hud-power-bar" aria-hidden="true">
+                <span
+                  className={`hud-power-fill hud-power-fill-${powerState}`}
+                  style={{ width: `${powerPct}%` }}
+                />
               </span>
               <span className="hud-pill-label">
                 -${gameState.energyCostPerTick.toFixed(2)}/t
@@ -302,7 +424,9 @@ export function HudOverlay({
                     : 'Inspector de Hardware'
                   : openTab === 'shop'
                     ? `Tienda Era 1 (${gameState.room.usedRackUnits}/${gameState.room.maxRackUnits}U · ⚡ ${Math.round(gameState.totalPowerWatts)}/${gameState.maxPowerWatts}W)`
-                    : 'Consola Syslog'}
+                    : openTab === 'tech'
+                      ? `I+D Era 1 (${gameState.research.completedTechIds.length}/${ERA1_TECH_TREE.length})`
+                      : 'Consola Syslog'}
               </h2>
               <button
                 type="button"
@@ -325,22 +449,90 @@ export function HudOverlay({
                       Libres: {selectedRack.freeU}U · Consumo del armario: ⚡{' '}
                       {Math.round(selectedRackWatts)}W (PDU 25W + equipos)
                     </span>
+                    <div
+                      className="hud-bay-grid"
+                      aria-label={`Bahías del armario: ${selectedRack.usedU} de ${selectedRack.totalU}U ocupados`}
+                    >
+                      {selectedRackBays.map((bay) => (
+                        <span
+                          key={bay.key}
+                          className={`hud-bay-slot ${
+                            bay.kind === '2u'
+                              ? 'hud-bay-slot-2u'
+                              : bay.kind === '1u'
+                                ? 'hud-bay-slot-1u'
+                                : bay.kind === 'infra'
+                                  ? 'hud-bay-slot-infra'
+                                  : bay.kind === 'pending'
+                                    ? 'hud-bay-slot-pending'
+                                    : 'hud-bay-slot-empty'
+                          }`}
+                        >
+                          {bay.label}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="hud-quick-mount-row">
+                      <button
+                        type="button"
+                        className="hud-btn hud-btn-active"
+                        disabled={
+                          selectedRack.freeU < server1uSpec.rackUnits ||
+                          gameState.money < server1uSpec.purchaseCost
+                        }
+                        onClick={() =>
+                          onDispatch({
+                            type: 'BUY_SERVER',
+                            hardwareId: 'hw_rack_1u',
+                            rackId: selectedRack.id,
+                          })
+                        }
+                      >
+                        {selectedRack.freeU < server1uSpec.rackUnits
+                          ? 'Sin hueco 1U'
+                          : `+ Montar 1U ($${server1uSpec.purchaseCost})`}
+                      </button>
+
+                      {is2uUnlocked ? (
+                        <button
+                          type="button"
+                          className="hud-btn hud-btn-active"
+                          disabled={
+                            selectedRack.freeU < server2uSpec.rackUnits ||
+                            gameState.money < server2uSpec.purchaseCost
+                          }
+                          onClick={() =>
+                            onDispatch({
+                              type: 'BUY_SERVER',
+                              hardwareId: 'hw_rack_2u_ent',
+                              rackId: selectedRack.id,
+                            })
+                          }
+                        >
+                          {selectedRack.freeU < server2uSpec.rackUnits
+                            ? 'Requiere 2U libres'
+                            : `+ Montar 2U ($${server2uSpec.purchaseCost})`}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hud-btn"
+                          onClick={() => setOpenTab('tech')}
+                        >
+                          Desbloquear 2U (I+D)
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    className="hud-btn hud-btn-active"
-                    onClick={() => setOpenTab('shop')}
-                  >
-                    + Montar equipo
-                  </button>
                 </div>
 
                 {selectedRackUnits.length === 0 &&
                 selectedRackPending.length === 0 ? (
                   <div className="hud-card">
                     <span className="hud-card-sub">
-                      Armario vacío ({selectedRack.totalU}U disponibles). Abre
-                      la Tienda para montar servidores 1U o 2U.
+                      Armario vacío ({selectedRack.totalU}U disponibles). Usa
+                      los botones rápidos de arriba para montar servidores 1U o
+                      2U directamente en este armario.
                     </span>
                   </div>
                 ) : null}
@@ -348,9 +540,15 @@ export function HudOverlay({
                 {selectedRackUnits.map((unit) => {
                   const spec = HARDWARE_BY_ID[unit.hardwareId];
                   const unitWatts = estimateUnitDisplayWatts(unit);
+                  const refund = Math.round(
+                    spec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
+                  );
                   const hasIncident = gameState.activeIncidents.some(
                     (inc) => inc.targetHardwareId === unit.id,
                   );
+                  const isBusyOnUnit =
+                    gameState.engineer.activeTask?.targetHardwareId ===
+                      unit.id || unit.status === 'INSTALLING';
                   return (
                     <div key={unit.id} className="hud-card">
                       <div className="hud-card-meta">
@@ -421,6 +619,19 @@ export function HudOverlay({
                           }}
                         >
                           Detalles
+                        </button>
+                        <button
+                          type="button"
+                          className="hud-btn hud-btn-danger"
+                          disabled={isBusyOnUnit}
+                          onClick={() =>
+                            onDispatch({
+                              type: 'SELL_HARDWARE',
+                              instanceId: unit.id,
+                            })
+                          }
+                        >
+                          Retirar (+${refund})
                         </button>
                       </div>
                     </div>
@@ -593,6 +804,28 @@ export function HudOverlay({
                         ? 'Encender'
                         : 'Apagar'}
                     </button>
+                    <button
+                      type="button"
+                      className="hud-btn hud-btn-danger"
+                      disabled={
+                        gameState.engineer.activeTask?.targetHardwareId ===
+                          selectedUnit.id ||
+                        selectedUnit.status === 'INSTALLING'
+                      }
+                      onClick={() =>
+                        onDispatch({
+                          type: 'SELL_HARDWARE',
+                          instanceId: selectedUnit.id,
+                        })
+                      }
+                    >
+                      Retirar (+$
+                      {Math.round(
+                        HARDWARE_BY_ID[selectedUnit.hardwareId].purchaseCost *
+                          ECONOMY_CONFIG.salvageRefundRate,
+                      )}
+                      )
+                    </button>
                   </div>
                 </div>
 
@@ -648,8 +881,8 @@ export function HudOverlay({
                           </span>
                         </div>
                         <span className="hud-card-sub">
-                          Aloja servidores 1U/2U · Mant. $
-                          {cabinet.maintenanceCostPerTick.toFixed(2)}/t
+                          Armario vacío de suelo para montar servidores 1U/2U ·
+                          Mant. ${cabinet.maintenanceCostPerTick.toFixed(2)}/t
                         </span>
                       </div>
                       <button
@@ -665,7 +898,7 @@ export function HudOverlay({
                       >
                         {atMaxCabinets
                           ? 'Sala llena'
-                          : `Comprar $${cabinet.purchaseCost}`}
+                          : `Comprar Armario 4U ($${cabinet.purchaseCost})`}
                       </button>
                     </div>
                   );
@@ -716,36 +949,45 @@ export function HudOverlay({
                           ) : null}
                         </div>
                         <span className="hud-card-sub">
-                          ${item.purchaseCost} · Entrega {item.deliveryTicks}t ·
-                          Mant. ${item.maintenanceCostPerTick.toFixed(2)}/t
+                          Coste ${item.purchaseCost} · Entrega{' '}
+                          {item.deliveryTicks}t · Mant. $
+                          {item.maintenanceCostPerTick.toFixed(2)}/t
                         </span>
                         {!isUnlocked && item.requiredTechId ? (
                           <span className="hud-badge hud-badge-warn">
-                            Requiere tech: {TECH_BY_ID[item.requiredTechId].name}
+                            Requiere I+D: {TECH_BY_ID[item.requiredTechId].name}
                           </span>
                         ) : needsRackSpace ? (
                           <span className="hud-badge hud-badge-warn">
-                            Necesitas hueco en un Armario 4U
+                            Sin huecos U: compra un Armario 4U
                           </span>
                         ) : null}
                       </div>
-                      <button
-                        type="button"
-                        className="hud-btn hud-btn-active"
-                        disabled={!isUnlocked || !canAfford || needsRackSpace}
-                        onClick={() =>
-                          onDispatch({
-                            type: 'BUY_SERVER',
-                            hardwareId: item.id,
-                          })
-                        }
-                      >
-                        {!isUnlocked
-                          ? 'Bloqueado'
-                          : needsRackSpace
-                            ? 'Sin hueco U'
-                            : `Pedir $${item.purchaseCost}`}
-                      </button>
+                      {!isUnlocked ? (
+                        <button
+                          type="button"
+                          className="hud-btn"
+                          onClick={() => setOpenTab('tech')}
+                        >
+                          Ir a I+D
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hud-btn hud-btn-active"
+                          disabled={!canAfford || needsRackSpace}
+                          onClick={() =>
+                            onDispatch({
+                              type: 'BUY_SERVER',
+                              hardwareId: item.id,
+                            })
+                          }
+                        >
+                          {needsRackSpace
+                            ? 'Sin huecos U: compra un Armario 4U'
+                            : `Comprar ${sizeLabel} ($${item.purchaseCost})`}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -754,10 +996,24 @@ export function HudOverlay({
                   Infraestructura (A/C · Red · SAI)
                 </h3>
                 {infraShopItems.map((item) => {
+                  const isUnlocked =
+                    item.requiredTechId === null ||
+                    gameState.research.completedTechIds.includes(
+                      item.requiredTechId,
+                    );
                   const canAfford = gameState.money >= item.purchaseCost;
                   const needsRackSpace =
                     item.mountType === 'rack' &&
                     maxFreeUInAnyRack < item.rackUnits;
+                  const coolingAtCap =
+                    item.specs.kind === 'cooling' &&
+                    gameState.hardware.filter((u) => u.hardwareId === item.id)
+                      .length +
+                      gameState.pendingDeliveries.filter(
+                        (d) => d.hardwareId === item.id,
+                      ).length >=
+                      item.specs.maxUnitsInRoom;
+
                   return (
                     <div key={item.id} className="hud-card">
                       <div className="hud-card-meta">
@@ -769,33 +1025,53 @@ export function HudOverlay({
                               : `${item.rackUnits}U`}
                           </span>
                           <span className="hud-badge">
-                            ⚡ {item.powerDrawWatts}W
+                            ⚡ {item.idlePowerDrawWatts}-{item.powerDrawWatts}W
                           </span>
                           <span className="hud-badge">
                             Entrega {item.deliveryTicks}t
                           </span>
                         </div>
-                        {needsRackSpace ? (
+                        {!isUnlocked && item.requiredTechId ? (
                           <span className="hud-badge hud-badge-warn">
-                            Necesitas hueco en un Armario 4U
+                            Requiere I+D: {TECH_BY_ID[item.requiredTechId].name}
+                          </span>
+                        ) : coolingAtCap ? (
+                          <span className="hud-badge hud-badge-warn">
+                            Límite de unidades murales alcanzado
+                          </span>
+                        ) : needsRackSpace ? (
+                          <span className="hud-badge hud-badge-warn">
+                            Sin huecos U: compra un Armario 4U
                           </span>
                         ) : null}
                       </div>
-                      <button
-                        type="button"
-                        className="hud-btn hud-btn-active"
-                        disabled={!canAfford || needsRackSpace}
-                        onClick={() =>
-                          onDispatch({
-                            type: 'BUY_HARDWARE',
-                            hardwareId: item.id,
-                          })
-                        }
-                      >
-                        {needsRackSpace
-                          ? 'Sin hueco U'
-                          : `Pedir $${item.purchaseCost}`}
-                      </button>
+                      {!isUnlocked ? (
+                        <button
+                          type="button"
+                          className="hud-btn"
+                          onClick={() => setOpenTab('tech')}
+                        >
+                          Ir a I+D
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hud-btn hud-btn-active"
+                          disabled={!canAfford || needsRackSpace || coolingAtCap}
+                          onClick={() =>
+                            onDispatch({
+                              type: 'BUY_HARDWARE',
+                              hardwareId: item.id,
+                            })
+                          }
+                        >
+                          {coolingAtCap
+                            ? 'Máx. pared'
+                            : needsRackSpace
+                              ? 'Sin huecos U: compra un Armario 4U'
+                              : `Pedir $${item.purchaseCost}`}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -804,6 +1080,87 @@ export function HudOverlay({
                   Ciclo de facturación: {SIMULATION_CONFIG.billingCycleTicks} ticks ·
                   Rep: {Math.round(gameState.sla.reputation)}/100
                 </div>
+              </div>
+            ) : null}
+
+            {openTab === 'tech' ? (
+              <div className="hud-list">
+                {gameState.research.activeResearch ? (
+                  <div className="hud-card">
+                    <div className="hud-card-meta">
+                      <span className="hud-card-title">
+                        Investigando:{' '}
+                        {TECH_BY_ID[gameState.research.activeResearch.techId].name}
+                      </span>
+                      <span className="hud-card-sub">
+                        Restan {gameState.research.activeResearch.remainingTicks}{' '}
+                        / {gameState.research.activeResearch.totalTicks} ticks
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+
+                {ERA1_TECH_TREE.map((tech) => {
+                  const completed =
+                    gameState.research.completedTechIds.includes(tech.id);
+                  const isResearching =
+                    gameState.research.activeResearch?.techId === tech.id;
+                  const prereqsMet = tech.prerequisites.every((req) =>
+                    gameState.research.completedTechIds.includes(req),
+                  );
+                  const canStart =
+                    !completed &&
+                    !isResearching &&
+                    gameState.research.activeResearch === null &&
+                    prereqsMet &&
+                    gameState.money >= tech.moneyCost;
+
+                  return (
+                    <div key={tech.id} className="hud-card">
+                      <div className="hud-card-meta">
+                        <span className="hud-card-title">{tech.name}</span>
+                        <div className="hud-badge-row">
+                          <span className="hud-badge">
+                            Tier {String(tech.tier)}
+                          </span>
+                          <span className="hud-badge">${tech.moneyCost}</span>
+                          <span className="hud-badge">{tech.researchTicks}t</span>
+                          {completed ? (
+                            <span className="hud-badge hud-badge-eff">
+                              Completado
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="hud-card-sub">{tech.description}</span>
+                        {!completed && !prereqsMet ? (
+                          <span className="hud-badge hud-badge-warn">
+                            Requiere:{' '}
+                            {tech.prerequisites
+                              .map((id) => TECH_BY_ID[id].name)
+                              .join(' + ')}
+                          </span>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        className={`hud-btn ${canStart ? 'hud-btn-active' : ''}`}
+                        disabled={!canStart}
+                        onClick={() =>
+                          onDispatch({
+                            type: 'START_RESEARCH',
+                            techId: tech.id,
+                          })
+                        }
+                      >
+                        {completed
+                          ? 'Listo'
+                          : isResearching
+                            ? `${gameState.research.activeResearch?.remainingTicks ?? 0}t`
+                            : `Investigar $${tech.moneyCost}`}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             ) : null}
 
@@ -834,6 +1191,15 @@ export function HudOverlay({
             onClick={() => toggleTab('shop')}
           >
             Tienda
+          </button>
+          <button
+            type="button"
+            className={`hud-btn hud-dock-btn ${openTab === 'tech' ? 'hud-btn-active' : ''}`}
+            onClick={() => toggleTab('tech')}
+          >
+            {gameState.research.activeResearch
+              ? `I+D (${gameState.research.activeResearch.remainingTicks}t)`
+              : 'I+D'}
           </button>
           <button
             type="button"
