@@ -1863,7 +1863,8 @@ export class ServerRoomScene {
       if (
         (handle.kind === 'tower' ||
           handle.kind === 'rack1u' ||
-          handle.kind === 'rack2u') &&
+          handle.kind === 'rack2u' ||
+          handle.kind === 'rackCabinet4u') &&
         handle.isOperational
       ) {
         const srvBase = isoToScreen(handle.gx, handle.gy);

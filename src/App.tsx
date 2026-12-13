@@ -19,6 +19,7 @@ export function App() {
   const [selectedRackId, setSelectedRackId] = useState<string | null>(
     () => gameState.racks[0]?.id ?? null,
   );
+  const [rackInspectNonce, setRackInspectNonce] = useState(0);
 
   useEffect(() => {
     if (gameState.status !== 'running' || gameState.speed <= 0) {
@@ -49,6 +50,13 @@ export function App() {
     );
   }, []);
 
+  const handleCanvasSelectRack = useCallback((rackId: string | null) => {
+    setSelectedRackId(rackId);
+    if (rackId !== null) {
+      setRackInspectNonce((prev) => prev + 1);
+    }
+  }, []);
+
   const handleReset = useCallback(() => {
     const fresh = createInitialState();
     setGameState(fresh);
@@ -72,13 +80,14 @@ export function App() {
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
         onSelectHardware={setSelectedHardwareId}
-        onSelectRack={setSelectedRackId}
+        onSelectRack={handleCanvasSelectRack}
         onSmartMaintain={handleSmartMaintain}
       />
       <HudOverlay
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
+        rackInspectNonce={rackInspectNonce}
         onSelectHardware={setSelectedHardwareId}
         onSelectRack={setSelectedRackId}
         onDispatch={handleDispatch}
