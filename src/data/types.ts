@@ -11,10 +11,12 @@ export type HardwareId =
   | 'hw_tower_recycled'
   | 'hw_rack_1u'
   | 'hw_rack_2u_ent'
+  | 'hw_firewall_edge'
   | 'hw_switch_basic'
   | 'hw_switch_gigabit'
   | 'hw_cooling_ac_basic'
-  | 'hw_ups_basic';
+  | 'hw_ups_basic'
+  | 'hw_ups_floor';
 
 export type IncidentId =
   | 'inc_disk_full_logs'
@@ -29,6 +31,7 @@ export type TechId =
   | 'tech_bash_logrotate'
   | 'tech_basic_monitoring'
   | 'tech_ups_surge_protection'
+  | 'tech_power_zone_ups'
   | 'tech_gigabit_networking'
   | 'tech_watchdog_daemon'
   | 'tech_enterprise_hardware'
@@ -36,6 +39,10 @@ export type TechId =
   | 'tech_hypervisor_type1';
 
 export type TechBranch = 'infra' | 'ops' | 'sre' | 'capstone';
+
+export type NetworkRole = 'perimeter' | 'tor';
+
+export type UpsPlacement = 'rack' | 'floor';
 
 export interface ComputeSpecs {
   readonly kind: 'compute';
@@ -49,10 +56,12 @@ export interface ComputeSpecs {
 
 export interface NetworkSpecs {
   readonly kind: 'network';
+  readonly networkRole: NetworkRole;
   readonly ports: number;
   readonly maxRps: number;
   readonly portSpeedMbps: number;
   readonly networkFaultMultiplier: number;
+  readonly maxUnitsInRoom?: number;
 }
 
 export interface CoolingSpecs {
@@ -63,9 +72,11 @@ export interface CoolingSpecs {
 
 export interface PowerSpecs {
   readonly kind: 'power';
+  readonly upsPlacement: UpsPlacement;
   readonly backupCapacityWatts: number;
   readonly backupDurationTicks: number;
   readonly psuFailureMultiplier: number;
+  readonly maxUnitsInRoom?: number;
 }
 
 export type HardwareSpecs =
@@ -74,16 +85,26 @@ export type HardwareSpecs =
   | CoolingSpecs
   | PowerSpecs;
 
-export type HardwareMountType = 'rack' | 'floor' | 'wall';
+export type HardwareMountType =
+  | 'rack_tor'
+  | 'rack'
+  | 'floor'
+  | 'wall'
+  | 'power_zone';
 
-export type RackCabinetId = 'hw_rack_cabinet_4u';
+export type RackCabinetId = 'hw_rack_cabinet_5u';
 
 export interface RackCabinetDefinition {
   readonly id: RackCabinetId;
   readonly era: EraId;
   readonly name: string;
   readonly description: string;
+  /** Total height of the cabinet in U (5U = 1U ToR + 4U payload). */
   readonly capacityU: number;
+  /** Reserved top slot exclusively for a 1U Top-of-Rack Switch. */
+  readonly torSlotU: number;
+  /** Lower usable bays for 1U/2U Servers or a 2U Rackmount UPS. */
+  readonly payloadCapacityU: number;
   readonly floorSlotCost: number;
   readonly maxCabinetsInRoom: number;
   readonly purchaseCost: number;
@@ -135,14 +156,24 @@ export interface InitialRackCabinetPlacement {
 export interface InitialRackSetup {
   readonly cabinets: readonly InitialRackCabinetPlacement[];
   readonly mountedHardware: readonly InitialHardwarePlacement[];
+  readonly floorHardware: readonly InitialHardwarePlacement[];
 }
 
 export interface RackArchitectureConfig {
   readonly defaultCabinetId: RackCabinetId;
   readonly cabinetCapacityU: number;
+  readonly torSlotCapacityU: number;
+  readonly payloadCapacityU: number;
   readonly initialCabinetsInstalled: number;
   readonly maxCabinetsEra1: number;
   readonly mountableCategories: readonly HardwareCategory[];
+}
+
+export interface PowerZoneConfig {
+  readonly upgradeTechId: TechId;
+  readonly unlockCost: number;
+  readonly maxFloorUpsUnits: number;
+  readonly floorUpsHardwareId: HardwareId;
 }
 
 export interface PowerGridConfig {

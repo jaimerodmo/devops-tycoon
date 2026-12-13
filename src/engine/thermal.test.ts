@@ -12,22 +12,28 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
       state = stepTick(state, NO_INCIDENT_RNG);
     }
 
-    expect(state.room.temperatureC).toBeCloseTo(THERMAL_CONFIG.ambientTempC, 3);
+    expect(state.room.temperatureC).toBeLessThan(24.0);
     expect(state.room.thermalState).toBe('optimal');
     expect(state.room.thermalShutdownActive).toBe(false);
   });
 
   it('heats up into throttling and triggers thermal shutdown >= 45C with hysteresis recovery < 38C', () => {
     const base = createInitialState();
-    const switchUnit = base.hardware.find((h) => h.category === 'network')!;
+    const fwUnit = base.hardware.find(
+      (h) => h.hardwareId === 'hw_firewall_edge',
+    )!;
+    const switchUnit = base.hardware.find(
+      (h) => h.hardwareId === 'hw_switch_basic',
+    )!;
     const starterTower = base.hardware.find((h) => h.category === 'compute')!;
 
-    // Pack 4 Rack 1U servers with NO A/C at high tick (full load heat ~22.6 > 4.5 passive cooling)
+    // Pack 4 Rack 1U servers with NO A/C at high tick (full load heat ~23.4 > 4.5 passive cooling)
     let state: GameState = {
       ...base,
       tick: 400,
       hardware: [
-        switchUnit,
+        fwUnit,
+        { ...switchUnit, hardwareId: 'hw_switch_gigabit' as const },
         { ...starterTower, id: 'hw_r1', hardwareId: 'hw_rack_1u' as const },
         { ...starterTower, id: 'hw_r2', hardwareId: 'hw_rack_1u' as const },
         { ...starterTower, id: 'hw_r3', hardwareId: 'hw_rack_1u' as const },

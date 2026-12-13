@@ -20,7 +20,7 @@ import {
   computeRoomResourceUsage,
   createHardwareInstance,
   createRackCabinetInstance,
-  findRackWithFreeSpace,
+  findRackForHardware,
   getBurnoutBand,
   getDerivedModifiers,
   getSlaBand,
@@ -91,7 +91,9 @@ function computeEra2Progress(params: {
 
 /**
  * Creates a fresh, JSON-serializable initial GameState for Era 1 (Bare Metal)
- * initialized strictly from src/data/ definitions (1x 4U Rack Cabinet + 1x 1U Server + 1x Switch).
+ * initialized strictly from src/data/ definitions:
+ * - 1x Perimeter Firewall / Edge Router (0U, CPD ingress)
+ * - 1x 5U Rack Cabinet (1U ToR + 4U payload) with 1x Switch ToR (1U) + 1x 1U Server (1U).
  */
 export function createInitialState(config?: EngineInitConfig): GameState {
   const seed = config?.seed ?? DEFAULT_RNG_SEED;
@@ -118,9 +120,9 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     const spec = HARDWARE_BY_ID[placement.hardwareId];
     for (let i = 0; i < placement.quantity; i++) {
       let assignedRackId: string | null = null;
-      if (spec.mountType === 'rack') {
+      if (spec.mountType === 'rack' || spec.mountType === 'rack_tor') {
         const synced = syncRacksUsage(racks, hardware, []);
-        const targetRack = findRackWithFreeSpace(synced, spec.rackUnits);
+        const targetRack = findRackForHardware(synced, placement.hardwareId);
         assignedRackId = targetRack?.id ?? null;
       }
       hardware.push(
@@ -131,6 +133,21 @@ export function createInitialState(config?: EngineInitConfig): GameState {
           0,
           'ONLINE',
           assignedRackId,
+        ),
+      );
+    }
+  }
+
+  for (const floorPlacement of ERA1_RACK_INITIAL_SETUP.floorHardware) {
+    for (let i = 0; i < floorPlacement.quantity; i++) {
+      hardware.push(
+        createHardwareInstance(
+          floorPlacement.hardwareId,
+          nextEntitySeq++,
+          0,
+          0,
+          'ONLINE',
+          null,
         ),
       );
     }
@@ -150,16 +167,25 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     initialBaseRps * initialSlaTrafficMultiplier,
   );
 
-  let switchCapacityRps = 0;
+  let perimeterCapacityRps = 0;
+  let totalTorCapacityRps = 0;
   let effectiveComputeRps = 0;
   for (const unit of hardware) {
     const spec = HARDWARE_BY_ID[unit.hardwareId];
     if (spec.specs.kind === 'network') {
-      switchCapacityRps = Math.max(switchCapacityRps, spec.specs.maxRps);
+      if (spec.specs.networkRole === 'perimeter') {
+        perimeterCapacityRps = Math.max(
+          perimeterCapacityRps,
+          spec.specs.maxRps,
+        );
+      } else if (spec.specs.networkRole === 'tor') {
+        totalTorCapacityRps += spec.specs.maxRps;
+      }
     } else if (spec.specs.kind === 'compute') {
       effectiveComputeRps += spec.specs.nominalRps;
     }
   }
+  const switchCapacityRps = Math.min(perimeterCapacityRps, totalTorCapacityRps);
 
   const incidentCooldowns: Record<IncidentId, number> = {
     inc_disk_full_logs: 0,
@@ -177,7 +203,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     0,
     'INFO',
     'system',
-    'Era 1 (Bare Metal) booted. Starter 4U rack, 1U server, and switch online.',
+    'Era 1 (Bare Metal) booted. Perimeter Firewall, 5U rack, ToR switch, and 1U server online.',
   );
 
   return {
@@ -219,6 +245,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       pendingPowerWatts: usage.pendingPowerWatts,
       powerLoadRatio: usage.powerLoadRatio,
       powerOverloadActive: usage.powerOverloadActive,
+      powerZoneUnlocked: modifiers.powerZoneUnlocked,
       temperatureC: THERMAL_CONFIG.ambientTempC,
       thermalState: thermalBand.id,
       thermalShutdownActive: false,
@@ -231,6 +258,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       baseRps: initialBaseRps,
       slaTrafficMultiplier: initialSlaTrafficMultiplier,
       incomingRps: initialIncomingRps,
+      perimeterCapacityRps,
       switchCapacityRps,
       routedRps: Math.min(initialIncomingRps, switchCapacityRps),
       networkDroppedRps: Math.max(0, initialIncomingRps - switchCapacityRps),
@@ -534,6 +562,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     pendingPowerWatts: roomUsage.pendingPowerWatts,
     powerLoadRatio: roomUsage.powerLoadRatio,
     powerOverloadActive: roomUsage.powerOverloadActive,
+    powerZoneUnlocked: room.powerZoneUnlocked || modifiers.powerZoneUnlocked,
   };
 
   // =========================================================================

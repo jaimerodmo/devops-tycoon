@@ -323,22 +323,23 @@ export function evaluateIncidentsStep(params: {
     }
   }
 
-  // 2c. inc_psu_burnout (stochastic with hardware failure multiplier, thermal wear & UPS mitigation)
+  // 2c. inc_psu_burnout (stochastic with hardware failure multiplier, thermal wear & Rack/Floor UPS mitigation)
   {
     const def = INCIDENTS_BY_ID.inc_psu_burnout;
     if (tick >= def.trigger.minTick && cooldowns.inc_psu_burnout <= 0) {
-      const onlineUps = hardware.find(
-        (unit) =>
-          unit.category === def.trigger.mitigatedByHardwareCategory &&
-          isHardwareOperational(unit.status),
-      );
       let upsMultiplier = 1.0;
-      if (onlineUps) {
-        const upsSpec = HARDWARE_BY_ID[onlineUps.hardwareId];
-        upsMultiplier =
-          upsSpec.specs.kind === 'power'
-            ? upsSpec.specs.psuFailureMultiplier
-            : (def.trigger.hardwareMitigationMultiplier ?? 1.0);
+      for (const unit of hardware) {
+        if (
+          unit.category === def.trigger.mitigatedByHardwareCategory &&
+          isHardwareOperational(unit.status)
+        ) {
+          const upsSpec = HARDWARE_BY_ID[unit.hardwareId];
+          const unitMult =
+            upsSpec.specs.kind === 'power'
+              ? upsSpec.specs.psuFailureMultiplier
+              : (def.trigger.hardwareMitigationMultiplier ?? 1.0);
+          upsMultiplier = Math.min(upsMultiplier, unitMult);
+        }
       }
 
       const wearMultiplier = def.trigger.scalesWithThermalWear
@@ -359,7 +360,8 @@ export function evaluateIncidentsStep(params: {
           def.trigger.baseProbPerTick *
             item.failureRateMultiplier *
             wearMultiplier *
-            upsMultiplier,
+            upsMultiplier *
+            modifiers.psuFailureMultiplier,
         );
         if (rng() < prob) {
           activeIncidents.push({
@@ -469,15 +471,25 @@ export function evaluateIncidentsStep(params: {
           ? (def.trigger.fatigueMultiplier ?? 1.0)
           : 1.0;
 
-      // Best online switch reduces network fault rate (e.g. Gigabit 0.65x)
-      let switchFaultMult = 1.0;
+      // Operational Perimeter Firewall filters network incidents globally; best ToR switch reduces link faults
+      let firewallFaultMult = 1.0;
+      let torFaultMult = 1.0;
+      const onlineTorSwitches: HardwareInstance[] = [];
       for (const sw of onlineSwitches) {
         const spec = HARDWARE_BY_ID[sw.hardwareId];
         if (spec.specs.kind === 'network') {
-          switchFaultMult = Math.min(
-            switchFaultMult,
-            spec.specs.networkFaultMultiplier,
-          );
+          if (spec.specs.networkRole === 'perimeter') {
+            firewallFaultMult = Math.min(
+              firewallFaultMult,
+              spec.specs.networkFaultMultiplier,
+            );
+          } else {
+            torFaultMult = Math.min(
+              torFaultMult,
+              spec.specs.networkFaultMultiplier,
+            );
+            onlineTorSwitches.push(sw);
+          }
         }
       }
 
@@ -486,14 +498,15 @@ export function evaluateIncidentsStep(params: {
         def.trigger.baseProbPerTick *
           fatigueMult *
           modifiers.networkCableProbMultiplier *
-          switchFaultMult,
+          firewallFaultMult *
+          torFaultMult,
       );
 
       if (rng() < prob) {
         const uplinkChance = def.effects.switchUplinkFailureChance ?? 0.15;
         let target: HardwareInstance | null = null;
         if (onlineSwitches.length > 0 && rng() < uplinkChance) {
-          target = onlineSwitches[0];
+          target = onlineTorSwitches[0] ?? onlineSwitches[0];
         } else if (onlineCompute.length > 0) {
           const idx = Math.min(
             onlineCompute.length - 1,

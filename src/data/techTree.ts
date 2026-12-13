@@ -98,15 +98,42 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     era: 1,
     tier: 2,
     branch: 'sre',
-    name: 'Protección Eléctrica y UPS',
+    name: 'Protección Eléctrica y Estabilización',
     description:
-      'Desbloquea el SAI / UPS Rack 2000VA en la tienda para filtrar picos de tensión y reducir en un 70% las fuentes quemadas.',
+      'Añade supresores de picos en la acometida general, reduciendo un 15% adicional la probabilidad de fuentes PSU quemadas en toda la sala.',
     prerequisites: ['tech_cable_management'],
     moneyCost: 500,
     researchTicks: 35,
-    unlocksHardwareIds: ['hw_ups_basic'],
+    unlocksHardwareIds: [],
     unlocksEraId: null,
-    modifiers: [],
+    modifiers: [
+      {
+        target: 'power.psuFailureMultiplier',
+        operation: 'multiply',
+        value: 0.85,
+      },
+    ],
+  },
+  {
+    id: 'tech_power_zone_ups',
+    era: 1,
+    tier: 2,
+    branch: 'sre',
+    name: 'Zona de Energía / SAI de Suelo',
+    description:
+      'Habilita la zona dedicada en el suelo del CPD para instalar SAIs de Suelo Centralizados (0U) sin ocupar espacio en los armarios.',
+    prerequisites: [],
+    moneyCost: 550,
+    researchTicks: 20,
+    unlocksHardwareIds: ['hw_ups_floor'],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'room.powerZoneUnlocked',
+        operation: 'set',
+        value: 1,
+      },
+    ],
   },
   {
     id: 'tech_gigabit_networking',
@@ -115,7 +142,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     branch: 'infra',
     name: 'Red Gigabit Gestionada',
     description:
-      'Desbloquea el Switch Gigabit Gestionado 24p (600 req/s) y mejora el Rate Limiting al reducir en 50% la penalización SLA en picos.',
+      'Desbloquea el Switch ToR Gigabit Gestionado 1U (600 req/s por armario) y mejora el Rate Limiting al reducir en 50% la penalización SLA en picos.',
     prerequisites: ['tech_cable_management'],
     moneyCost: 600,
     researchTicks: 40,

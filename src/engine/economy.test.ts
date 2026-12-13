@@ -147,11 +147,15 @@ describe('Economy, SLA billing cycles, speed/pause, defeat conditions, and deter
     const makeHealthyRoom = (multiplier: number): GameState => {
       const base = createInitialState({ initialBudget: 50000 });
       const tower = base.hardware.find((h) => h.category === 'compute')!;
-      const basicSwitch = base.hardware.find((h) => h.category === 'network')!;
+      const fw = base.hardware.find((h) => h.hardwareId === 'hw_firewall_edge')!;
+      const basicSwitch = base.hardware.find(
+        (h) => h.hardwareId === 'hw_switch_basic',
+      )!;
       return {
         ...base,
         tick: 240,
         hardware: [
+          fw,
           { ...basicSwitch, hardwareId: 'hw_switch_gigabit' as const },
           { ...tower, id: 'hw_c1', hardwareId: 'hw_rack_2u_ent' as const },
           { ...tower, id: 'hw_c2', hardwareId: 'hw_rack_2u_ent' as const },

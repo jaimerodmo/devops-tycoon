@@ -15,6 +15,7 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   POWER_CONFIG,
+  POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
@@ -141,10 +142,12 @@ function simulateEra1Progression(
     hw_tower_recycled: 0,
     hw_rack_1u: 0,
     hw_rack_2u_ent: 0,
+    hw_firewall_edge: 0,
     hw_switch_basic: 0,
     hw_switch_gigabit: 0,
     hw_cooling_ac_basic: 0,
     hw_ups_basic: 0,
+    hw_ups_floor: 0,
   };
   for (const placement of ERA1_INITIAL_INVENTORY) {
     inventory[placement.hardwareId] += placement.quantity;
@@ -753,7 +756,7 @@ describe('Era 1 Data Invariants & Sanity', () => {
   });
 
   it('validates the Era 1 tech tree is an acyclic DAG with bidirectional hardware unlocks', () => {
-    expect(ERA1_TECH_TREE.length).toBe(9);
+    expect(ERA1_TECH_TREE.length).toBe(10);
 
     // Check unique IDs, positive costs/ticks, and valid references
     const visiting = new Set<TechId>();
@@ -1198,17 +1201,22 @@ describe('Era 1 → Era 2 Progression Reachability Simulation', () => {
   });
 });
 
-describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
-  it('validates 4U rack cabinet capacity, mount types, and valid server packing combinations', () => {
+describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & Energy ROI', () => {
+  it('validates 5U rack cabinet structure (1U ToR + 4U payload), network roles, and valid packing combinations', () => {
     expect(ERA1_RACK_CABINETS.length).toBeGreaterThanOrEqual(1);
-    const cabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_4u;
+    const cabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_5u;
 
-    expect(cabinet.capacityU).toBe(4);
+    expect(cabinet.capacityU).toBe(5);
+    expect(cabinet.torSlotU).toBe(1);
+    expect(cabinet.payloadCapacityU).toBe(4);
+    expect(cabinet.torSlotU + cabinet.payloadCapacityU).toBe(cabinet.capacityU);
     expect(cabinet.nominalRps).toBe(0);
     expect(cabinet.floorSlotCost).toBe(1);
     expect(cabinet.maxCabinetsInRoom).toBe(
       RACK_ARCHITECTURE_CONFIG.maxCabinetsEra1,
     );
+    expect(RACK_ARCHITECTURE_CONFIG.torSlotCapacityU).toBe(1);
+    expect(RACK_ARCHITECTURE_CONFIG.payloadCapacityU).toBe(4);
     expect(cabinet.purchaseCost).toBeGreaterThan(0);
     expect(cabinet.maintenanceCostPerTick).toBeGreaterThan(0);
     expect(cabinet.idlePowerDrawWatts).toBeGreaterThan(0);
@@ -1218,20 +1226,70 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
 
     const srv1u = HARDWARE_BY_ID.hw_rack_1u;
     const srv2u = HARDWARE_BY_ID.hw_rack_2u_ent;
+    const upsRack = HARDWARE_BY_ID.hw_ups_basic;
+    const upsFloor = HARDWARE_BY_ID.hw_ups_floor;
+    const fwEdge = HARDWARE_BY_ID.hw_firewall_edge;
+    const torBasic = HARDWARE_BY_ID.hw_switch_basic;
+    const torGig = HARDWARE_BY_ID.hw_switch_gigabit;
+
+    // Network role differentiation: Perimeter Firewall (0U floor) vs ToR Switches (1U rack_tor)
+    expect(fwEdge.mountType).toBe('floor');
+    expect(fwEdge.rackUnits).toBe(0);
+    expect(getNetworkSpecs(fwEdge).networkRole).toBe('perimeter');
+
+    expect(torBasic.mountType).toBe('rack_tor');
+    expect(torBasic.rackUnits).toBe(cabinet.torSlotU);
+    expect(getNetworkSpecs(torBasic).networkRole).toBe('tor');
+
+    expect(torGig.mountType).toBe('rack_tor');
+    expect(torGig.rackUnits).toBe(cabinet.torSlotU);
+    expect(getNetworkSpecs(torGig).networkRole).toBe('tor');
+
+    // Payload & UPS progression specs
     expect(srv1u.mountType).toBe('rack');
     expect(srv1u.rackUnits).toBe(1);
     expect(srv2u.mountType).toBe('rack');
     expect(srv2u.rackUnits).toBe(2);
 
-    // Valid packing combinations inside a single 4U cabinet
-    expect(4 * srv1u.rackUnits).toBe(cabinet.capacityU);
-    expect(2 * srv2u.rackUnits).toBe(cabinet.capacityU);
-    expect(1 * srv2u.rackUnits + 2 * srv1u.rackUnits).toBe(cabinet.capacityU);
+    expect(upsRack.mountType).toBe('rack');
+    expect(upsRack.rackUnits).toBe(2);
+    expect(upsRack.requiredTechId).toBeNull();
+    expect(upsRack.specs.kind).toBe('power');
+    if (upsRack.specs.kind === 'power') {
+      expect(upsRack.specs.upsPlacement).toBe('rack');
+    }
 
-    // Total max Era 1 U capacity across cabinets covers at least initialRackUnits
-    expect(cabinet.capacityU * cabinet.maxCabinetsInRoom).toBeGreaterThanOrEqual(
-      SIMULATION_CONFIG.initialRackUnits,
+    expect(upsFloor.mountType).toBe('power_zone');
+    expect(upsFloor.rackUnits).toBe(0);
+    expect(upsFloor.requiredTechId).toBe(POWER_ZONE_CONFIG.upgradeTechId);
+    expect(upsFloor.specs.kind).toBe('power');
+    if (upsFloor.specs.kind === 'power') {
+      expect(upsFloor.specs.upsPlacement).toBe('floor');
+      expect(upsFloor.specs.maxUnitsInRoom).toBe(
+        POWER_ZONE_CONFIG.maxFloorUpsUnits,
+      );
+      expect(upsFloor.specs.psuFailureMultiplier).toBeLessThan(
+        upsRack.specs.kind === 'power' ? upsRack.specs.psuFailureMultiplier : 1,
+      );
+    }
+
+    // Valid packing combinations inside the 4U lower payload bays (+ 1U ToR = 5U total)
+    expect(torBasic.rackUnits + 4 * srv1u.rackUnits).toBe(cabinet.capacityU);
+    expect(torBasic.rackUnits + 2 * srv2u.rackUnits).toBe(cabinet.capacityU);
+    expect(torBasic.rackUnits + 1 * srv2u.rackUnits + 2 * srv1u.rackUnits).toBe(
+      cabinet.capacityU,
     );
+    expect(
+      torBasic.rackUnits + upsRack.rackUnits + 2 * srv1u.rackUnits,
+    ).toBe(cabinet.capacityU);
+    expect(
+      torBasic.rackUnits + upsRack.rackUnits + 1 * srv2u.rackUnits,
+    ).toBe(cabinet.capacityU);
+
+    // Total max Era 1 payload U capacity across cabinets covers at least initialRackUnits
+    expect(
+      cabinet.payloadCapacityU * cabinet.maxCabinetsInRoom,
+    ).toBeGreaterThanOrEqual(SIMULATION_CONFIG.initialRackUnits);
   });
 
   it('validates idle vs peak power draw across all hardware and CPD power grid limits', () => {
@@ -1264,9 +1322,15 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
       expect(ups.specs.backupCapacityWatts).toBeGreaterThanOrEqual(1500);
       expect(ups.specs.backupDurationTicks).toBeGreaterThanOrEqual(20);
     }
+    const floorUps = HARDWARE_BY_ID.hw_ups_floor;
+    expect(floorUps.specs.kind).toBe('power');
+    if (floorUps.specs.kind === 'power') {
+      expect(floorUps.specs.backupCapacityWatts).toBeGreaterThanOrEqual(3500);
+      expect(floorUps.specs.backupDurationTicks).toBeGreaterThanOrEqual(40);
+    }
   });
 
-  it('ensures ERA1_RACK_INITIAL_SETUP (1x 4U Cabinet + 1x 1U Server + 1x Switch) starts viable at tick 0', () => {
+  it('ensures ERA1_RACK_INITIAL_SETUP (1x Perimeter FW + 1x 5U Cabinet + 1x ToR + 1x 1U Server) starts viable at tick 0', () => {
     const totalCapacityU = ERA1_RACK_INITIAL_SETUP.cabinets.reduce(
       (sum, entry) =>
         sum + RACK_CABINETS_BY_ID[entry.cabinetId].capacityU * entry.quantity,
@@ -1277,12 +1341,16 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
         sum + HARDWARE_BY_ID[entry.hardwareId].rackUnits * entry.quantity,
       0,
     );
-    expect(totalCapacityU).toBe(4);
-    expect(usedU).toBeLessThan(totalCapacityU); // leaves room to expand before buying cabinet #2
+    expect(totalCapacityU).toBe(5);
+    expect(usedU).toBe(2); // 1U ToR + 1U Server -> 3U payload free!
+    expect(ERA1_RACK_INITIAL_SETUP.floorHardware).toEqual([
+      { hardwareId: 'hw_firewall_edge', quantity: 1 },
+    ]);
 
     const starterCompute = HARDWARE_BY_ID.hw_rack_1u;
     const starterSwitch = HARDWARE_BY_ID.hw_switch_basic;
-    const starterCabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_4u;
+    const starterFirewall = HARDWARE_BY_ID.hw_firewall_edge;
+    const starterCabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_5u;
     const starterRps = getComputeSpecs(starterCompute).nominalRps;
     const starterLoad = ERA1_TRAFFIC_CONFIG.initialBaseRps / starterRps;
 
@@ -1297,9 +1365,13 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
         (ERA1_TRAFFIC_CONFIG.initialBaseRps /
           getNetworkSpecs(starterSwitch).maxRps);
     const totalDynamicWatts =
-      starterCabinet.powerDrawWatts + dynamicServerWatts + dynamicSwitchWatts;
+      starterCabinet.powerDrawWatts +
+      starterFirewall.powerDrawWatts +
+      dynamicServerWatts +
+      dynamicSwitchWatts;
     const totalPeakWatts =
       starterCabinet.powerDrawWatts +
+      starterFirewall.powerDrawWatts +
       starterCompute.powerDrawWatts +
       starterSwitch.powerDrawWatts;
 
@@ -1309,6 +1381,7 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
 
     const tickMaintenance =
       starterCabinet.maintenanceCostPerTick +
+      starterFirewall.maintenanceCostPerTick +
       starterCompute.maintenanceCostPerTick +
       starterSwitch.maintenanceCostPerTick;
     const tickElectricity =
@@ -1325,6 +1398,7 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
     // Thermally optimal at t = 0
     const initialHeat =
       starterCabinet.heatOutputUnits +
+      starterFirewall.heatOutputUnits +
       starterSwitch.heatOutputUnits +
       starterCompute.heatOutputUnits *
         (THERMAL_CONFIG.computeIdleHeatRatio +
@@ -1332,8 +1406,8 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
     expect(initialHeat).toBeLessThanOrEqual(THERMAL_CONFIG.passiveCoolingUnits);
   });
 
-  it('proves 2U servers outperform 1U servers on electricity bill and medium-term ROI inside 4U cabinets', () => {
-    const cabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_4u;
+  it('proves 2U servers outperform 1U servers on electricity bill and medium-term ROI inside 5U cabinets (4U payload)', () => {
+    const cabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_5u;
     const srv1u = HARDWARE_BY_ID.hw_rack_1u;
     const srv2u = HARDWARE_BY_ID.hw_rack_2u_ent;
     const rps1u = getComputeSpecs(srv1u).nominalRps;
@@ -1350,7 +1424,7 @@ describe('Era 1 4U Rack Cabinets, Power Draw & 1U vs 2U Energy ROI', () => {
       srv1u.heatOutputUnits / rps1u,
     );
 
-    // Comparison 1: Full 4U cabinet (2x 2U vs 4x 1U)
+    // Comparison 1: Full 4U payload inside 5U cabinet (2x 2U vs 4x 1U)
     const capexFull1u = cabinet.purchaseCost + 4 * srv1u.purchaseCost;
     const capexFull2u = cabinet.purchaseCost + 2 * srv2u.purchaseCost;
     const wattsFull1u = cabinet.powerDrawWatts + 4 * srv1u.powerDrawWatts;

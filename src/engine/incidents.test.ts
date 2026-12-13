@@ -72,10 +72,11 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
     expect(state.hardware.find((h) => h.id === server.id)?.status).toBe(
       'OFFLINE_BROKEN',
     );
-    // Broken PSU draws 0 watts; remaining draw is starter switch (45W) + 4U cabinet PDU/fans (25W)
+    // Broken PSU draws 0 watts; remaining draw is starter ToR (45W) + Perimeter FW (45W) + 5U cabinet (25W)
     expect(state.room.currentPowerWatts).toBe(
       HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
-        RACK_CABINETS_BY_ID.hw_rack_cabinet_4u.powerDrawWatts,
+        HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts +
+        RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts,
     );
 
     const moneyBefore = state.money;
@@ -102,7 +103,7 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
     ).toBe(false);
 
     // Verify UPS reduces PSU failure probability by 70% (0.3x):
-    // Tower base prob at optimal temp = 0.0012 * 1.4 = 0.00168; with UPS = 0.000504.
+    // 1U server base prob at optimal temp = 0.0012; with UPS = 0.00036.
     // Using rng = 0.001 should trigger WITHOUT UPS, and NOT trigger WITH UPS.
     const borderlineRng = () => 0.001;
     const withoutUps = stepTick({ ...base, tick: 60 }, borderlineRng);
@@ -111,10 +112,11 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
     ).toBe(true);
 
     const upsUnit = {
-      ...base.hardware[1],
+      ...base.hardware[0],
       id: 'hw_ups1',
       hardwareId: 'hw_ups_basic' as const,
       category: 'power' as const,
+      rackId: base.racks[0].id,
       hostname: 'ups-rack-01',
     };
     const withUps = stepTick(
@@ -128,14 +130,16 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
 
   it('triggers inc_traffic_spike, multiplies demand, and awards +8 reputation when survived >= 95% SLA', () => {
     const base = createInitialState();
-    const sw = base.hardware.find((h) => h.category === 'network')!;
+    const fw = base.hardware.find((h) => h.hardwareId === 'hw_firewall_edge')!;
+    const sw = base.hardware.find((h) => h.hardwareId === 'hw_switch_basic')!;
     const compute = base.hardware.find((h) => h.category === 'compute')!;
 
-    // Provision ample compute (2x Rack 1U + Gigabit switch) so spike is survived at 100% SLA
+    // Provision ample compute (2x Rack 1U + Gigabit ToR + Perimeter FW) so spike is survived at 100% SLA
     let state: GameState = {
       ...base,
       tick: 120,
       hardware: [
+        fw,
         { ...sw, hardwareId: 'hw_switch_gigabit' as const },
         { ...compute, id: 'hw_r1', hardwareId: 'hw_rack_1u' as const },
         { ...compute, id: 'hw_r2', hardwareId: 'hw_rack_1u' as const },
