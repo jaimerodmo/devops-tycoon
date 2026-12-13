@@ -164,12 +164,29 @@ export class ServerRoomScene {
   private viewportW = 390;
   private viewportH = 844;
 
-  // Isometric camera state (pan + zoom)
+  // Isometric camera state (pan + zoom + smooth rack focus tween)
   private camX = 0;
   private camY = 0;
   private camZoom = 0.72;
   private defaultZoom = 0.72;
   private cameraUserMoved = false;
+
+  private focusedRackId: string | null = null;
+  private savedCameraBeforeFocus: {
+    x: number;
+    y: number;
+    zoom: number;
+    userMoved: boolean;
+  } | null = null;
+  private camTweenActive = false;
+  private camTweenElapsed = 0;
+  private camTweenDuration = 0.34;
+  private camFromX = 0;
+  private camFromY = 0;
+  private camFromZoom = 0.72;
+  private camToX = 0;
+  private camToY = 0;
+  private camToZoom = 0.72;
 
   // Multi-touch / mouse camera gesture tracking
   private readonly activePointers = new Map<number, { x: number; y: number }>();
@@ -708,6 +725,7 @@ export class ServerRoomScene {
     this.activePointers.set(e.pointerId, { x: pt.x, y: pt.y });
 
     if (this.activePointers.size === 2 && this.pinchMidScreen) {
+      this.camTweenActive = false;
       const pts = Array.from(this.activePointers.values());
       const dist = Math.max(
         10,
@@ -730,6 +748,7 @@ export class ServerRoomScene {
       const dy = pt.y - this.dragStartScreen.y;
       if (!this.isDraggingGesture && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
         this.isDraggingGesture = true;
+        this.camTweenActive = false;
       }
       if (this.isDraggingGesture) {
         this.camX = this.dragStartCam.x + dx;
@@ -782,6 +801,7 @@ export class ServerRoomScene {
   private readonly handleWheel = (e: WheelEvent): void => {
     if (this.destroyed) return;
     e.preventDefault();
+    this.camTweenActive = false;
     const pt = this.getCanvasLocalCoords(e.clientX, e.clientY);
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
     this.setZoomAroundScreenPoint(this.camZoom * factor, pt.x, pt.y);
@@ -805,6 +825,7 @@ export class ServerRoomScene {
 
   public zoomIn(): void {
     if (this.destroyed) return;
+    this.camTweenActive = false;
     this.setZoomAroundScreenPoint(
       this.camZoom * 1.22,
       this.viewportW / 2,
@@ -815,6 +836,7 @@ export class ServerRoomScene {
 
   public zoomOut(): void {
     if (this.destroyed) return;
+    this.camTweenActive = false;
     this.setZoomAroundScreenPoint(
       this.camZoom / 1.22,
       this.viewportW / 2,
@@ -825,6 +847,8 @@ export class ServerRoomScene {
 
   public resetCamera(): void {
     if (this.destroyed) return;
+    this.camTweenActive = false;
+    this.savedCameraBeforeFocus = null;
     const isCompact = this.viewportW < 700;
     const topSafe = isCompact ? 132 : 116;
     const bottomSafe = isCompact ? 86 : 78;
@@ -849,21 +873,127 @@ export class ServerRoomScene {
     this.applyCameraTransform();
   }
 
+  /**
+   * Smoothly zooms & centers the isometric camera onto the inspected 5U rack cabinet,
+   * and smoothly restores the previous camera position & zoom when closed (rackId === null).
+   */
+  public setFocusedRack(rackId: string | null): void {
+    if (this.destroyed) return;
+    if (rackId === this.focusedRackId) return;
+
+    if (rackId !== null) {
+      if (this.focusedRackId === null) {
+        this.savedCameraBeforeFocus = {
+          x: this.camX,
+          y: this.camY,
+          zoom: this.camZoom,
+          userMoved: this.cameraUserMoved,
+        };
+      }
+      this.focusedRackId = rackId;
+      const target = this.computeRackFocusTarget(rackId);
+      if (target) {
+        this.startCameraTween(target.x, target.y, target.zoom, 0.34);
+      }
+    } else {
+      this.focusedRackId = null;
+      const saved = this.savedCameraBeforeFocus;
+      this.savedCameraBeforeFocus = null;
+      if (saved) {
+        this.cameraUserMoved = saved.userMoved;
+        this.startCameraTween(saved.x, saved.y, saved.zoom, 0.32);
+      }
+    }
+  }
+
+  private computeRackFocusTarget(rackId: string): {
+    readonly x: number;
+    readonly y: number;
+    readonly zoom: number;
+  } | null {
+    const handle = this.machineHandles.find(
+      (h) => h.kind === 'rackCabinet5u' && h.rackCabinetId === rackId,
+    );
+    let gx: number;
+    let gy: number;
+
+    if (handle) {
+      gx = handle.gx;
+      gy = handle.gy;
+    } else if (this.state) {
+      const idx = this.state.racks.findIndex((r) => r.id === rackId);
+      if (idx < 0 || idx >= 4) return null;
+      const slot = COMPUTE_SLOTS[idx];
+      gx = slot.gx;
+      gy = slot.gy;
+    } else {
+      return null;
+    }
+
+    const isCompact = this.viewportW < 700;
+    const targetZoom = Math.max(
+      MIN_ZOOM,
+      Math.min(
+        MAX_ZOOM,
+        isCompact
+          ? Math.max(this.defaultZoom * 1.78, 1.28)
+          : Math.max(this.defaultZoom * 1.5, 1.38),
+      ),
+    );
+    const anchor = isoToScreen(gx, gy, 36);
+    const screenTargetX = this.viewportW * 0.5;
+    // Frame the zoomed 5U cabinet cleanly in the upper viewport window above the front-view drawer
+    const screenTargetY = isCompact
+      ? Math.max(136, this.viewportH * 0.25)
+      : Math.max(130, this.viewportH * 0.29);
+
+    const rawX = screenTargetX - anchor.x * targetZoom;
+    const rawY = screenTargetY - anchor.y * targetZoom;
+    return this.clampCameraValues(rawX, rawY, targetZoom);
+  }
+
+  private startCameraTween(
+    toX: number,
+    toY: number,
+    toZoom: number,
+    durationSec: number,
+  ): void {
+    this.camFromX = this.camX;
+    this.camFromY = this.camY;
+    this.camFromZoom = this.camZoom;
+    const clamped = this.clampCameraValues(toX, toY, toZoom);
+    this.camToX = clamped.x;
+    this.camToY = clamped.y;
+    this.camToZoom = clamped.zoom;
+    this.camTweenElapsed = 0;
+    this.camTweenDuration = Math.max(0.08, durationSec);
+    this.camTweenActive = true;
+  }
+
+  private clampCameraValues(
+    rawX: number,
+    rawY: number,
+    rawZoom: number,
+  ): { readonly x: number; readonly y: number; readonly zoom: number } {
+    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rawZoom));
+    const maxPanX = Math.max(180, 420 * zoom);
+    const maxPanY = Math.max(180, 340 * zoom);
+    const centerX = this.viewportW / 2;
+    const centerY = this.viewportH / 2 - 96 * zoom;
+
+    return {
+      x: Math.max(centerX - maxPanX, Math.min(centerX + maxPanX, rawX)),
+      y: Math.max(centerY - maxPanY, Math.min(centerY + maxPanY, rawY)),
+      zoom,
+    };
+  }
+
   private applyCameraTransform(): void {
     // Clamp panning so the isometric CPD always stays comfortably reachable
-    const maxPanX = Math.max(160, 380 * this.camZoom);
-    const maxPanY = Math.max(140, 290 * this.camZoom);
-    const centerX = this.viewportW / 2;
-    const centerY = this.viewportH / 2 - 96 * this.camZoom;
-
-    this.camX = Math.max(
-      centerX - maxPanX,
-      Math.min(centerX + maxPanX, this.camX),
-    );
-    this.camY = Math.max(
-      centerY - maxPanY,
-      Math.min(centerY + maxPanY, this.camY),
-    );
+    const clamped = this.clampCameraValues(this.camX, this.camY, this.camZoom);
+    this.camX = clamped.x;
+    this.camY = clamped.y;
+    this.camZoom = clamped.zoom;
 
     this.worldContainer.position.set(this.camX, this.camY);
     this.worldContainer.scale.set(this.camZoom);
@@ -910,22 +1040,17 @@ export class ServerRoomScene {
 
     if (!bestMatch) return;
 
-    // Select tapped 5U rack cabinet or standalone hardware node so the "Nodo" panel shows its details
+    // Tapping a 5U rack cabinet smoothly zooms onto it and opens its interactive front view
     if (bestMatch.kind === 'rackCabinet5u' && bestMatch.rackCabinetId != null) {
+      this.setFocusedRack(bestMatch.rackCabinetId);
       this.onSelectRack(bestMatch.rackCabinetId);
       if (bestMatch.hardwareInstanceId !== null) {
         this.onSelectHardware(bestMatch.hardwareInstanceId);
-      } else {
-        const rack = state.racks.find((r) => r.id === bestMatch.rackCabinetId);
-        this.spawnFloatingText(
-          bestMatch.fxOrigin.x,
-          bestMatch.fxOrigin.y - 16,
-          `Armario vacío · ${rack ? `${rack.usedU}/${rack.totalU}U` : '0/5U'}`,
-          'info',
-        );
-        return;
       }
-    } else if (bestMatch.hardwareInstanceId !== null) {
+      return;
+    }
+
+    if (bestMatch.hardwareInstanceId !== null) {
       this.onSelectRack(null);
       this.onSelectHardware(bestMatch.hardwareInstanceId);
     }
@@ -1070,7 +1195,18 @@ export class ServerRoomScene {
     if (this.destroyed || width <= 0 || height <= 0) return;
     this.viewportW = width;
     this.viewportH = height;
-    if (!this.cameraUserMoved) {
+    if (this.focusedRackId !== null) {
+      const target = this.computeRackFocusTarget(this.focusedRackId);
+      if (target) {
+        this.camX = target.x;
+        this.camY = target.y;
+        this.camZoom = target.zoom;
+        this.camTweenActive = false;
+        this.applyCameraTransform();
+      } else {
+        this.applyCameraTransform();
+      }
+    } else if (!this.cameraUserMoved) {
       this.resetCamera();
     } else {
       this.applyCameraTransform();
@@ -2161,6 +2297,22 @@ export class ServerRoomScene {
     this.animClock += animDt;
     this.acEmitClock += animDt;
     this.smokeEmitClock += animDt;
+
+    // 0. Smooth camera focus / restore tween (runs at 60 FPS even when simulation is paused, zero allocations)
+    if (this.camTweenActive) {
+      this.camTweenElapsed += dt;
+      const rawT = Math.min(1, this.camTweenElapsed / this.camTweenDuration);
+      const inv = 1 - rawT;
+      const ease = 1 - inv * inv * inv;
+      this.camZoom =
+        this.camFromZoom + (this.camToZoom - this.camFromZoom) * ease;
+      this.camX = this.camFromX + (this.camToX - this.camFromX) * ease;
+      this.camY = this.camFromY + (this.camToY - this.camFromY) * ease;
+      this.applyCameraTransform();
+      if (rawT >= 1) {
+        this.camTweenActive = false;
+      }
+    }
 
     const speedFactor = isPaused ? 0.15 : 0.75 + this.state.speed * 0.3;
     const hasTrafficSpike = this.state.activeIncidents.some(
