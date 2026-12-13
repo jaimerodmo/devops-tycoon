@@ -9,6 +9,9 @@ export {
 } from './modifiers.ts';
 export {
   computeBaseTrafficRps,
+  computeRawCurveTrafficRps,
+  computeReputationTrafficFactor,
+  distributeEdgeTraffic,
   distributeRoundRobinTraffic,
 } from './traffic.ts';
 export { applyAction } from './actions.ts';

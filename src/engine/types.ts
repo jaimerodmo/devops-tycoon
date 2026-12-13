@@ -189,6 +189,23 @@ export interface RoomState {
   readonly tempWarningLogged: boolean;
 }
 
+export type TrafficBottleneck = 'none' | 'edge' | 'compute';
+
+/**
+ * 3-stage traffic funnel telemetry exposed to UI/HUD without duplicating simulation formulas.
+ */
+export interface TrafficMetrics {
+  readonly baseDemandRps: number;
+  readonly reputationMultiplier: number;
+  readonly incomingDemandRps: number;
+  readonly totalEdgeCapacityRps: number;
+  readonly trafficEnteringCpdRps: number;
+  readonly totalComputeCapacityRps: number;
+  readonly servedRps: number;
+  readonly droppedRps: number;
+  readonly bottleneck: TrafficBottleneck;
+}
+
 /**
  * Real-time traffic & compute throughput telemetry for the current tick.
  */
@@ -349,6 +366,7 @@ export interface GameState {
   readonly engineer: EngineerState;
   readonly room: RoomState;
   readonly traffic: TrafficState;
+  readonly trafficMetrics: TrafficMetrics;
   readonly economy: EconomyState;
   readonly sla: SlaState;
   readonly research: ResearchState;

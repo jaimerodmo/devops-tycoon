@@ -876,6 +876,7 @@ export function buildIsoNetworkFirewallSprite(params: {
   readonly gy: number;
   readonly routedRps: number;
   readonly maxRps: number;
+  readonly badgePlacement?: 'top' | 'bottom';
   readonly rateLimitActive: boolean;
   readonly hasTrafficSpike: boolean;
   readonly isSelected: boolean;
@@ -888,6 +889,7 @@ export function buildIsoNetworkFirewallSprite(params: {
     gy,
     routedRps,
     maxRps,
+    badgePlacement = 'bottom',
     rateLimitActive,
     hasTrafficSpike,
     isSelected,
@@ -1020,14 +1022,17 @@ export function buildIsoNetworkFirewallSprite(params: {
         ? PALETTE.danger
         : PALETTE.network,
   });
-  pill.position.set(0, halfH + 11);
+  pill.position.set(0, badgePlacement === 'top' ? -height - 14 : halfH + 14);
   visualRoot.addChild(pill);
 
   let alertBadge: Container | undefined;
   let danglingCable: Container | undefined;
   if (incidentKind !== null) {
     alertBadge = createIncidentBadge(incidentKind);
-    alertBadge.position.set(0, -height - 16);
+    alertBadge.position.set(
+      badgePlacement === 'top' ? halfW - 4 : 0,
+      badgePlacement === 'top' ? -height - 32 : -height - 16,
+    );
     visualRoot.addChild(alertBadge);
     if (incidentKind === 'cable_unplugged') {
       danglingCable = createDanglingCable();
@@ -1047,9 +1052,9 @@ export function buildIsoNetworkFirewallSprite(params: {
     visualRoot,
     hitBox: {
       x: pos.x - halfW - 6,
-      y: pos.y - height - 14,
+      y: pos.y - height - (badgePlacement === 'top' ? 24 : 14),
       w: (halfW + 6) * 2,
-      h: height + halfH + 24,
+      h: height + halfH + (badgePlacement === 'top' ? 34 : 26),
     },
     packetAnchor: { x: pos.x + 12, y: pos.y - height * 0.5 },
     fxOrigin: { x: pos.x + 16, y: pos.y - height * 0.5 },
