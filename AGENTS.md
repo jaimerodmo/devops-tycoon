@@ -102,3 +102,9 @@ Este protocolo es **obligatorio** para cualquier agente de IA o desarrollador al
 4. **Fallback si el sandbox impide abrir la PR**:
    - Si el entorno o sandbox no permite crear la PR mediante CLI o herramienta, sube igualmente la rama a `origin` y devuelve siempre al usuario el enlace directo para abrirla:
      - `https://github.com/jaimerodmo/devops-tycoon/pull/new/<rama>`
+
+## 6. Comunicación Concisa (Obligatorio)
+
+- El mensaje final de cualquier agente al terminar una tarea (y el resumen de la PR) debe tener **un máximo de 8 líneas**.
+- Sin explicaciones largas ni código pegado en el chat: solo rama/enlace PR, lista breve de cambios en viñetas y confirmación de que `typecheck`, `test` y `build` pasaron.
+
