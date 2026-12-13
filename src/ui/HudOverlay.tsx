@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
+import type { CameraFocusTarget } from '../canvas/PixiCanvas.tsx';
 import {
-  ECONOMY_CONFIG,
   ERA1_HARDWARE,
   ERA1_RACK_CABINETS,
   ERA1_TECH_TREE,
@@ -16,20 +16,18 @@ import type {
   GameState,
   SimulationSpeed,
 } from '../engine/index.ts';
-import {
-  estimateUnitDisplayWatts,
-  RackFrontView,
-} from './RackFrontView.tsx';
+import { EquipmentFrontView } from './EquipmentFrontView.tsx';
+import { RackFrontView } from './RackFrontView.tsx';
 import './hud.css';
 
 interface HudOverlayProps {
   readonly gameState: GameState;
   readonly selectedHardwareId: string | null;
   readonly selectedRackId: string | null;
-  readonly rackInspectNonce?: number;
+  readonly nodeInspectNonce?: number;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
-  readonly onRackFocusChange?: (rackId: string | null) => void;
+  readonly onFocusChange?: (target: CameraFocusTarget | null) => void;
   readonly onDispatch: (action: GameAction) => void;
   readonly onReset: () => void;
 }
@@ -47,54 +45,64 @@ export function HudOverlay({
   gameState,
   selectedHardwareId,
   selectedRackId,
-  rackInspectNonce = 0,
+  nodeInspectNonce = 0,
+  onSelectHardware,
   onSelectRack,
-  onRackFocusChange,
+  onFocusChange,
   onDispatch,
   onReset,
 }: HudOverlayProps) {
   const [openTab, setOpenTab] = useState<DrawerTab>(null);
-  const [confirmRetireUnitId, setConfirmRetireUnitId] = useState<string | null>(
-    null,
-  );
 
-  // Automatically open the 5U Rack Front View when the user taps a 5U cabinet on the canvas
+  // Automatically open the interactive front view when the user taps any rack or floor/wall equipment on the canvas
   useEffect(() => {
-    if (rackInspectNonce > 0 && selectedRackId !== null) {
+    if (nodeInspectNonce > 0 && (selectedRackId !== null || selectedHardwareId !== null)) {
       setOpenTab('node');
     }
-  }, [rackInspectNonce, selectedRackId]);
-
-  const selectedRackIndex =
-    selectedRackId !== null
-      ? gameState.racks.findIndex((r) => r.id === selectedRackId)
-      : -1;
-  const selectedRack =
-    selectedRackIndex >= 0 ? gameState.racks[selectedRackIndex] : null;
-
-  // Keep canvas smooth camera zoom synchronized with whether the 5U Rack Front View is visible
-  const activeFocusedRackId =
-    openTab === 'node' && selectedRack !== null ? selectedRack.id : null;
-  useEffect(() => {
-    onRackFocusChange?.(activeFocusedRackId);
-  }, [activeFocusedRackId, onRackFocusChange]);
-
-  // Reset 2-tap retire confirmation when changing unit or closing inspector
-  useEffect(() => {
-    setConfirmRetireUnitId(null);
-  }, [selectedHardwareId, openTab]);
-
-  useEffect(() => {
-    if (confirmRetireUnitId === null) return;
-    const timer = window.setTimeout(() => setConfirmRetireUnitId(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [confirmRetireUnitId]);
+  }, [nodeInspectNonce, selectedRackId, selectedHardwareId]);
 
   const selectedUnit =
     gameState.hardware.find((h) => h.id === selectedHardwareId) ??
     gameState.hardware.find((h) => h.rackId === null) ??
     gameState.hardware[0] ??
     null;
+
+  const resolvedRackId =
+    selectedRackId ??
+    (selectedUnit !== null && selectedUnit.rackId !== null
+      ? selectedUnit.rackId
+      : null);
+
+  const selectedRackIndex =
+    resolvedRackId !== null
+      ? gameState.racks.findIndex((r) => r.id === resolvedRackId)
+      : -1;
+  const selectedRack =
+    selectedRackIndex >= 0 ? gameState.racks[selectedRackIndex] : null;
+
+  // Keep canvas smooth camera zoom synchronized with whichever front-view panel is open (5U rack or floor/wall unit)
+  const activeFocusKind: CameraFocusTarget['kind'] | null =
+    openTab !== 'node'
+      ? null
+      : selectedRack !== null
+        ? 'rack'
+        : selectedUnit !== null
+          ? 'hardware'
+          : null;
+  const activeFocusId: string | null =
+    activeFocusKind === 'rack'
+      ? (selectedRack?.id ?? null)
+      : activeFocusKind === 'hardware'
+        ? (selectedUnit?.id ?? null)
+        : null;
+
+  useEffect(() => {
+    onFocusChange?.(
+      activeFocusKind !== null && activeFocusId !== null
+        ? { kind: activeFocusKind, id: activeFocusId }
+        : null,
+    );
+  }, [activeFocusKind, activeFocusId, onFocusChange]);
 
   const activeIncident = gameState.activeIncidents[0] ?? null;
   const activeIncidentDef = activeIncident
@@ -402,7 +410,15 @@ export function HudOverlay({
             onOpenTech={() => setOpenTab('tech')}
             onDispatch={onDispatch}
           />
-        ) : openTab !== null ? (
+        ) : openTab === 'node' && selectedUnit !== null ? (
+          <EquipmentFrontView
+            gameState={gameState}
+            unit={selectedUnit}
+            onSelectHardware={(id) => onSelectHardware(id)}
+            onClose={() => setOpenTab(null)}
+            onDispatch={onDispatch}
+          />
+        ) : openTab !== null && openTab !== 'node' ? (
           <section
             id={openTab === 'traffic' ? 'traffic-monitor-sheet' : undefined}
             className={`hud-drawer ${openTab === 'traffic' ? 'hud-traffic-sheet' : ''}`}
@@ -417,15 +433,11 @@ export function HudOverlay({
               <h2 className="hud-drawer-title">
                 {openTab === 'traffic'
                   ? 'Monitor de Tráfico'
-                  : openTab === 'node'
-                    ? selectedUnit
-                      ? `${selectedUnit.hostname} · ${HARDWARE_BY_ID[selectedUnit.hardwareId].name}`
-                      : 'Inspector de Hardware'
-                    : openTab === 'shop'
-                      ? `Tienda Era 1 (${gameState.room.usedRackUnits}/${gameState.room.maxRackUnits}U · ⚡ ${Math.round(gameState.totalPowerWatts)}/${gameState.maxPowerWatts}W)`
-                      : openTab === 'tech'
-                        ? `I+D Era 1 (${gameState.research.completedTechIds.length}/${ERA1_TECH_TREE.length})`
-                        : 'Consola Syslog'}
+                  : openTab === 'shop'
+                    ? `Tienda Era 1 (${gameState.room.usedRackUnits}/${gameState.room.maxRackUnits}U · ⚡ ${Math.round(gameState.totalPowerWatts)}/${gameState.maxPowerWatts}W)`
+                    : openTab === 'tech'
+                      ? `I+D Era 1 (${gameState.research.completedTechIds.length}/${ERA1_TECH_TREE.length})`
+                      : 'Consola Syslog'}
               </h2>
               <button
                 type="button"
@@ -607,213 +619,6 @@ export function HudOverlay({
                   ) : null}
                 </div>
               </div>
-            ) : null}
-
-            {openTab === 'node' && selectedUnit ? (
-              (() => {
-                const unitSpec = HARDWARE_BY_ID[selectedUnit.hardwareId];
-                const unitWatts = estimateUnitDisplayWatts(selectedUnit);
-                const unitRefund = Math.round(
-                  unitSpec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
-                );
-                const hasRelevantIncident = gameState.activeIncidents.some(
-                  (inc) =>
-                    inc.targetHardwareId === selectedUnit.id ||
-                    (selectedUnit.category === 'cooling' &&
-                      inc.incidentId === 'inc_overheating') ||
-                    (selectedUnit.category === 'network' &&
-                      inc.incidentId === 'inc_traffic_spike'),
-                );
-                const isBusy =
-                  gameState.engineer.activeTask?.targetHardwareId ===
-                    selectedUnit.id || selectedUnit.status === 'INSTALLING';
-                const isRetireArmed = confirmRetireUnitId === selectedUnit.id;
-                const roundedServedRps = Math.round(selectedUnit.servedRps);
-                const roundedEffectiveRps = Math.round(
-                  selectedUnit.effectiveRps > 0
-                    ? selectedUnit.effectiveRps
-                    : unitSpec.specs.kind === 'network'
-                      ? unitSpec.specs.maxRps
-                      : unitSpec.specs.kind === 'compute'
-                        ? unitSpec.specs.nominalRps
-                        : 0,
-                );
-
-                return (
-                  <div className="hud-list">
-                    <div className="hud-card">
-                      <div className="hud-card-meta">
-                        <div className="hud-badge-row">
-                          <span className="hud-badge">
-                            {selectedUnit.status}
-                          </span>
-                          <span className="hud-badge">⚡ {unitWatts}W</span>
-                          {selectedUnit.category === 'network' ||
-                          selectedUnit.category === 'compute' ? (
-                            <span className="hud-badge hud-badge-u">
-                              {roundedServedRps}/{roundedEffectiveRps} RPS
-                            </span>
-                          ) : null}
-                          {selectedUnit.category === 'compute' ? (
-                            <>
-                              <span className="hud-badge">
-                                RAM {Math.round(selectedUnit.ramUsedRatio * 100)}%
-                              </span>
-                              <span className="hud-badge">
-                                Disco{' '}
-                                {Math.round(selectedUnit.diskUsedRatio * 100)}%
-                              </span>
-                            </>
-                          ) : null}
-                          {selectedUnit.category === 'cooling' ? (
-                            <span className="hud-badge hud-badge-u">
-                              Frío -{unitSpec.coolingCapacityUnits}u
-                            </span>
-                          ) : null}
-                          {selectedUnit.category === 'power' &&
-                          unitSpec.specs.kind === 'power' ? (
-                            <span className="hud-badge hud-badge-ups">
-                              Respaldo {unitSpec.specs.backupCapacityWatts}W
-                            </span>
-                          ) : null}
-                          {selectedUnit.maintenanceBoostRemainingTicks > 0 ? (
-                            <span className="hud-badge hud-badge-ok">
-                              Boost {selectedUnit.maintenanceBoostRemainingTicks}t
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div
-                        style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}
-                      >
-                        {selectedUnit.rackId !== null ? (
-                          <button
-                            type="button"
-                            className="hud-btn"
-                            onClick={() => onSelectRack(selectedUnit.rackId)}
-                          >
-                            Ver Armario
-                          </button>
-                        ) : null}
-                        {selectedUnit.status === 'AWAITING_INSTALL' ? (
-                          <button
-                            type="button"
-                            className="hud-btn hud-btn-active"
-                            onClick={() =>
-                              onDispatch({
-                                type: 'INSTALL_HARDWARE',
-                                instanceId: selectedUnit.id,
-                              })
-                            }
-                          >
-                            Instalar
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className={`hud-btn ${
-                              hasRelevantIncident
-                                ? 'hud-btn-danger'
-                                : 'hud-btn-active'
-                            }`}
-                            disabled={
-                              selectedUnit.maintenanceCooldownRemaining > 0 &&
-                              !hasRelevantIncident
-                            }
-                            onClick={() =>
-                              onDispatch({
-                                type: 'SMART_MAINTAIN',
-                                target: {
-                                  kind: 'hardware',
-                                  instanceId: selectedUnit.id,
-                                },
-                              })
-                            }
-                          >
-                            {hasRelevantIncident
-                              ? '🔧 Reparar'
-                              : selectedUnit.maintenanceCooldownRemaining > 0
-                                ? `🔧 ${selectedUnit.maintenanceCooldownRemaining}t`
-                                : selectedUnit.category === 'cooling'
-                                  ? '🔧 Filtros'
-                                  : selectedUnit.category === 'network'
-                                    ? '🔧 Caché'
-                                    : selectedUnit.category === 'power'
-                                      ? '🔧 Test SAI'
-                                      : '🔧 Mantener'}
-                          </button>
-                        )}
-                        {selectedUnit.category === 'compute' ? (
-                          <>
-                            <button
-                              type="button"
-                              className="hud-btn"
-                              onClick={() =>
-                                onDispatch({
-                                  type: 'CLEAN_LOGS',
-                                  instanceId: selectedUnit.id,
-                                })
-                              }
-                            >
-                              Logs
-                            </button>
-                            <button
-                              type="button"
-                              className="hud-btn"
-                              onClick={() =>
-                                onDispatch({
-                                  type: 'REBOOT_SERVER',
-                                  instanceId: selectedUnit.id,
-                                })
-                              }
-                            >
-                              Reiniciar
-                            </button>
-                          </>
-                        ) : null}
-                        <button
-                          type="button"
-                          className="hud-btn"
-                          onClick={() =>
-                            onDispatch({
-                              type: 'TOGGLE_HARDWARE_POWER',
-                              instanceId: selectedUnit.id,
-                            })
-                          }
-                        >
-                          {selectedUnit.status === 'OFFLINE_MANUAL'
-                            ? 'Encender'
-                            : 'Apagar'}
-                        </button>
-                        <button
-                          type="button"
-                          className={`hud-btn ${isRetireArmed ? 'hud-btn-danger' : ''}`}
-                          disabled={isBusy}
-                          aria-label={
-                            isRetireArmed
-                              ? `Confirmar retirar ${selectedUnit.hostname} (+$${unitRefund})`
-                              : `Retirar ${selectedUnit.hostname}`
-                          }
-                          onClick={() => {
-                            if (isRetireArmed) {
-                              setConfirmRetireUnitId(null);
-                              onDispatch({
-                                type: 'SELL_HARDWARE',
-                                instanceId: selectedUnit.id,
-                              });
-                            } else {
-                              setConfirmRetireUnitId(selectedUnit.id);
-                            }
-                          }}
-                        >
-                          {isRetireArmed ? `✓ +$${unitRefund}` : '🗑'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()
             ) : null}
 
             {openTab === 'shop' ? (
