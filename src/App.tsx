@@ -20,6 +20,7 @@ export function App() {
     () => gameState.racks[0]?.id ?? null,
   );
   const [rackInspectNonce, setRackInspectNonce] = useState(0);
+  const [focusedRackId, setFocusedRackId] = useState<string | null>(null);
 
   useEffect(() => {
     if (gameState.status !== 'running' || gameState.speed <= 0) {
@@ -54,6 +55,9 @@ export function App() {
     setSelectedRackId(rackId);
     if (rackId !== null) {
       setRackInspectNonce((prev) => prev + 1);
+      setFocusedRackId(rackId);
+    } else {
+      setFocusedRackId(null);
     }
   }, []);
 
@@ -62,6 +66,7 @@ export function App() {
     setGameState(fresh);
     setSelectedHardwareId(fresh.hardware[0]?.id ?? null);
     setSelectedRackId(fresh.racks[0]?.id ?? null);
+    setFocusedRackId(null);
   }, []);
 
   return (
@@ -79,6 +84,7 @@ export function App() {
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
+        focusedRackId={focusedRackId}
         onSelectHardware={setSelectedHardwareId}
         onSelectRack={handleCanvasSelectRack}
         onSmartMaintain={handleSmartMaintain}
@@ -90,6 +96,7 @@ export function App() {
         rackInspectNonce={rackInspectNonce}
         onSelectHardware={setSelectedHardwareId}
         onSelectRack={setSelectedRackId}
+        onRackFocusChange={setFocusedRackId}
         onDispatch={handleDispatch}
         onReset={handleReset}
       />

@@ -7,6 +7,7 @@ interface PixiCanvasProps {
   readonly gameState: GameState;
   readonly selectedHardwareId: string | null;
   readonly selectedRackId: string | null;
+  readonly focusedRackId?: string | null;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onSmartMaintain: (target: SmartTapTarget) => void;
@@ -24,6 +25,7 @@ export function PixiCanvas({
   gameState,
   selectedHardwareId,
   selectedRackId,
+  focusedRackId = null,
   onSelectHardware,
   onSelectRack,
   onSmartMaintain,
@@ -33,6 +35,7 @@ export function PixiCanvas({
   const latestStateRef = useRef<GameState>(gameState);
   const latestSelectedRef = useRef<string | null>(selectedHardwareId);
   const latestSelectedRackRef = useRef<string | null>(selectedRackId);
+  const latestFocusedRackRef = useRef<string | null>(focusedRackId);
   const onSelectRef = useRef<(id: string | null) => void>(onSelectHardware);
   const onSelectRackRef = useRef<(rackId: string | null) => void>(onSelectRack);
   const onSmartMaintainRef =
@@ -46,6 +49,7 @@ export function PixiCanvas({
     latestStateRef.current = gameState;
     latestSelectedRef.current = selectedHardwareId;
     latestSelectedRackRef.current = selectedRackId;
+    latestFocusedRackRef.current = focusedRackId;
     onSelectRef.current = onSelectHardware;
     onSelectRackRef.current = onSelectRack;
     onSmartMaintainRef.current = onSmartMaintain;
@@ -53,6 +57,7 @@ export function PixiCanvas({
     gameState,
     selectedHardwareId,
     selectedRackId,
+    focusedRackId,
     onSelectHardware,
     onSelectRack,
     onSmartMaintain,
@@ -162,6 +167,7 @@ export function PixiCanvas({
           latestSelectedRef.current,
           latestSelectedRackRef.current,
         );
+        scene.setFocusedRack(latestFocusedRackRef.current);
 
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver(() => {
@@ -213,6 +219,10 @@ export function PixiCanvas({
   useEffect(() => {
     sceneRef.current?.updateState(gameState, selectedHardwareId, selectedRackId);
   }, [gameState, selectedHardwareId, selectedRackId]);
+
+  useEffect(() => {
+    sceneRef.current?.setFocusedRack(focusedRackId);
+  }, [focusedRackId]);
 
   if (initError) {
     return (

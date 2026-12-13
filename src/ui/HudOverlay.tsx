@@ -8,17 +8,18 @@ import {
   INCIDENTS_BY_ID,
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
-  RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
   TECH_BY_ID,
 } from '../data/index.ts';
 import type {
   GameAction,
   GameState,
-  HardwareInstance,
-  PendingDelivery,
   SimulationSpeed,
 } from '../engine/index.ts';
+import {
+  estimateUnitDisplayWatts,
+  RackFrontView,
+} from './RackFrontView.tsx';
 import './hud.css';
 
 interface HudOverlayProps {
@@ -28,6 +29,7 @@ interface HudOverlayProps {
   readonly rackInspectNonce?: number;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
+  readonly onRackFocusChange?: (rackId: string | null) => void;
   readonly onDispatch: (action: GameAction) => void;
   readonly onReset: () => void;
 }
@@ -41,124 +43,56 @@ const SPEED_OPTIONS: readonly { readonly speed: SimulationSpeed; readonly label:
   { speed: 4, label: '4x' },
 ];
 
-interface RackBayVisual {
-  readonly key: string;
-  readonly label: string;
-  readonly spanU: number;
-  readonly kind: '1u' | '2u' | 'ups' | 'pending' | 'empty';
-}
-
-function buildPayloadBayVisuals(
-  payloadCapacityU: number,
-  units: readonly HardwareInstance[],
-  pending: readonly PendingDelivery[],
-): readonly RackBayVisual[] {
-  const bays: RackBayVisual[] = [];
-  let used = 0;
-
-  // Order compute servers first, then 2U Rack UPS at bottom visually
-  const orderedUnits = [...units].sort((a, b) => {
-    const rank = (u: HardwareInstance): number => {
-      if (u.category === 'compute') return u.hardwareId === 'hw_rack_2u_ent' ? 0 : 1;
-      return 2;
-    };
-    return rank(a) - rank(b);
-  });
-
-  for (const unit of orderedUnits) {
-    const spec = HARDWARE_BY_ID[unit.hardwareId];
-    const spanU = Math.max(1, Math.min(spec.rackUnits, payloadCapacityU - used));
-    if (used >= payloadCapacityU) break;
-    bays.push({
-      key: unit.id,
-      label:
-        spec.category === 'power'
-          ? `⚡ [${spec.rackUnits}U] SAI Rack`
-          : `[${spec.rackUnits}U] ${unit.hostname}`,
-      spanU,
-      kind:
-        spec.category === 'power'
-          ? 'ups'
-          : spec.rackUnits >= 2
-            ? '2u'
-            : '1u',
-    });
-    used += spanU;
-  }
-
-  for (const delivery of pending) {
-    const spec = HARDWARE_BY_ID[delivery.hardwareId];
-    const spanU = Math.max(1, Math.min(spec.rackUnits, payloadCapacityU - used));
-    if (used >= payloadCapacityU) break;
-    bays.push({
-      key: delivery.id,
-      label: `[${spec.rackUnits}U] En ruta (${delivery.remainingTicks}t)`,
-      spanU,
-      kind: 'pending',
-    });
-    used += spanU;
-  }
-
-  for (let i = used; i < payloadCapacityU; i++) {
-    bays.push({
-      key: `empty_${i}`,
-      label: '[Vacío]',
-      spanU: 1,
-      kind: 'empty',
-    });
-  }
-
-  return bays;
-}
-
-function estimateUnitDisplayWatts(unit: HardwareInstance): number {
-  if (
-    unit.status === 'AWAITING_INSTALL' ||
-    unit.status === 'INSTALLING' ||
-    unit.status === 'OFFLINE_MANUAL' ||
-    unit.status === 'OFFLINE_BROKEN' ||
-    unit.status === 'REBOOTING' ||
-    unit.status === 'THERMAL_SHUTDOWN'
-  ) {
-    return 0;
-  }
-  const spec = HARDWARE_BY_ID[unit.hardwareId];
-  if (spec.category === 'compute') {
-    const load = Math.max(0, Math.min(1, unit.cpuLoadRatio));
-    return Math.round(
-      spec.idlePowerDrawWatts +
-        (spec.powerDrawWatts - spec.idlePowerDrawWatts) * load,
-    );
-  }
-  return Math.round(spec.powerDrawWatts);
-}
-
 export function HudOverlay({
   gameState,
   selectedHardwareId,
   selectedRackId,
   rackInspectNonce = 0,
-  onSelectHardware,
   onSelectRack,
+  onRackFocusChange,
   onDispatch,
   onReset,
 }: HudOverlayProps) {
   const [openTab, setOpenTab] = useState<DrawerTab>(null);
+  const [confirmRetireUnitId, setConfirmRetireUnitId] = useState<string | null>(
+    null,
+  );
 
-  // Automatically open the Rack Inspector when the user taps a 5U cabinet on the canvas
+  // Automatically open the 5U Rack Front View when the user taps a 5U cabinet on the canvas
   useEffect(() => {
     if (rackInspectNonce > 0 && selectedRackId !== null) {
       setOpenTab('node');
     }
   }, [rackInspectNonce, selectedRackId]);
 
-  const selectedRack =
+  const selectedRackIndex =
     selectedRackId !== null
-      ? (gameState.racks.find((r) => r.id === selectedRackId) ?? null)
-      : null;
+      ? gameState.racks.findIndex((r) => r.id === selectedRackId)
+      : -1;
+  const selectedRack =
+    selectedRackIndex >= 0 ? gameState.racks[selectedRackIndex] : null;
+
+  // Keep canvas smooth camera zoom synchronized with whether the 5U Rack Front View is visible
+  const activeFocusedRackId =
+    openTab === 'node' && selectedRack !== null ? selectedRack.id : null;
+  useEffect(() => {
+    onRackFocusChange?.(activeFocusedRackId);
+  }, [activeFocusedRackId, onRackFocusChange]);
+
+  // Reset 2-tap retire confirmation when changing unit or closing inspector
+  useEffect(() => {
+    setConfirmRetireUnitId(null);
+  }, [selectedHardwareId, openTab]);
+
+  useEffect(() => {
+    if (confirmRetireUnitId === null) return;
+    const timer = window.setTimeout(() => setConfirmRetireUnitId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmRetireUnitId]);
 
   const selectedUnit =
     gameState.hardware.find((h) => h.id === selectedHardwareId) ??
+    gameState.hardware.find((h) => h.rackId === null) ??
     gameState.hardware[0] ??
     null;
 
@@ -277,56 +211,6 @@ export function HudOverlay({
     ).length;
 
   const recentLogs = gameState.logs.slice(-14).reverse();
-
-  // Compute live 5U rack breakdown: Top 1U ToR Switch vs Lower 4U Payload (Servers / 2U Rack UPS)
-  const selectedRackUnits = selectedRack
-    ? gameState.hardware.filter((u) => u.rackId === selectedRack.id)
-    : [];
-  const selectedRackPending = selectedRack
-    ? gameState.pendingDeliveries.filter(
-        (d) => d.targetRackId === selectedRack.id,
-      )
-    : [];
-  const selectedRackTorUnit =
-    selectedRackUnits.find(
-      (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'rack_tor',
-    ) ?? null;
-  const selectedRackTorPending =
-    selectedRackPending.find(
-      (d) => HARDWARE_BY_ID[d.hardwareId].mountType === 'rack_tor',
-    ) ?? null;
-  const selectedRackPayloadUnits = selectedRackUnits.filter(
-    (u) => HARDWARE_BY_ID[u.hardwareId].mountType !== 'rack_tor',
-  );
-  const selectedRackPayloadPending = selectedRackPending.filter(
-    (d) => HARDWARE_BY_ID[d.hardwareId].mountType !== 'rack_tor',
-  );
-  const selectedRackWatts = selectedRack
-    ? RACK_CABINETS_BY_ID[selectedRack.cabinetId].powerDrawWatts +
-      selectedRackUnits.reduce(
-        (sum, u) => sum + estimateUnitDisplayWatts(u),
-        0,
-      )
-    : 0;
-  const selectedRackPayloadBays = selectedRack
-    ? buildPayloadBayVisuals(
-        selectedRack.payloadCapacityU,
-        selectedRackPayloadUnits,
-        selectedRackPayloadPending,
-      )
-    : [];
-
-  const torBasicSpec = HARDWARE_BY_ID.hw_switch_basic;
-  const torGigabitSpec = HARDWARE_BY_ID.hw_switch_gigabit;
-  const isGigabitUnlocked =
-    torGigabitSpec.requiredTechId === null ||
-    gameState.research.completedTechIds.includes(torGigabitSpec.requiredTechId);
-  const server1uSpec = HARDWARE_BY_ID.hw_rack_1u;
-  const server2uSpec = HARDWARE_BY_ID.hw_rack_2u_ent;
-  const rackUps2uSpec = HARDWARE_BY_ID.hw_ups_basic;
-  const is2uUnlocked =
-    server2uSpec.requiredTechId === null ||
-    gameState.research.completedTechIds.includes(server2uSpec.requiredTechId);
 
   return (
     <div className="hud-root" aria-label="HUD de telemetría y controles">
@@ -508,7 +392,17 @@ export function HudOverlay({
           </div>
         ) : null}
 
-        {openTab !== null ? (
+        {openTab === 'node' && selectedRack !== null ? (
+          <RackFrontView
+            gameState={gameState}
+            rack={selectedRack}
+            rackIndex={selectedRackIndex}
+            onSelectRack={(rackId) => onSelectRack(rackId)}
+            onClose={() => setOpenTab(null)}
+            onOpenTech={() => setOpenTab('tech')}
+            onDispatch={onDispatch}
+          />
+        ) : openTab !== null ? (
           <section
             id={openTab === 'traffic' ? 'traffic-monitor-sheet' : undefined}
             className={`hud-drawer ${openTab === 'traffic' ? 'hud-traffic-sheet' : ''}`}
@@ -524,8 +418,8 @@ export function HudOverlay({
                 {openTab === 'traffic'
                   ? 'Monitor de Tráfico'
                   : openTab === 'node'
-                    ? selectedRack
-                      ? `Armario ${selectedRack.name}`
+                    ? selectedUnit
+                      ? `${selectedUnit.hostname} · ${HARDWARE_BY_ID[selectedUnit.hardwareId].name}`
                       : 'Inspector de Hardware'
                     : openTab === 'shop'
                       ? `Tienda Era 1 (${gameState.room.usedRackUnits}/${gameState.room.maxRackUnits}U · ⚡ ${Math.round(gameState.totalPowerWatts)}/${gameState.maxPowerWatts}W)`
@@ -536,9 +430,10 @@ export function HudOverlay({
               <button
                 type="button"
                 className="hud-btn"
+                aria-label="Cerrar panel"
                 onClick={() => setOpenTab(null)}
               >
-                Cerrar
+                ✕
               </button>
             </div>
 
@@ -714,369 +609,101 @@ export function HudOverlay({
               </div>
             ) : null}
 
-            {openTab === 'node' && selectedRack ? (
-              <div className="hud-list">
-                <div className="hud-card">
-                  <div className="hud-card-meta">
-                    <span className="hud-card-title">
-                      {selectedRack.name} · {selectedRack.usedU}/
-                      {selectedRack.totalU}U (1U ToR +{' '}
-                      {selectedRack.payloadCapacityU}U Equipos)
-                    </span>
-                    <span className="hud-card-sub">
-                      ToR: {selectedRack.torUsedU}/{selectedRack.torCapacityU}U ·
-                      Bahías inf.: {selectedRack.payloadUsedU}/
-                      {selectedRack.payloadCapacityU}U · ⚡{' '}
-                      {Math.round(selectedRackWatts)}W
-                    </span>
-                  </div>
-                </div>
+            {openTab === 'node' && selectedUnit ? (
+              (() => {
+                const unitSpec = HARDWARE_BY_ID[selectedUnit.hardwareId];
+                const unitWatts = estimateUnitDisplayWatts(selectedUnit);
+                const unitRefund = Math.round(
+                  unitSpec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
+                );
+                const hasRelevantIncident = gameState.activeIncidents.some(
+                  (inc) =>
+                    inc.targetHardwareId === selectedUnit.id ||
+                    (selectedUnit.category === 'cooling' &&
+                      inc.incidentId === 'inc_overheating') ||
+                    (selectedUnit.category === 'network' &&
+                      inc.incidentId === 'inc_traffic_spike'),
+                );
+                const isBusy =
+                  gameState.engineer.activeTask?.targetHardwareId ===
+                    selectedUnit.id || selectedUnit.status === 'INSTALLING';
+                const isRetireArmed = confirmRetireUnitId === selectedUnit.id;
+                const roundedServedRps = Math.round(selectedUnit.servedRps);
+                const roundedEffectiveRps = Math.round(
+                  selectedUnit.effectiveRps > 0
+                    ? selectedUnit.effectiveRps
+                    : unitSpec.specs.kind === 'network'
+                      ? unitSpec.specs.maxRps
+                      : unitSpec.specs.kind === 'compute'
+                        ? unitSpec.specs.nominalRps
+                        : 0,
+                );
 
-                {/* Sección 1: Ranura de Red (ToR Switch: 1U Superior) */}
-                <h3 className="hud-section-title">
-                  Ranura de Red · ToR Switch (1U Superior)
-                </h3>
-                {selectedRackTorUnit ? (
-                  (() => {
-                    const torSpec = HARDWARE_BY_ID[selectedRackTorUnit.hardwareId];
-                    const torMaxRps =
-                      torSpec.specs.kind === 'network'
-                        ? torSpec.specs.maxRps
-                        : 120;
-                    const torRefund = Math.round(
-                      torSpec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
-                    );
-                    const torHasIncident = gameState.activeIncidents.some(
-                      (inc) => inc.targetHardwareId === selectedRackTorUnit.id,
-                    );
-                    const torBusy =
-                      gameState.engineer.activeTask?.targetHardwareId ===
-                        selectedRackTorUnit.id ||
-                      selectedRackTorUnit.status === 'INSTALLING';
-                    return (
-                      <div className="hud-card hud-tor-card">
-                        <div className="hud-card-meta">
-                          <span className="hud-card-title">
-                            {selectedRackTorUnit.hostname} · {torSpec.name}
-                          </span>
-                          <div className="hud-badge-row">
-                            <span className="hud-badge hud-badge-net">
-                              ToR 1U
-                            </span>
-                            <span className="hud-badge">{torMaxRps} RPS</span>
-                            <span className="hud-badge">
-                              ⚡ {estimateUnitDisplayWatts(selectedRackTorUnit)}W
-                            </span>
-                            <span className="hud-badge">
-                              {selectedRackTorUnit.status}
-                            </span>
-                          </div>
-                        </div>
-                        <div
-                          style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}
-                        >
-                          {selectedRackTorUnit.status === 'AWAITING_INSTALL' ? (
-                            <button
-                              type="button"
-                              className="hud-btn hud-btn-active"
-                              onClick={() =>
-                                onDispatch({
-                                  type: 'INSTALL_HARDWARE',
-                                  instanceId: selectedRackTorUnit.id,
-                                })
-                              }
-                            >
-                              Instalar ToR
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className={`hud-btn ${torHasIncident ? 'hud-btn-danger' : 'hud-btn-active'}`}
-                              disabled={
-                                selectedRackTorUnit.maintenanceCooldownRemaining >
-                                  0 && !torHasIncident
-                              }
-                              onClick={() =>
-                                onDispatch({
-                                  type: 'SMART_MAINTAIN',
-                                  target: {
-                                    kind: 'hardware',
-                                    instanceId: selectedRackTorUnit.id,
-                                  },
-                                })
-                              }
-                            >
-                              {torHasIncident
-                                ? 'Reparar'
-                                : selectedRackTorUnit.maintenanceCooldownRemaining >
-                                    0
-                                  ? `CD (${selectedRackTorUnit.maintenanceCooldownRemaining}t)`
-                                  : 'Mantener'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="hud-btn"
-                            onClick={() => {
-                              onSelectHardware(selectedRackTorUnit.id);
-                              onSelectRack(null);
-                            }}
-                          >
-                            Detalles
-                          </button>
-                          <button
-                            type="button"
-                            className="hud-btn hud-btn-danger"
-                            disabled={torBusy}
-                            onClick={() =>
-                              onDispatch({
-                                type: 'SELL_HARDWARE',
-                                instanceId: selectedRackTorUnit.id,
-                              })
-                            }
-                          >
-                            Retirar (+${torRefund})
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()
-                ) : selectedRackTorPending ? (
-                  <div className="hud-card hud-tor-card">
-                    <div className="hud-card-meta">
-                      <span className="hud-card-title">
-                        En tránsito:{' '}
-                        {HARDWARE_BY_ID[selectedRackTorPending.hardwareId].name}
-                      </span>
-                      <span className="hud-card-sub">
-                        Bahía 1U ToR reservada · Llega en{' '}
-                        {selectedRackTorPending.remainingTicks}t
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="hud-card hud-tor-card-missing">
-                    <div className="hud-card-meta">
-                      <span className="hud-card-title">
-                        ⚠ Bahía ToR (1U) vacía
-                      </span>
-                      <span className="hud-card-sub">
-                        Sin Switch ToR instalado, los servidores de este armario
-                        no reciben tráfico.
-                      </span>
-                      <div className="hud-quick-mount-row">
-                        <button
-                          type="button"
-                          className="hud-btn hud-btn-active"
-                          disabled={gameState.money < torBasicSpec.purchaseCost}
-                          onClick={() =>
-                            onDispatch({
-                              type: 'BUY_HARDWARE',
-                              hardwareId: 'hw_switch_basic',
-                              rackId: selectedRack.id,
-                            })
-                          }
-                        >
-                          + ToR FE 1U ($
-                          {torBasicSpec.purchaseCost})
-                        </button>
-                        {isGigabitUnlocked ? (
-                          <button
-                            type="button"
-                            className="hud-btn hud-btn-active"
-                            disabled={
-                              gameState.money < torGigabitSpec.purchaseCost
-                            }
-                            onClick={() =>
-                              onDispatch({
-                                type: 'BUY_HARDWARE',
-                                hardwareId: 'hw_switch_gigabit',
-                                rackId: selectedRack.id,
-                              })
-                            }
-                          >
-                            + ToR GbE 1U ($
-                            {torGigabitSpec.purchaseCost})
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="hud-btn"
-                            onClick={() => setOpenTab('tech')}
-                          >
-                            I+D Switch GbE
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Sección 2: Bahías Inferiores (4U: Servidores / SAI) */}
-                <h3 className="hud-section-title">
-                  Bahías Inferiores ({selectedRack.payloadUsedU}/
-                  {selectedRack.payloadCapacityU}U: Servidores / SAI)
-                </h3>
-                <div className="hud-card">
-                  <div className="hud-card-meta">
-                    <div
-                      className="hud-bay-grid"
-                      aria-label={`Bahías inferiores: ${selectedRack.payloadUsedU} de ${selectedRack.payloadCapacityU}U ocupados`}
-                    >
-                      {selectedRackPayloadBays.map((bay) => (
-                        <span
-                          key={bay.key}
-                          className={`hud-bay-slot ${
-                            bay.kind === '2u'
-                              ? 'hud-bay-slot-2u'
-                              : bay.kind === 'ups'
-                                ? 'hud-bay-slot-ups'
-                                : bay.kind === '1u'
-                                  ? 'hud-bay-slot-1u'
-                                  : bay.kind === 'pending'
-                                    ? 'hud-bay-slot-pending'
-                                    : 'hud-bay-slot-empty'
-                          }`}
-                        >
-                          {bay.label}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="hud-quick-mount-row">
-                      <button
-                        type="button"
-                        className="hud-btn hud-btn-active"
-                        disabled={
-                          selectedRack.payloadFreeU < server1uSpec.rackUnits ||
-                          gameState.money < server1uSpec.purchaseCost
-                        }
-                        onClick={() =>
-                          onDispatch({
-                            type: 'BUY_SERVER',
-                            hardwareId: 'hw_rack_1u',
-                            rackId: selectedRack.id,
-                          })
-                        }
-                      >
-                        {selectedRack.payloadFreeU < server1uSpec.rackUnits
-                          ? 'Sin hueco 1U'
-                          : `+ Srv 1U ($${server1uSpec.purchaseCost})`}
-                      </button>
-
-                      {is2uUnlocked ? (
-                        <button
-                          type="button"
-                          className="hud-btn hud-btn-active"
-                          disabled={
-                            selectedRack.payloadFreeU < server2uSpec.rackUnits ||
-                            gameState.money < server2uSpec.purchaseCost
-                          }
-                          onClick={() =>
-                            onDispatch({
-                              type: 'BUY_SERVER',
-                              hardwareId: 'hw_rack_2u_ent',
-                              rackId: selectedRack.id,
-                            })
-                          }
-                        >
-                          {selectedRack.payloadFreeU < server2uSpec.rackUnits
-                            ? 'Sin 2U libres'
-                            : `+ Srv 2U ($${server2uSpec.purchaseCost})`}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="hud-btn"
-                          onClick={() => setOpenTab('tech')}
-                        >
-                          I+D Srv 2U
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        className="hud-btn hud-btn-active"
-                        disabled={
-                          selectedRack.payloadFreeU < rackUps2uSpec.rackUnits ||
-                          gameState.money < rackUps2uSpec.purchaseCost
-                        }
-                        onClick={() =>
-                          onDispatch({
-                            type: 'BUY_HARDWARE',
-                            hardwareId: 'hw_ups_basic',
-                            rackId: selectedRack.id,
-                          })
-                        }
-                      >
-                        {selectedRack.payloadFreeU < rackUps2uSpec.rackUnits
-                          ? 'Sin 2U para SAI'
-                          : `+ SAI 2U ($${rackUps2uSpec.purchaseCost})`}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {selectedRackPayloadUnits.length === 0 &&
-                selectedRackPayloadPending.length === 0 ? (
-                  <div className="hud-card">
-                    <span className="hud-card-sub">
-                      Bahías inferiores vacías ({selectedRack.payloadCapacityU}U
-                      disponibles). Monta servidores 1U/2U o un SAI de Rack 2U.
-                    </span>
-                  </div>
-                ) : null}
-
-                {selectedRackPayloadUnits.map((unit) => {
-                  const spec = HARDWARE_BY_ID[unit.hardwareId];
-                  const unitWatts = estimateUnitDisplayWatts(unit);
-                  const refund = Math.round(
-                    spec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
-                  );
-                  const hasIncident = gameState.activeIncidents.some(
-                    (inc) => inc.targetHardwareId === unit.id,
-                  );
-                  const isBusyOnUnit =
-                    gameState.engineer.activeTask?.targetHardwareId ===
-                      unit.id || unit.status === 'INSTALLING';
-                  const isRackUps = unit.hardwareId === 'hw_ups_basic';
-                  return (
-                    <div key={unit.id} className="hud-card">
+                return (
+                  <div className="hud-list">
+                    <div className="hud-card">
                       <div className="hud-card-meta">
-                        <span className="hud-card-title">
-                          {unit.hostname} · {spec.name}
-                        </span>
                         <div className="hud-badge-row">
-                          <span
-                            className={`hud-badge ${isRackUps ? 'hud-badge-ups' : 'hud-badge-u'}`}
-                          >
-                            {spec.rackUnits}U
+                          <span className="hud-badge">
+                            {selectedUnit.status}
                           </span>
                           <span className="hud-badge">⚡ {unitWatts}W</span>
-                          <span className="hud-badge">{unit.status}</span>
-                          {unit.category === 'compute' ? (
-                            <span className="hud-badge">
-                              {unit.servedRps.toFixed(0)}/
-                              {unit.effectiveRps.toFixed(0)} RPS
+                          {selectedUnit.category === 'network' ||
+                          selectedUnit.category === 'compute' ? (
+                            <span className="hud-badge hud-badge-u">
+                              {roundedServedRps}/{roundedEffectiveRps} RPS
                             </span>
                           ) : null}
-                          {isRackUps && gameState.room.powerZoneUnlocked ? (
-                            <span className="hud-badge hud-badge-eff">
-                              Retirar libera 2U
+                          {selectedUnit.category === 'compute' ? (
+                            <>
+                              <span className="hud-badge">
+                                RAM {Math.round(selectedUnit.ramUsedRatio * 100)}%
+                              </span>
+                              <span className="hud-badge">
+                                Disco{' '}
+                                {Math.round(selectedUnit.diskUsedRatio * 100)}%
+                              </span>
+                            </>
+                          ) : null}
+                          {selectedUnit.category === 'cooling' ? (
+                            <span className="hud-badge hud-badge-u">
+                              Frío -{unitSpec.coolingCapacityUnits}u
+                            </span>
+                          ) : null}
+                          {selectedUnit.category === 'power' &&
+                          unitSpec.specs.kind === 'power' ? (
+                            <span className="hud-badge hud-badge-ups">
+                              Respaldo {unitSpec.specs.backupCapacityWatts}W
+                            </span>
+                          ) : null}
+                          {selectedUnit.maintenanceBoostRemainingTicks > 0 ? (
+                            <span className="hud-badge hud-badge-ok">
+                              Boost {selectedUnit.maintenanceBoostRemainingTicks}t
                             </span>
                           ) : null}
                         </div>
                       </div>
+
                       <div
                         style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}
                       >
-                        {unit.status === 'AWAITING_INSTALL' ? (
+                        {selectedUnit.rackId !== null ? (
+                          <button
+                            type="button"
+                            className="hud-btn"
+                            onClick={() => onSelectRack(selectedUnit.rackId)}
+                          >
+                            Ver Armario
+                          </button>
+                        ) : null}
+                        {selectedUnit.status === 'AWAITING_INSTALL' ? (
                           <button
                             type="button"
                             className="hud-btn hud-btn-active"
                             onClick={() =>
                               onDispatch({
                                 type: 'INSTALL_HARDWARE',
-                                instanceId: unit.id,
+                                instanceId: selectedUnit.id,
                               })
                             }
                           >
@@ -1085,274 +712,108 @@ export function HudOverlay({
                         ) : (
                           <button
                             type="button"
-                            className={`hud-btn ${hasIncident ? 'hud-btn-danger' : 'hud-btn-active'}`}
+                            className={`hud-btn ${
+                              hasRelevantIncident
+                                ? 'hud-btn-danger'
+                                : 'hud-btn-active'
+                            }`}
                             disabled={
-                              unit.maintenanceCooldownRemaining > 0 &&
-                              !hasIncident
+                              selectedUnit.maintenanceCooldownRemaining > 0 &&
+                              !hasRelevantIncident
                             }
                             onClick={() =>
                               onDispatch({
                                 type: 'SMART_MAINTAIN',
                                 target: {
                                   kind: 'hardware',
-                                  instanceId: unit.id,
+                                  instanceId: selectedUnit.id,
                                 },
                               })
                             }
                           >
-                            {hasIncident
-                              ? 'Reparar'
-                              : unit.maintenanceCooldownRemaining > 0
-                                ? `CD (${unit.maintenanceCooldownRemaining}t)`
-                                : 'Mantener'}
+                            {hasRelevantIncident
+                              ? '🔧 Reparar'
+                              : selectedUnit.maintenanceCooldownRemaining > 0
+                                ? `🔧 ${selectedUnit.maintenanceCooldownRemaining}t`
+                                : selectedUnit.category === 'cooling'
+                                  ? '🔧 Filtros'
+                                  : selectedUnit.category === 'network'
+                                    ? '🔧 Caché'
+                                    : selectedUnit.category === 'power'
+                                      ? '🔧 Test SAI'
+                                      : '🔧 Mantener'}
                           </button>
                         )}
+                        {selectedUnit.category === 'compute' ? (
+                          <>
+                            <button
+                              type="button"
+                              className="hud-btn"
+                              onClick={() =>
+                                onDispatch({
+                                  type: 'CLEAN_LOGS',
+                                  instanceId: selectedUnit.id,
+                                })
+                              }
+                            >
+                              Logs
+                            </button>
+                            <button
+                              type="button"
+                              className="hud-btn"
+                              onClick={() =>
+                                onDispatch({
+                                  type: 'REBOOT_SERVER',
+                                  instanceId: selectedUnit.id,
+                                })
+                              }
+                            >
+                              Reiniciar
+                            </button>
+                          </>
+                        ) : null}
                         <button
                           type="button"
                           className="hud-btn"
+                          onClick={() =>
+                            onDispatch({
+                              type: 'TOGGLE_HARDWARE_POWER',
+                              instanceId: selectedUnit.id,
+                            })
+                          }
+                        >
+                          {selectedUnit.status === 'OFFLINE_MANUAL'
+                            ? 'Encender'
+                            : 'Apagar'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`hud-btn ${isRetireArmed ? 'hud-btn-danger' : ''}`}
+                          disabled={isBusy}
+                          aria-label={
+                            isRetireArmed
+                              ? `Confirmar retirar ${selectedUnit.hostname} (+$${unitRefund})`
+                              : `Retirar ${selectedUnit.hostname}`
+                          }
                           onClick={() => {
-                            onSelectHardware(unit.id);
-                            onSelectRack(null);
+                            if (isRetireArmed) {
+                              setConfirmRetireUnitId(null);
+                              onDispatch({
+                                type: 'SELL_HARDWARE',
+                                instanceId: selectedUnit.id,
+                              });
+                            } else {
+                              setConfirmRetireUnitId(selectedUnit.id);
+                            }
                           }}
                         >
-                          Detalles
-                        </button>
-                        <button
-                          type="button"
-                          className="hud-btn hud-btn-danger"
-                          disabled={isBusyOnUnit}
-                          onClick={() =>
-                            onDispatch({
-                              type: 'SELL_HARDWARE',
-                              instanceId: unit.id,
-                            })
-                          }
-                        >
-                          Retirar (+${refund})
+                          {isRetireArmed ? `✓ +$${unitRefund}` : '🗑'}
                         </button>
                       </div>
                     </div>
-                  );
-                })}
-
-                {selectedRackPayloadPending.map((delivery) => {
-                  const spec = HARDWARE_BY_ID[delivery.hardwareId];
-                  return (
-                    <div key={delivery.id} className="hud-card">
-                      <div className="hud-card-meta">
-                        <span className="hud-card-title">
-                          En tránsito: {spec.name}
-                        </span>
-                        <span className="hud-card-sub">
-                          {spec.rackUnits}U reservados en bahías inf. · Llega en{' '}
-                          {delivery.remainingTicks}t
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {gameState.racks.map((rack, idx) => (
-                    <button
-                      key={rack.id}
-                      type="button"
-                      className={`hud-btn ${rack.id === selectedRack.id ? 'hud-btn-active' : ''}`}
-                      onClick={() => onSelectRack(rack.id)}
-                    >
-                      R{idx + 1} ({rack.usedU}/{rack.totalU}U
-                      {!rack.hasOperationalTor ? ' ⚠' : ''})
-                    </button>
-                  ))}
-                  {gameState.hardware
-                    .filter((u) => u.rackId === null)
-                    .map((unit) => (
-                      <button
-                        key={unit.id}
-                        type="button"
-                        className="hud-btn"
-                        onClick={() => {
-                          onSelectRack(null);
-                          onSelectHardware(unit.id);
-                        }}
-                      >
-                        {unit.hostname}
-                      </button>
-                    ))}
-                </div>
-              </div>
-            ) : openTab === 'node' && selectedUnit ? (
-              <div className="hud-list">
-                <div className="hud-card">
-                  <div className="hud-card-meta">
-                    <span className="hud-card-title">
-                      {selectedUnit.hostname} ·{' '}
-                      {HARDWARE_BY_ID[selectedUnit.hardwareId].name}
-                    </span>
-                    <span className="hud-card-sub">
-                      Estado: {selectedUnit.status} · ⚡{' '}
-                      {estimateUnitDisplayWatts(selectedUnit)}W · RPS:{' '}
-                      {selectedUnit.servedRps.toFixed(1)}/
-                      {selectedUnit.effectiveRps.toFixed(1)} · RAM:{' '}
-                      {Math.round(selectedUnit.ramUsedRatio * 100)}% · Disco:{' '}
-                      {Math.round(selectedUnit.diskUsedRatio * 100)}%
-                      {selectedUnit.maintenanceBoostRemainingTicks > 0
-                        ? ` · Boost ${selectedUnit.maintenanceBoostRemainingTicks}t`
-                        : ''}
-                    </span>
                   </div>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    {selectedUnit.rackId !== null ? (
-                      <button
-                        type="button"
-                        className="hud-btn"
-                        onClick={() => onSelectRack(selectedUnit.rackId)}
-                      >
-                        Ver Armario
-                      </button>
-                    ) : null}
-                    {selectedUnit.status === 'AWAITING_INSTALL' ? (
-                      <button
-                        type="button"
-                        className="hud-btn hud-btn-active"
-                        onClick={() =>
-                          onDispatch({
-                            type: 'INSTALL_HARDWARE',
-                            instanceId: selectedUnit.id,
-                          })
-                        }
-                      >
-                        Instalar
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="hud-btn hud-btn-active"
-                        disabled={
-                          selectedUnit.maintenanceCooldownRemaining > 0 &&
-                          !gameState.activeIncidents.some(
-                            (inc) =>
-                              inc.targetHardwareId === selectedUnit.id ||
-                              (selectedUnit.category === 'cooling' &&
-                                inc.incidentId === 'inc_overheating') ||
-                              (selectedUnit.category === 'network' &&
-                                inc.incidentId === 'inc_traffic_spike'),
-                          )
-                        }
-                        onClick={() =>
-                          onDispatch({
-                            type: 'SMART_MAINTAIN',
-                            target: {
-                              kind: 'hardware',
-                              instanceId: selectedUnit.id,
-                            },
-                          })
-                        }
-                      >
-                        {selectedUnit.maintenanceCooldownRemaining > 0
-                          ? `Mantenimiento (${selectedUnit.maintenanceCooldownRemaining}t)`
-                          : selectedUnit.category === 'cooling'
-                            ? 'Limpiar Filtros'
-                            : selectedUnit.category === 'network'
-                              ? 'Purgar Caché'
-                              : selectedUnit.category === 'power'
-                                ? 'Test UPS'
-                                : 'Mantener'}
-                      </button>
-                    )}
-                    {selectedUnit.category === 'compute' ? (
-                      <>
-                        <button
-                          type="button"
-                          className="hud-btn"
-                          onClick={() =>
-                            onDispatch({
-                              type: 'CLEAN_LOGS',
-                              instanceId: selectedUnit.id,
-                            })
-                          }
-                        >
-                          Purgar Logs
-                        </button>
-                        <button
-                          type="button"
-                          className="hud-btn"
-                          onClick={() =>
-                            onDispatch({
-                              type: 'REBOOT_SERVER',
-                              instanceId: selectedUnit.id,
-                            })
-                          }
-                        >
-                          Reiniciar
-                        </button>
-                      </>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="hud-btn"
-                      onClick={() =>
-                        onDispatch({
-                          type: 'TOGGLE_HARDWARE_POWER',
-                          instanceId: selectedUnit.id,
-                        })
-                      }
-                    >
-                      {selectedUnit.status === 'OFFLINE_MANUAL'
-                        ? 'Encender'
-                        : 'Apagar'}
-                    </button>
-                    <button
-                      type="button"
-                      className="hud-btn hud-btn-danger"
-                      disabled={
-                        gameState.engineer.activeTask?.targetHardwareId ===
-                          selectedUnit.id ||
-                        selectedUnit.status === 'INSTALLING'
-                      }
-                      onClick={() =>
-                        onDispatch({
-                          type: 'SELL_HARDWARE',
-                          instanceId: selectedUnit.id,
-                        })
-                      }
-                    >
-                      Retirar (+$
-                      {Math.round(
-                        HARDWARE_BY_ID[selectedUnit.hardwareId].purchaseCost *
-                          ECONOMY_CONFIG.salvageRefundRate,
-                      )}
-                      )
-                    </button>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {gameState.racks.map((rack, idx) => (
-                    <button
-                      key={rack.id}
-                      type="button"
-                      className="hud-btn"
-                      onClick={() => onSelectRack(rack.id)}
-                    >
-                      R{idx + 1} ({rack.usedU}/{rack.totalU}U)
-                    </button>
-                  ))}
-                  {gameState.hardware.map((unit) => (
-                    <button
-                      key={unit.id}
-                      type="button"
-                      className={`hud-btn ${unit.id === selectedUnit.id ? 'hud-btn-active' : ''}`}
-                      onClick={() => {
-                        onSelectRack(null);
-                        onSelectHardware(unit.id);
-                      }}
-                    >
-                      {unit.hostname}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                );
+              })()
             ) : null}
 
             {openTab === 'shop' ? (
