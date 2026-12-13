@@ -118,6 +118,13 @@ const MIN_SCREEN_TOUCH_PX = 44;
 const POP_DURATION_SEC = 0.46;
 
 /**
+ * Target entity for smooth interactive camera zoom (either a 5U rack cabinet or any floor/wall hardware unit).
+ */
+export type CameraFocusTarget =
+  | { readonly kind: 'rack'; readonly id: string }
+  | { readonly kind: 'hardware'; readonly id: string };
+
+/**
  * 2.5D Isometric (2:1) CPD Server Room Scene in PixiJS 8.
  * Features an illuminated high-contrast diorama (light steel-blue raised floor, medium-light
  * metallic walls with top LED strips over a dark exterior), depth-sorted racks & engineer
@@ -164,14 +171,14 @@ export class ServerRoomScene {
   private viewportW = 390;
   private viewportH = 844;
 
-  // Isometric camera state (pan + zoom + smooth rack focus tween)
+  // Isometric camera state (pan + zoom + smooth equipment/rack focus tween)
   private camX = 0;
   private camY = 0;
   private camZoom = 0.72;
   private defaultZoom = 0.72;
   private cameraUserMoved = false;
 
-  private focusedRackId: string | null = null;
+  private focusTarget: CameraFocusTarget | null = null;
   private savedCameraBeforeFocus: {
     x: number;
     y: number;
@@ -874,15 +881,24 @@ export class ServerRoomScene {
   }
 
   /**
-   * Smoothly zooms & centers the isometric camera onto the inspected 5U rack cabinet,
-   * and smoothly restores the previous camera position & zoom when closed (rackId === null).
+   * Smoothly zooms & centers the isometric camera onto any inspected 5U rack cabinet
+   * or floor/wall hardware unit (Edge Firewall, Tower, Wall A/C, Floor UPS),
+   * and smoothly restores the previous camera position & zoom when closed (target === null).
    */
-  public setFocusedRack(rackId: string | null): void {
+  public setFocusTarget(target: CameraFocusTarget | null): void {
     if (this.destroyed) return;
-    if (rackId === this.focusedRackId) return;
+    if (
+      this.focusTarget !== null &&
+      target !== null &&
+      this.focusTarget.kind === target.kind &&
+      this.focusTarget.id === target.id
+    ) {
+      return;
+    }
+    if (this.focusTarget === null && target === null) return;
 
-    if (rackId !== null) {
-      if (this.focusedRackId === null) {
+    if (target !== null) {
+      if (this.focusTarget === null) {
         this.savedCameraBeforeFocus = {
           x: this.camX,
           y: this.camY,
@@ -890,13 +906,13 @@ export class ServerRoomScene {
           userMoved: this.cameraUserMoved,
         };
       }
-      this.focusedRackId = rackId;
-      const target = this.computeRackFocusTarget(rackId);
-      if (target) {
-        this.startCameraTween(target.x, target.y, target.zoom, 0.34);
+      this.focusTarget = target;
+      const camTarget = this.computeFocusTarget(target);
+      if (camTarget) {
+        this.startCameraTween(camTarget.x, camTarget.y, camTarget.zoom, 0.34);
       }
     } else {
-      this.focusedRackId = null;
+      this.focusTarget = null;
       const saved = this.savedCameraBeforeFocus;
       this.savedCameraBeforeFocus = null;
       if (saved) {
@@ -906,28 +922,54 @@ export class ServerRoomScene {
     }
   }
 
-  private computeRackFocusTarget(rackId: string): {
+  /**
+   * Convenience wrapper focusing a 5U rack cabinet by id.
+   */
+  public setFocusedRack(rackId: string | null): void {
+    this.setFocusTarget(rackId !== null ? { kind: 'rack', id: rackId } : null);
+  }
+
+  private computeFocusTarget(target: CameraFocusTarget): {
     readonly x: number;
     readonly y: number;
     readonly zoom: number;
   } | null {
-    const handle = this.machineHandles.find(
-      (h) => h.kind === 'rackCabinet5u' && h.rackCabinetId === rackId,
-    );
     let gx: number;
     let gy: number;
+    let elevation = 36;
 
-    if (handle) {
+    if (target.kind === 'rack') {
+      const handle = this.machineHandles.find(
+        (h) => h.kind === 'rackCabinet5u' && h.rackCabinetId === target.id,
+      );
+      if (handle) {
+        gx = handle.gx;
+        gy = handle.gy;
+      } else if (this.state) {
+        const idx = this.state.racks.findIndex((r) => r.id === target.id);
+        if (idx < 0 || idx >= 4) return null;
+        const slot = COMPUTE_SLOTS[idx];
+        gx = slot.gx;
+        gy = slot.gy;
+      } else {
+        return null;
+      }
+    } else {
+      const handle =
+        this.machineById.get(target.id) ??
+        this.machineHandles.find((h) => h.hardwareInstanceId === target.id) ??
+        null;
+      if (!handle) return null;
       gx = handle.gx;
       gy = handle.gy;
-    } else if (this.state) {
-      const idx = this.state.racks.findIndex((r) => r.id === rackId);
-      if (idx < 0 || idx >= 4) return null;
-      const slot = COMPUTE_SLOTS[idx];
-      gx = slot.gx;
-      gy = slot.gy;
-    } else {
-      return null;
+      elevation =
+        handle.kind === 'ac'
+          ? 74
+          : handle.kind === 'switch' ||
+              handle.kind === 'tower' ||
+              handle.kind === 'ups'
+            ? 32
+            : 36;
     }
 
     const isCompact = this.viewportW < 700;
@@ -940,9 +982,9 @@ export class ServerRoomScene {
           : Math.max(this.defaultZoom * 1.5, 1.38),
       ),
     );
-    const anchor = isoToScreen(gx, gy, 36);
+    const anchor = isoToScreen(gx, gy, elevation);
     const screenTargetX = this.viewportW * 0.5;
-    // Frame the zoomed 5U cabinet cleanly in the upper viewport window above the front-view drawer
+    // Frame the zoomed equipment cleanly in the upper viewport window above the front-view drawer
     const screenTargetY = isCompact
       ? Math.max(136, this.viewportH * 0.25)
       : Math.max(130, this.viewportH * 0.29);
@@ -1001,8 +1043,9 @@ export class ServerRoomScene {
 
   /**
    * Accurate camera-aware hit test guaranteeing >= 44x44 CSS px touch targets
-   * across both hardware units and the DevOps Desk, selecting the front-most entity by zIndex
-   * and sending the DevOps engineer to execute real smart maintenance upon arrival.
+   * across racks, floor/wall hardware units, and the DevOps Desk:
+   * - Tapping any 5U rack or floor/wall equipment zooms smoothly onto it and opens its interactive front view.
+   * - Tapping the DevOps Desk sends the engineer for a quick coffee rest.
    */
   private handleCanvasTap(screenX: number, screenY: number): void {
     const state = this.state;
@@ -1040,36 +1083,32 @@ export class ServerRoomScene {
 
     if (!bestMatch) return;
 
-    // Tapping a 5U rack cabinet smoothly zooms onto it and opens its interactive front view
+    // 1. Tapping a 5U rack cabinet smoothly zooms onto it and opens its interactive 5U front view
     if (bestMatch.kind === 'rackCabinet5u' && bestMatch.rackCabinetId != null) {
-      this.setFocusedRack(bestMatch.rackCabinetId);
+      this.setFocusTarget({ kind: 'rack', id: bestMatch.rackCabinetId });
       this.onSelectRack(bestMatch.rackCabinetId);
-      if (bestMatch.hardwareInstanceId !== null) {
-        this.onSelectHardware(bestMatch.hardwareInstanceId);
-      }
       return;
     }
 
+    // 2. Tapping any floor/wall CPD equipment (Edge Firewall, Tower, Wall A/C, Floor UPS)
+    // smoothly zooms onto it and opens its interactive equipment front view
     if (bestMatch.hardwareInstanceId !== null) {
-      this.onSelectRack(null);
+      this.setFocusTarget({ kind: 'hardware', id: bestMatch.hardwareInstanceId });
       this.onSelectHardware(bestMatch.hardwareInstanceId);
+      return;
     }
 
+    // 3. Tapping the DevOps Desk runs the coffee quick rest
     if (state.status === 'game_over' || state.status === 'era_2_unlocked') {
       return;
     }
 
-    const target: SmartTapTarget =
-      bestMatch.kind === 'desk' || bestMatch.hardwareInstanceId === null
-        ? { kind: 'desk' }
-        : { kind: 'hardware', instanceId: bestMatch.hardwareInstanceId };
-
+    const target: SmartTapTarget = { kind: 'desk' };
     const floatAnchor: Point2D = {
       x: bestMatch.fxOrigin.x,
       y: bestMatch.fxOrigin.y - 16,
     };
 
-    // Fast visual feedback if engineer is currently locked out or busy on another task
     if (state.engineer.lockoutRemainingTicks > 0) {
       this.onSmartMaintain(target);
       this.spawnFloatingText(
@@ -1090,103 +1129,23 @@ export class ServerRoomScene {
       );
       return;
     }
-
-    if (target.kind === 'desk') {
-      if (state.engineer.deskRestCooldownRemaining > 0) {
-        this.onSmartMaintain(target);
-        this.spawnFloatingText(
-          floatAnchor.x,
-          floatAnchor.y,
-          `Cooldown ${state.engineer.deskRestCooldownRemaining}t`,
-          'warning',
-        );
-        return;
-      }
-      this.engineerSprite.commandRepairAt(
-        DESK_STAND_TILE,
-        DESK_TILE,
-        'coffee',
-        this.blockedTiles,
-        0.34,
-        () => this.onSmartMaintain(target),
-      );
-      return;
-    }
-
-    const unit = state.hardware.find((u) => u.id === target.instanceId);
-    if (!unit) return;
-
-    const hasDirectIncident = state.activeIncidents.some(
-      (inc) => inc.targetHardwareId === unit.id,
-    );
-    const hasCoolingIncident =
-      unit.category === 'cooling' &&
-      state.activeIncidents.some((inc) => inc.incidentId === 'inc_overheating');
-    const hasNetworkIncident =
-      unit.category === 'network' &&
-      state.traffic.rateLimitRemainingTicks === 0 &&
-      state.activeIncidents.some(
-        (inc) => inc.incidentId === 'inc_traffic_spike',
-      );
-    const hasPriorityIncident =
-      hasDirectIncident || hasCoolingIncident || hasNetworkIncident;
-    const isAwaitingInstall = unit.status === 'AWAITING_INSTALL';
-
-    // If no incident/install and equipment is cooling down, show cooldown pill immediately
-    if (
-      !hasPriorityIncident &&
-      !isAwaitingInstall &&
-      unit.maintenanceCooldownRemaining > 0
-    ) {
+    if (state.engineer.deskRestCooldownRemaining > 0) {
       this.onSmartMaintain(target);
       this.spawnFloatingText(
         floatAnchor.x,
         floatAnchor.y,
-        `Cooldown ${unit.maintenanceCooldownRemaining}t`,
+        `Cooldown ${state.engineer.deskRestCooldownRemaining}t`,
         'warning',
       );
       return;
     }
 
-    // If offline manually / rebooting / broken without active incident, dispatch immediately for clear reason toast
-    if (
-      !hasPriorityIncident &&
-      !isAwaitingInstall &&
-      unit.status !== 'ONLINE' &&
-      unit.status !== 'DEGRADED' &&
-      unit.status !== 'THERMAL_THROTTLED'
-    ) {
-      this.onSmartMaintain(target);
-      return;
-    }
-
-    const standTile = findAdjacentWalkableTile(
-      bestMatch.gx,
-      bestMatch.gy,
-      this.blockedTiles,
-    );
-    const tool: EngineerTool =
-      hasPriorityIncident ||
-      isAwaitingInstall ||
-      unit.category === 'cooling' ||
-      unit.category === 'power' ||
-      unit.status === 'OFFLINE_BROKEN' ||
-      unit.status === 'NETWORK_ISOLATED' ||
-      unit.status === 'THERMAL_THROTTLED' ||
-      unit.status === 'THERMAL_SHUTDOWN'
-        ? 'wrench'
-        : 'laptop';
-
-    // Priority 1 incident/install dispatches right on arrival so the timed task runs seamlessly at the machine;
-    // Priority 2 basic maintenance plays a crisp 0.34s work burst before applying the real engine effect.
-    const workDuration = hasPriorityIncident || isAwaitingInstall ? 0.06 : 0.34;
-
     this.engineerSprite.commandRepairAt(
-      standTile,
-      { gx: bestMatch.gx, gy: bestMatch.gy },
-      tool,
+      DESK_STAND_TILE,
+      DESK_TILE,
+      'coffee',
       this.blockedTiles,
-      workDuration,
+      0.34,
       () => this.onSmartMaintain(target),
     );
   }
@@ -1195,8 +1154,8 @@ export class ServerRoomScene {
     if (this.destroyed || width <= 0 || height <= 0) return;
     this.viewportW = width;
     this.viewportH = height;
-    if (this.focusedRackId !== null) {
-      const target = this.computeRackFocusTarget(this.focusedRackId);
+    if (this.focusTarget !== null) {
+      const target = this.computeFocusTarget(this.focusTarget);
       if (target) {
         this.camX = target.x;
         this.camY = target.y;

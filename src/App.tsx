@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { PixiCanvas } from './canvas/PixiCanvas.tsx';
+import { PixiCanvas, type CameraFocusTarget } from './canvas/PixiCanvas.tsx';
 import { SIMULATION_CONFIG } from './data/index.ts';
 import {
   applyAction,
@@ -19,8 +19,8 @@ export function App() {
   const [selectedRackId, setSelectedRackId] = useState<string | null>(
     () => gameState.racks[0]?.id ?? null,
   );
-  const [rackInspectNonce, setRackInspectNonce] = useState(0);
-  const [focusedRackId, setFocusedRackId] = useState<string | null>(null);
+  const [nodeInspectNonce, setNodeInspectNonce] = useState(0);
+  const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
 
   useEffect(() => {
     if (gameState.status !== 'running' || gameState.speed <= 0) {
@@ -54,10 +54,28 @@ export function App() {
   const handleCanvasSelectRack = useCallback((rackId: string | null) => {
     setSelectedRackId(rackId);
     if (rackId !== null) {
-      setRackInspectNonce((prev) => prev + 1);
-      setFocusedRackId(rackId);
+      setNodeInspectNonce((prev) => prev + 1);
+      setFocusTarget({ kind: 'rack', id: rackId });
     } else {
-      setFocusedRackId(null);
+      setFocusTarget(null);
+    }
+  }, []);
+
+  const handleCanvasSelectHardware = useCallback((hardwareId: string | null) => {
+    setSelectedHardwareId(hardwareId);
+    if (hardwareId !== null) {
+      setSelectedRackId(null);
+      setNodeInspectNonce((prev) => prev + 1);
+      setFocusTarget({ kind: 'hardware', id: hardwareId });
+    } else {
+      setFocusTarget(null);
+    }
+  }, []);
+
+  const handleHudSelectHardware = useCallback((hardwareId: string | null) => {
+    setSelectedHardwareId(hardwareId);
+    if (hardwareId !== null) {
+      setSelectedRackId(null);
     }
   }, []);
 
@@ -66,7 +84,7 @@ export function App() {
     setGameState(fresh);
     setSelectedHardwareId(fresh.hardware[0]?.id ?? null);
     setSelectedRackId(fresh.racks[0]?.id ?? null);
-    setFocusedRackId(null);
+    setFocusTarget(null);
   }, []);
 
   return (
@@ -84,8 +102,8 @@ export function App() {
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
-        focusedRackId={focusedRackId}
-        onSelectHardware={setSelectedHardwareId}
+        focusTarget={focusTarget}
+        onSelectHardware={handleCanvasSelectHardware}
         onSelectRack={handleCanvasSelectRack}
         onSmartMaintain={handleSmartMaintain}
       />
@@ -93,10 +111,10 @@ export function App() {
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
-        rackInspectNonce={rackInspectNonce}
-        onSelectHardware={setSelectedHardwareId}
+        nodeInspectNonce={nodeInspectNonce}
+        onSelectHardware={handleHudSelectHardware}
         onSelectRack={setSelectedRackId}
-        onRackFocusChange={setFocusedRackId}
+        onFocusChange={setFocusTarget}
         onDispatch={handleDispatch}
         onReset={handleReset}
       />

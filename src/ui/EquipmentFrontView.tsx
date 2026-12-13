@@ -1,0 +1,721 @@
+import { useEffect, useState } from 'react';
+import {
+  ECONOMY_CONFIG,
+  HARDWARE_BY_ID,
+  MAINTENANCE_CONFIG,
+} from '../data/index.ts';
+import type {
+  GameAction,
+  GameState,
+  HardwareInstance,
+} from '../engine/index.ts';
+import { estimateUnitDisplayWatts } from './RackFrontView.tsx';
+import './equipmentFrontView.css';
+
+interface EquipmentFrontViewProps {
+  readonly gameState: GameState;
+  readonly unit: HardwareInstance;
+  readonly onSelectHardware: (id: string) => void;
+  readonly onClose: () => void;
+  readonly onDispatch: (action: GameAction) => void;
+}
+
+function getLedState(
+  unit: HardwareInstance,
+  hasIncident: boolean,
+): 'ok' | 'warn' | 'err' | 'off' {
+  if (
+    unit.status === 'OFFLINE_MANUAL' ||
+    unit.status === 'AWAITING_INSTALL' ||
+    unit.status === 'INSTALLING'
+  ) {
+    return 'off';
+  }
+  if (
+    hasIncident ||
+    unit.status === 'OFFLINE_BROKEN' ||
+    unit.status === 'THERMAL_SHUTDOWN' ||
+    unit.status === 'DISK_FULL' ||
+    unit.status === 'NETWORK_ISOLATED'
+  ) {
+    return 'err';
+  }
+  if (
+    unit.status === 'DEGRADED' ||
+    unit.status === 'THERMAL_THROTTLED' ||
+    unit.status === 'HUNG' ||
+    unit.status === 'REBOOTING'
+  ) {
+    return 'warn';
+  }
+  return 'ok';
+}
+
+function getShortStatusTag(
+  unit: HardwareInstance,
+  hasIncident: boolean,
+): string | null {
+  if (unit.status === 'AWAITING_INSTALL') return 'SIN INSTALAR';
+  if (unit.status === 'INSTALLING') return 'INSTALANDO';
+  if (unit.status === 'REBOOTING') return `REBOOT ${unit.rebootRemainingTicks}t`;
+  if (unit.status === 'DISK_FULL') return 'DISCO 100%';
+  if (unit.status === 'HUNG') return 'COLGADO';
+  if (unit.status === 'OFFLINE_BROKEN') return 'AVERÍA';
+  if (unit.status === 'NETWORK_ISOLATED') return 'SIN RED';
+  if (unit.status === 'THERMAL_SHUTDOWN') return 'APAG. TÉRM.';
+  if (unit.status === 'THERMAL_THROTTLED') return 'CALIENTE';
+  if (unit.status === 'OFFLINE_MANUAL') return 'APAGADO';
+  if (hasIncident) return 'INCIDENTE';
+  return null;
+}
+
+function getTypeHeaderMeta(unit: HardwareInstance): {
+  readonly prefix: string;
+  readonly switchPrefix: string;
+  readonly badgeClass: string;
+} {
+  if (unit.category === 'network') {
+    return {
+      prefix: 'EDGE FW',
+      switchPrefix: 'FW',
+      badgeClass: 'efv-type-badge-net',
+    };
+  }
+  if (unit.category === 'cooling') {
+    return {
+      prefix: 'A/C SPLIT',
+      switchPrefix: 'AC',
+      badgeClass: 'efv-type-badge-cooling',
+    };
+  }
+  if (unit.category === 'power') {
+    return {
+      prefix: 'SAI 4kVA',
+      switchPrefix: 'SAI',
+      badgeClass: 'efv-type-badge-power',
+    };
+  }
+  return {
+    prefix: 'TORRE',
+    switchPrefix: 'T',
+    badgeClass: 'efv-type-badge-compute',
+  };
+}
+
+export function EquipmentFrontView({
+  gameState,
+  unit,
+  onSelectHardware,
+  onClose,
+  onDispatch,
+}: EquipmentFrontViewProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConfirmDeleteId(null);
+  }, [unit.id]);
+
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const timer = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteId]);
+
+  const spec = HARDWARE_BY_ID[unit.hardwareId];
+  const unitWatts = estimateUnitDisplayWatts(unit);
+  const refund = Math.round(
+    spec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
+  );
+
+  const hasRelevantIncident = gameState.activeIncidents.some(
+    (inc) =>
+      inc.targetHardwareId === unit.id ||
+      (unit.category === 'cooling' && inc.incidentId === 'inc_overheating') ||
+      (unit.category === 'network' &&
+        gameState.traffic.rateLimitRemainingTicks === 0 &&
+        inc.incidentId === 'inc_traffic_spike'),
+  );
+  const ledState = getLedState(unit, hasRelevantIncident);
+  const statusTag = getShortStatusTag(unit, hasRelevantIncident);
+  const isRunning = ledState !== 'off' && unit.status !== 'OFFLINE_BROKEN';
+
+  const isBusy =
+    gameState.engineer.activeTask?.targetHardwareId === unit.id ||
+    unit.status === 'INSTALLING';
+  const onCooldown =
+    unit.maintenanceCooldownRemaining > 0 && !hasRelevantIncident;
+  const isArmedDelete = confirmDeleteId === unit.id;
+
+  // Peer standalone units of the same hardware type for fast 1-tap switching in header
+  const peerUnits = gameState.hardware.filter(
+    (h) => h.rackId === null && h.hardwareId === unit.hardwareId,
+  );
+  const peerIdx = peerUnits.findIndex((h) => h.id === unit.id);
+  const headerMeta = getTypeHeaderMeta(unit);
+  const headerBadgeLabel =
+    peerUnits.length > 1 && peerIdx >= 0
+      ? `${headerMeta.prefix} #${peerIdx + 1}`
+      : headerMeta.prefix;
+
+  const handleMaintainTap = (): void => {
+    setConfirmDeleteId(null);
+    if (unit.status === 'AWAITING_INSTALL') {
+      onDispatch({ type: 'INSTALL_HARDWARE', instanceId: unit.id });
+    } else {
+      onDispatch({
+        type: 'SMART_MAINTAIN',
+        target: { kind: 'hardware', instanceId: unit.id },
+      });
+    }
+  };
+
+  const handleDeleteTap = (): void => {
+    if (isArmedDelete) {
+      setConfirmDeleteId(null);
+      onDispatch({ type: 'SELL_HARDWARE', instanceId: unit.id });
+      onClose();
+    } else {
+      setConfirmDeleteId(unit.id);
+    }
+  };
+
+  const renderActionDock = (maintainLabel: string) => (
+    <div className="efv-action-dock">
+      {unit.status === 'AWAITING_INSTALL' ? (
+        <button
+          type="button"
+          className="efv-action-btn efv-btn-install"
+          aria-label={`Instalar ${unit.hostname}`}
+          onClick={handleMaintainTap}
+        >
+          <span aria-hidden="true">⚡</span>
+          <span>Instalar</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={`efv-action-btn ${
+            hasRelevantIncident
+              ? 'efv-btn-alert'
+              : onCooldown
+                ? 'efv-btn-cd'
+                : 'efv-btn-maintain'
+          }`}
+          disabled={onCooldown}
+          aria-label={
+            hasRelevantIncident
+              ? `Reparar incidente en ${unit.hostname}`
+              : onCooldown
+                ? `Cooldown ${unit.maintenanceCooldownRemaining} ticks en ${unit.hostname}`
+                : `${maintainLabel} en ${unit.hostname}`
+          }
+          onClick={handleMaintainTap}
+        >
+          <span aria-hidden="true">🔧</span>
+          <span>
+            {hasRelevantIncident
+              ? 'Reparar'
+              : onCooldown
+                ? `${unit.maintenanceCooldownRemaining}t`
+                : maintainLabel}
+          </span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        className={`efv-action-btn ${
+          isArmedDelete ? 'efv-btn-delete-confirm' : 'efv-btn-delete'
+        }`}
+        disabled={isBusy}
+        aria-label={
+          isArmedDelete
+            ? `Confirmar retirar ${unit.hostname} (+$${refund})`
+            : `Retirar ${unit.hostname}`
+        }
+        onClick={handleDeleteTap}
+      >
+        {isArmedDelete ? (
+          <span>✓ +${refund}</span>
+        ) : (
+          <span aria-hidden="true">🗑</span>
+        )}
+      </button>
+    </div>
+  );
+
+  const renderFaceplate = () => {
+    // 1. Firewall Perimetral / Edge Router
+    if (unit.category === 'network') {
+      const baseMaxRps = spec.specs.kind === 'network' ? spec.specs.maxRps : 600;
+      const capRps = Math.round(
+        unit.effectiveRps > 0 ? unit.effectiveRps : baseMaxRps,
+      );
+      const curRps = Math.round(unit.servedRps);
+      const loadPct =
+        capRps > 0
+          ? Math.max(0, Math.min(100, Math.round((curRps / capRps) * 100)))
+          : 0;
+      const fillClass =
+        hasRelevantIncident || ledState === 'err'
+          ? 'efv-meter-fill-err'
+          : loadPct >= 85
+            ? 'efv-meter-fill-warn'
+            : 'efv-meter-fill-net';
+      const rateLimitActive = gameState.traffic.rateLimitRemainingTicks > 0;
+
+      return (
+        <div
+          className={`efv-chassis efv-chassis-edge ${
+            hasRelevantIncident ? 'efv-chassis-incident' : ''
+          }`}
+        >
+          <span className="efv-rivet efv-rivet-tl" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-tr" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-bl" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-br" aria-hidden="true" />
+
+          <div className="efv-top-strip">
+            <div className="efv-top-id">
+              <span
+                className={`efv-led efv-led-${ledState}`}
+                aria-hidden="true"
+              />
+              <span className="efv-hostname">{unit.hostname}</span>
+              {rateLimitActive ? (
+                <span className="efv-chip efv-chip-cool">
+                  🛡 RL {gameState.traffic.rateLimitRemainingTicks}t
+                </span>
+              ) : null}
+              {unit.maintenanceBoostRemainingTicks > 0 ? (
+                <span className="efv-chip efv-chip-boost">
+                  +{Math.round(MAINTENANCE_CONFIG.networkCapacityBonusRatio * 100)}
+                  % · {unit.maintenanceBoostRemainingTicks}t
+                </span>
+              ) : null}
+              {statusTag ? (
+                <span className="efv-chip efv-chip-alert">{statusTag}</span>
+              ) : null}
+            </div>
+            <span className="efv-chip efv-chip-net">⚡ {unitWatts}W</span>
+          </div>
+
+          <div className="efv-edge-ports-panel" aria-hidden="true">
+            <div className="efv-port-group">
+              <span className="efv-port-group-label efv-port-group-label-wan">
+                WAN
+              </span>
+              <div className="efv-port-row">
+                <span className="efv-rj45 efv-rj45-wan">
+                  <span
+                    className={`efv-port-led ${
+                      ledState === 'ok'
+                        ? 'efv-port-led-wan'
+                        : `efv-port-led-${ledState}`
+                    }`}
+                  />
+                  <span
+                    className={`efv-port-led efv-port-led-${ledState}`}
+                    style={{ animationDelay: '220ms' }}
+                  />
+                </span>
+              </div>
+            </div>
+
+            <span className="efv-edge-divider" />
+
+            <div className="efv-port-group">
+              <span className="efv-port-group-label">LAN 1–6</span>
+              <div className="efv-port-row">
+                {[0, 1, 2, 3, 4, 5].map((idx) => (
+                  <span key={idx} className="efv-rj45">
+                    <span
+                      className={`efv-port-led efv-port-led-${ledState}`}
+                      style={{ animationDelay: `${idx * 150}ms` }}
+                    />
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="efv-meter-wrap">
+            <div className="efv-meter-row">
+              <span>TRÁFICO EDGE</span>
+              <span>
+                {curRps} / {capRps} RPS
+              </span>
+            </div>
+            <div
+              className="efv-meter-track"
+              aria-label={`Carga Edge ${curRps} de ${capRps} RPS`}
+            >
+              <div
+                className={`efv-meter-fill ${fillClass}`}
+                style={{ width: `${loadPct}%` }}
+              />
+            </div>
+          </div>
+
+          {renderActionDock('Purgar caché')}
+        </div>
+      );
+    }
+
+    // 2. Aire Acondicionado Split / Industrial
+    if (unit.category === 'cooling') {
+      const roomTempC = gameState.room.temperatureC;
+      const tempTone =
+        roomTempC >= 36 ? 'err' : roomTempC >= 28 ? 'warn' : 'ok';
+      const hasBoost = unit.maintenanceBoostRemainingTicks > 0;
+      const coolingPower = isRunning
+        ? spec.coolingCapacityUnits *
+          (hasBoost ? 1 + MAINTENANCE_CONFIG.coolingBonusRatio : 1)
+        : 0;
+
+      return (
+        <div
+          className={`efv-chassis efv-chassis-ac ${
+            hasRelevantIncident ? 'efv-chassis-incident' : ''
+          }`}
+        >
+          <span className="efv-rivet efv-rivet-tl" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-tr" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-bl" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-br" aria-hidden="true" />
+
+          <div className="efv-top-strip">
+            <div className="efv-top-id">
+              <span
+                className={`efv-led efv-led-${ledState}`}
+                aria-hidden="true"
+              />
+              <span className="efv-hostname efv-hostname-dark">
+                {unit.hostname}
+              </span>
+              {hasBoost ? (
+                <span className="efv-chip efv-chip-boost">
+                  ❄ BOOST {unit.maintenanceBoostRemainingTicks}t
+                </span>
+              ) : null}
+              {statusTag ? (
+                <span className="efv-chip efv-chip-alert">{statusTag}</span>
+              ) : null}
+            </div>
+            <span className="efv-chip efv-chip-cool">⚡ {unitWatts}W</span>
+          </div>
+
+          <div className="efv-ac-body">
+            <div className="efv-ac-vents" aria-hidden="true">
+              <span
+                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''}`}
+              />
+              <span
+                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''}`}
+              />
+              <span
+                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''}`}
+              />
+              {isRunning ? (
+                <div className="efv-ac-airflow">
+                  <span className="efv-ac-breeze" />
+                  <span className="efv-ac-breeze" />
+                  <span className="efv-ac-breeze" />
+                </div>
+              ) : null}
+            </div>
+
+            <div
+              className="efv-ac-display"
+              aria-label={`Temperatura de sala ${roomTempC.toFixed(1)} grados, refrigeración menos ${coolingPower.toFixed(1)} unidades`}
+            >
+              <span className={`efv-ac-temp efv-ac-temp-${tempTone}`}>
+                {roomTempC.toFixed(1)}°C
+              </span>
+              <span className="efv-ac-cool-rate">
+                ❄ -{coolingPower.toFixed(1)}u
+              </span>
+            </div>
+          </div>
+
+          {renderActionDock('Limpiar filtros')}
+        </div>
+      );
+    }
+
+    // 3. SAI de Suelo Centralizado (Industrial Floor UPS)
+    if (unit.category === 'power') {
+      const backupWatts =
+        spec.specs.kind === 'power' ? spec.specs.backupCapacityWatts : 4000;
+      const backupTicks =
+        spec.specs.kind === 'power' ? spec.specs.backupDurationTicks : 50;
+      const psuProtectionPct =
+        spec.specs.kind === 'power'
+          ? Math.round((1 - spec.specs.psuFailureMultiplier) * 100)
+          : 80;
+      const chargePct = !isRunning ? 0 : hasRelevantIncident ? 35 : 100;
+      const filledSegments = Math.round((chargePct / 100) * 5);
+
+      return (
+        <div
+          className={`efv-chassis efv-chassis-ups ${
+            hasRelevantIncident ? 'efv-chassis-incident' : ''
+          }`}
+        >
+          <span className="efv-rivet efv-rivet-tl" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-tr" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-bl" aria-hidden="true" />
+          <span className="efv-rivet efv-rivet-br" aria-hidden="true" />
+
+          <div className="efv-top-strip">
+            <div className="efv-top-id">
+              <span
+                className={`efv-led efv-led-${ledState}`}
+                aria-hidden="true"
+              />
+              <span className="efv-hostname">{unit.hostname}</span>
+              <span className="efv-chip efv-chip-ups">
+                🛡 -{psuProtectionPct}% PSU
+              </span>
+              {unit.maintenanceBoostRemainingTicks > 0 ? (
+                <span className="efv-chip efv-chip-boost">
+                  -{Math.round(MAINTENANCE_CONFIG.powerDrawReductionRatio * 100)}%
+                  W · {unit.maintenanceBoostRemainingTicks}t
+                </span>
+              ) : null}
+              {statusTag ? (
+                <span className="efv-chip efv-chip-alert">{statusTag}</span>
+              ) : null}
+            </div>
+            <span className="efv-chip efv-chip-ups">⚡ {unitWatts}W</span>
+          </div>
+
+          <div className="efv-ups-stripe" aria-hidden="true" />
+
+          <div className="efv-ups-panel">
+            <div
+              className="efv-ups-lcd"
+              aria-label={`Carga SAI ${chargePct} por ciento, respaldo ${backupWatts} vatios`}
+            >
+              <span className="efv-ups-bolt" aria-hidden="true">
+                ⚡
+              </span>
+              <div className="efv-ups-lcd-info">
+                <div className="efv-ups-lcd-top">
+                  <span>{chargePct}%</span>
+                  <span>
+                    {backupWatts}W · {backupTicks}t
+                  </span>
+                </div>
+                <div className="efv-ups-segments" aria-hidden="true">
+                  {[0, 1, 2, 3, 4].map((seg) => (
+                    <span
+                      key={seg}
+                      className={`efv-ups-seg ${
+                        seg < filledSegments
+                          ? hasRelevantIncident
+                            ? 'efv-ups-seg-warn'
+                            : 'efv-ups-seg-on'
+                          : ''
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="efv-ups-vents" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+              <span />
+            </div>
+          </div>
+
+          {renderActionDock('Test SAI')}
+        </div>
+      );
+    }
+
+    // 4. Servidor Torre (Standalone Floor Compute)
+    const nominalRps =
+      spec.specs.kind === 'compute' ? spec.specs.nominalRps : 25;
+    const effRps = Math.round(
+      unit.effectiveRps > 0 ? unit.effectiveRps : nominalRps,
+    );
+    const curRps = Math.round(unit.servedRps);
+    const loadPct =
+      effRps > 0
+        ? Math.max(0, Math.min(100, Math.round((curRps / effRps) * 100)))
+        : 0;
+    const diskPct = Math.max(
+      0,
+      Math.min(100, Math.round(unit.diskUsedRatio * 100)),
+    );
+    const fillClass =
+      hasRelevantIncident || ledState === 'err'
+        ? 'efv-meter-fill-err'
+        : loadPct >= 88
+          ? 'efv-meter-fill-warn'
+          : 'efv-meter-fill-compute';
+    const fanSpeedClass = !isRunning
+      ? 'efv-fan-rotor-stopped'
+      : loadPct >= 75
+        ? 'efv-fan-rotor-fast'
+        : '';
+
+    return (
+      <div
+        className={`efv-chassis efv-chassis-tower ${
+          hasRelevantIncident ? 'efv-chassis-incident' : ''
+        }`}
+      >
+        <span className="efv-rivet efv-rivet-tl" aria-hidden="true" />
+        <span className="efv-rivet efv-rivet-tr" aria-hidden="true" />
+        <span className="efv-rivet efv-rivet-bl" aria-hidden="true" />
+        <span className="efv-rivet efv-rivet-br" aria-hidden="true" />
+
+        <div className="efv-top-strip">
+          <div className="efv-top-id">
+            <span
+              className={`efv-led efv-led-${ledState}`}
+              aria-hidden="true"
+            />
+            <span className="efv-hostname">{unit.hostname}</span>
+            {unit.maintenanceBoostRemainingTicks > 0 ? (
+              <span className="efv-chip efv-chip-boost">
+                +{Math.round(MAINTENANCE_CONFIG.computeEfficiencyBonusRatio * 100)}
+                % · {unit.maintenanceBoostRemainingTicks}t
+              </span>
+            ) : null}
+            {statusTag ? (
+              <span className="efv-chip efv-chip-alert">{statusTag}</span>
+            ) : null}
+          </div>
+          <span className="efv-chip">⚡ {unitWatts}W</span>
+        </div>
+
+        <div className="efv-tower-grid">
+          <div className="efv-tower-bays">
+            <div className="efv-tower-drive" aria-label={`Disco ${diskPct}%`}>
+              <span className="efv-tower-drive-slot" aria-hidden="true" />
+              <span className="efv-tower-drive-meta">HDD {diskPct}%</span>
+            </div>
+            <div className="efv-tower-drive" aria-hidden="true">
+              <span className="efv-tower-drive-slot" />
+              <span className="efv-tower-drive-meta">
+                RAM {Math.round(unit.ramUsedRatio * 100)}%
+              </span>
+            </div>
+            <div className="efv-tower-leds" aria-hidden="true">
+              <span className="efv-mini-led-item">
+                <span
+                  className={`efv-mini-led-dot efv-led-${isRunning ? 'ok' : 'off'}`}
+                />
+                PWR
+              </span>
+              <span className="efv-mini-led-item">
+                <span
+                  className={`efv-mini-led-dot efv-led-${
+                    diskPct >= 85 ? 'err' : isRunning ? 'ok' : 'off'
+                  }`}
+                />
+                HDD
+              </span>
+              <span className="efv-mini-led-item">
+                <span className={`efv-mini-led-dot efv-led-${ledState}`} />
+                NET
+              </span>
+            </div>
+          </div>
+
+          <div className="efv-fan-housing" aria-hidden="true">
+            <div className="efv-fan-ring">
+              <div className={`efv-fan-rotor ${fanSpeedClass}`}>
+                <span className="efv-fan-blade" />
+                <span className="efv-fan-blade" />
+                <span className="efv-fan-blade" />
+                <span className="efv-fan-blade" />
+              </div>
+              <span className="efv-fan-hub" />
+            </div>
+          </div>
+        </div>
+
+        <div className="efv-meter-wrap">
+          <div className="efv-meter-row">
+            <span>CÓMPUTO</span>
+            <span>
+              {curRps} / {effRps} RPS
+            </span>
+          </div>
+          <div
+            className="efv-meter-track"
+            aria-label={`Carga servidor ${curRps} de ${effRps} RPS`}
+          >
+            <div
+              className={`efv-meter-fill ${fillClass}`}
+              style={{ width: `${loadPct}%` }}
+            />
+          </div>
+        </div>
+
+        {renderActionDock('Mantener')}
+      </div>
+    );
+  };
+
+  return (
+    <section
+      className="efv-sheet"
+      aria-label={`Vista frontal de ${unit.hostname}`}
+    >
+      <header className="efv-header">
+        <div className="efv-header-left">
+          <span className={`efv-type-badge ${headerMeta.badgeClass}`}>
+            {headerBadgeLabel}
+          </span>
+          <span
+            className="efv-power-pill"
+            aria-label={`Consumo ${unitWatts} vatios`}
+          >
+            ⚡ {unitWatts}W
+          </span>
+          {peerUnits.length > 1 ? (
+            <div
+              className="efv-switcher"
+              role="group"
+              aria-label="Cambiar de equipo"
+            >
+              {peerUnits.map((peer, idx) => (
+                <button
+                  key={peer.id}
+                  type="button"
+                  className={`efv-switch-pill ${
+                    peer.id === unit.id ? 'efv-switch-pill-active' : ''
+                  }`}
+                  aria-pressed={peer.id === unit.id}
+                  onClick={() => onSelectHardware(peer.id)}
+                >
+                  {headerMeta.switchPrefix}
+                  {idx + 1}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          className="efv-close-btn"
+          aria-label="Cerrar vista frontal"
+          onClick={onClose}
+        >
+          ✕
+        </button>
+      </header>
+
+      <div className="efv-stage">{renderFaceplate()}</div>
+    </section>
+  );
+}
