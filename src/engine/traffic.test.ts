@@ -84,7 +84,7 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
 
   it('enforces the ToR switch network ceiling and Perimeter Firewall ingress before routing traffic to compute servers', () => {
     const base = createInitialState();
-    // Advance state to tick 350 with high compute capacity in Rack 1 + Basic ToR (120 req/s) + Perimeter FW (600 req/s)
+    // Advance state to tick 550 with 2x 2U Enterprise (400 RPS) in Rack 1 + Basic ToR (350 req/s) + Perimeter FW (600 req/s)
     const server = base.hardware.find((h) => h.category === 'compute')!;
     const basicTor = base.hardware.find(
       (h) => h.hardwareId === 'hw_switch_basic',
@@ -94,24 +94,127 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     )!;
     const highComputeState = {
       ...base,
-      tick: 350,
+      tick: 630,
+      sla: {
+        ...base.sla,
+        reputation: 90,
+      },
       hardware: [
         perimeterFw,
         basicTor,
-        { ...server, id: 'hw_c1', hardwareId: 'hw_rack_1u' as const },
-        { ...server, id: 'hw_c2', hardwareId: 'hw_rack_1u' as const },
-        { ...server, id: 'hw_c3', hardwareId: 'hw_rack_1u' as const },
+        { ...server, id: 'hw_c1', hardwareId: 'hw_rack_2u_ent' as const },
+        { ...server, id: 'hw_c2', hardwareId: 'hw_rack_2u_ent' as const },
       ],
     };
 
     const next = stepTick(highComputeState, NEUTRAL_RNG);
-    expect(next.traffic.incomingRps).toBeGreaterThan(120);
+    expect(next.traffic.incomingRps).toBeGreaterThan(350);
     expect(next.traffic.perimeterCapacityRps).toBe(600);
-    expect(next.traffic.switchCapacityRps).toBe(120);
-    expect(next.traffic.routedRps).toBeCloseTo(120, 6);
+    expect(next.traffic.switchCapacityRps).toBe(350);
+    expect(next.traffic.routedRps).toBeCloseTo(350, 6);
     expect(next.traffic.networkDroppedRps).toBeGreaterThan(0);
-    expect(next.traffic.servedRps).toBeCloseTo(120, 6);
+    expect(next.traffic.servedRps).toBeCloseTo(350, 6);
+    expect(next.trafficMetrics.servedRps).toBeLessThanOrEqual(
+      next.trafficMetrics.totalComputeCapacityRps + 1e-9,
+    );
     expect(next.traffic.tickAvailability).toBeLessThan(1);
+  });
+
+  it('allows 4 basic 1U servers (320 RPS total) to run at 100% under a Lvl 1 ToR switch without bottleneck', () => {
+    const base = createInitialState();
+    const server = base.hardware.find((h) => h.category === 'compute')!;
+    const basicTor = base.hardware.find(
+      (h) => h.hardwareId === 'hw_switch_basic',
+    )!;
+    const perimeterFw = base.hardware.find(
+      (h) => h.hardwareId === 'hw_firewall_edge',
+    )!;
+
+    // 4x 1U servers (4 * 80 = 320 RPS) in Rack 1 with ToR FE (350 RPS) at high demand (>320 RPS)
+    const fullRackState = {
+      ...base,
+      tick: 630,
+      sla: {
+        ...base.sla,
+        reputation: 90,
+      },
+      hardware: [
+        perimeterFw,
+        basicTor,
+        { ...server, id: 'hw_1u_1', hardwareId: 'hw_rack_1u' as const },
+        { ...server, id: 'hw_1u_2', hardwareId: 'hw_rack_1u' as const },
+        { ...server, id: 'hw_1u_3', hardwareId: 'hw_rack_1u' as const },
+        { ...server, id: 'hw_1u_4', hardwareId: 'hw_rack_1u' as const },
+      ],
+    };
+
+    const next = stepTick(fullRackState, NEUTRAL_RNG);
+    const rackServers = next.hardware.filter(
+      (h) => h.category === 'compute' && h.rackId === basicTor.rackId,
+    );
+    const rackServedSum = rackServers.reduce((s, u) => s + u.servedRps, 0);
+
+    expect(next.trafficMetrics.incomingDemandRps).toBeGreaterThan(320);
+    expect(next.trafficMetrics.totalComputeCapacityRps).toBeCloseTo(320, 6);
+    expect(rackServedSum).toBeCloseTo(320, 6);
+    for (const srv of rackServers) {
+      expect(srv.servedRps).toBeCloseTo(80, 6);
+      expect(srv.cpuLoadRatio).toBeCloseTo(1, 6);
+    }
+    expect(next.trafficMetrics.servedRps).toBeLessThanOrEqual(
+      next.trafficMetrics.totalComputeCapacityRps + 1e-9,
+    );
+  });
+
+  it('never exceeds per-rack ToR switch capacity or totalComputeCapacityRps when overloaded with mixed floor and rack compute', () => {
+    const base = createInitialState();
+    const server = base.hardware.find((h) => h.category === 'compute')!;
+    const basicTor = base.hardware.find(
+      (h) => h.hardwareId === 'hw_switch_basic',
+    )!;
+    const perimeterFw = base.hardware.find(
+      (h) => h.hardwareId === 'hw_firewall_edge',
+    )!;
+
+    // Rack 1 has 2x 2U Enterprise (400 RPS) behind Basic ToR (350 RPS) -> rack cap = 350 RPS
+    // Floor has 1x Recycled Tower (25 RPS) -> totalComputeCapacityRps = 375 RPS
+    // Tick 650 demand (> 390 RPS) exceeds totalComputeCapacityRps (375 RPS) while Edge (600 RPS) lets it in.
+    const mixedOverloadState = {
+      ...base,
+      tick: 650,
+      sla: {
+        ...base.sla,
+        reputation: 90,
+      },
+      hardware: [
+        perimeterFw,
+        basicTor,
+        { ...server, id: 'hw_ent_1', hardwareId: 'hw_rack_2u_ent' as const },
+        { ...server, id: 'hw_ent_2', hardwareId: 'hw_rack_2u_ent' as const },
+        {
+          ...server,
+          id: 'hw_floor_1',
+          hardwareId: 'hw_tower_recycled' as const,
+          rackId: null,
+          hostname: 'tower-01',
+        },
+      ],
+    };
+
+    const next = stepTick(mixedOverloadState, NEUTRAL_RNG);
+    const rackServers = next.hardware.filter(
+      (h) => h.category === 'compute' && h.rackId === basicTor.rackId,
+    );
+    const rackServedSum = rackServers.reduce((s, u) => s + u.servedRps, 0);
+
+    expect(next.trafficMetrics.incomingDemandRps).toBeGreaterThan(375);
+    expect(next.trafficMetrics.totalComputeCapacityRps).toBeCloseTo(375, 6);
+    expect(rackServedSum).toBeLessThanOrEqual(350 + 1e-9);
+    expect(rackServedSum).toBeCloseTo(350, 6);
+    expect(next.trafficMetrics.servedRps).toBeLessThanOrEqual(
+      next.trafficMetrics.totalComputeCapacityRps + 1e-9,
+    );
+    expect(next.trafficMetrics.servedRps).toBeCloseTo(375, 6);
   });
 
   it('requires an operational Switch ToR inside each 5U rack for its mounted servers to receive traffic', () => {

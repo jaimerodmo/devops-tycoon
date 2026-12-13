@@ -142,7 +142,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     branch: 'infra',
     name: 'Red Gigabit Gestionada',
     description:
-      'Desbloquea el Switch ToR Gigabit Gestionado 1U (600 req/s por armario) y mejora el Rate Limiting al reducir en 50% la penalización SLA en picos.',
+      'Desbloquea el Switch ToR Gigabit Gestionado 1U (800 req/s por armario) y mejora el Rate Limiting al reducir en 50% la penalización SLA en picos.',
     prerequisites: ['tech_cable_management'],
     moneyCost: 600,
     researchTicks: 40,

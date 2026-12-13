@@ -63,7 +63,7 @@ export const POWER_ZONE_CONFIG: PowerZoneConfig = {
  * Target starting physical setup for the 5U cabinet + Perimeter Firewall architecture at tick 0:
  * - 1x Perimeter Firewall / Edge Router (0U, CPD ingress zone)
  * - 1x 5U Rack Cabinet (1U ToR + 4U payload) housing:
- *   - 1x Switch ToR Fast Ethernet (1U top slot, 120 RPS)
+ *   - 1x Switch ToR Fast Ethernet (1U top slot, 350 RPS)
  *   - 1x 1U Server (1U lower payload, 80 RPS)
  * Leaves 3U free in lower payload bays (enough for e.g. 2U Rack UPS + 1U Server or 3x 1U Servers).
  */
