@@ -715,7 +715,73 @@ export function EquipmentFrontView({
         </button>
       </header>
 
-      <div className="efv-stage">{renderFaceplate()}</div>
+      <div className="efv-stage">
+        {renderFaceplate()}
+        {(() => {
+          const matchingDeliveries = gameState.pendingDeliveries.filter((d) => {
+            const dSpec = HARDWARE_BY_ID[d.hardwareId];
+            return (
+              d.targetRackId === null &&
+              dSpec.category === unit.category &&
+              dSpec.mountType === spec.mountType
+            );
+          });
+          if (matchingDeliveries.length === 0) return null;
+          const engineerBusy =
+            gameState.engineer.activeTask !== null ||
+            gameState.engineer.lockoutRemainingTicks > 0;
+          return (
+            <div className="efv-pending-list" aria-label="Equipos en pedido">
+              {matchingDeliveries.map((del) => {
+                const delSpec = HARDWARE_BY_ID[del.hardwareId];
+                const isAtDoor = del.status === 'DELIVERED_AT_DOOR';
+                const isInstalling = del.status === 'INSTALLING';
+                return (
+                  <div
+                    key={del.id}
+                    className={`efv-pending-row ${
+                      isAtDoor
+                        ? 'efv-pending-row-door'
+                        : isInstalling
+                          ? 'efv-pending-row-inst'
+                          : ''
+                    }`}
+                  >
+                    <div className="efv-pending-meta">
+                      <span aria-hidden="true">
+                        {isInstalling ? '🔧' : '📦'}
+                      </span>
+                      <span className="efv-pending-name">{delSpec.name}</span>
+                      {!isAtDoor ? (
+                        <span className="efv-chip efv-chip-cool">
+                          {isInstalling
+                            ? `Instalando ${del.remainingInstallTicks}t`
+                            : `En reparto... ${del.remainingTicks}t`}
+                        </span>
+                      ) : null}
+                    </div>
+                    {isAtDoor ? (
+                      <button
+                        type="button"
+                        className="efv-door-btn"
+                        disabled={engineerBusy}
+                        onClick={() =>
+                          onDispatch({
+                            type: 'START_INSTALL_DELIVERY',
+                            deliveryId: del.id,
+                          })
+                        }
+                      >
+                        {engineerBusy ? 'Ocupado' : 'Listo en puerta 🔧'}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+      </div>
     </section>
   );
 }

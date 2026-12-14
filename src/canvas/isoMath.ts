@@ -35,6 +35,42 @@ export const DESK_STAND_TILE: GridPoint = { gx: 2, gy: 6 };
 export const DOOR_WALL_GY = 5.4;
 
 /**
+ * Threshold and reception zone coordinates beside the CPD Access Blast Door (Back-Left Wall).
+ * Reception crates lay out in a non-overlapping 2x3 isometric grid (and neatly stack vertically if > 6).
+ */
+export const DOOR_OUTSIDE_TILE: GridPoint = { gx: -0.58, gy: 5.35 };
+export const DOOR_ENTRY_TILE: GridPoint = { gx: 0.08, gy: 5.35 };
+export const DOOR_PICKUP_TILE: GridPoint = { gx: 1.75, gy: 5.0 };
+
+export interface ReceptionSlotPoint {
+  readonly gx: number;
+  readonly gy: number;
+  readonly elevation: number;
+  readonly layer: number;
+}
+
+export const DOOR_RECEPTION_SLOTS: readonly GridPoint[] = [
+  { gx: 0.25, gy: 4.95 },
+  { gx: 0.25, gy: 4.15 },
+  { gx: 1.05, gy: 4.95 },
+  { gx: 1.05, gy: 4.15 },
+  { gx: 0.25, gy: 3.35 },
+  { gx: 1.05, gy: 3.35 },
+];
+
+export function getReceptionSlotPosition(index: number): ReceptionSlotPoint {
+  const safeIdx = Math.max(0, Math.floor(index));
+  const base = DOOR_RECEPTION_SLOTS[safeIdx % DOOR_RECEPTION_SLOTS.length];
+  const layer = Math.floor(safeIdx / DOOR_RECEPTION_SLOTS.length);
+  return {
+    gx: base.gx,
+    gy: base.gy,
+    elevation: layer * 21,
+    layer,
+  };
+}
+
+/**
  * Deterministic CPD slot map:
  * - Back-Left Wall (gx = 0): Fiber Ingress & Perimeter Firewall / Edge Router zone + Access Blast Door
  * - Back-Right Wall (gy = 0): Wall-Mounted Split A/C units blowing across central aisles

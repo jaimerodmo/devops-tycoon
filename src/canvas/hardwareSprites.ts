@@ -8,7 +8,6 @@ import type {
 import {
   drawIsoBox,
   drawIsoDiamond,
-  HALF_TILE_H,
   HALF_TILE_W,
   isoToScreen,
 } from './isoMath.ts';
@@ -45,10 +44,14 @@ export interface IsoMachineHandle {
     | 'switch'
     | 'ac'
     | 'ups'
-    | 'crate';
+    | 'crate'
+    | 'doorCrate'
+    | 'reservedSlot';
   readonly entityKey: string;
   readonly hardwareInstanceId: string | null;
   readonly rackCabinetId?: string | null;
+  readonly deliveryId?: string | null;
+  readonly deliveryStatus?: PendingDelivery['status'] | null;
   readonly gx: number;
   readonly gy: number;
   readonly zIndex: number;
@@ -1381,40 +1384,111 @@ export function buildIsoUpsSprite(params: {
 }
 
 /**
- * 7. Isometric Pending Delivery Cargo Crate sitting on its target tile.
+ * Short readable label for delivery crates and reserved slot pills on mobile screens.
  */
-export function buildIsoDeliveryCrateSprite(params: {
+export function getShortDeliveryLabel(hardwareId: PendingDelivery['hardwareId']): string {
+  switch (hardwareId) {
+    case 'hw_rack_1u':
+      return 'Srv 1U';
+    case 'hw_rack_2u_ent':
+      return 'Srv 2U';
+    case 'hw_tower_recycled':
+      return 'Torre';
+    case 'hw_switch_basic':
+      return 'ToR FE';
+    case 'hw_switch_gigabit':
+      return 'ToR GbE';
+    case 'hw_firewall_edge':
+      return 'Edge FW';
+    case 'hw_cooling_ac_basic':
+      return 'A/C';
+    case 'hw_ups_basic':
+      return 'SAI 2U';
+    case 'hw_ups_floor':
+      return 'SAI 4kVA';
+    default:
+      return 'Equipo';
+  }
+}
+
+/**
+ * High-contrast pulsing circular wrench badge (`🔧`) for DELIVERED_AT_DOOR crates.
+ * Chunky #0f172a outline + luminous amber/gold core + crisp vector wrench icon.
+ */
+export function createWrenchInstallBadge(): Container {
+  const badge = new Container();
+  const g = new Graphics();
+
+  // Outer luminous pulse ring
+  g.circle(0, 0, 17.5).fill({ color: PALETTE.powerBright, alpha: 0.28 });
+  // Main chunky amber-gold badge body with bold #0f172a contour
+  g.circle(0, 0, 14)
+    .fill({ color: PALETTE.powerBright })
+    .stroke({ color: PALETTE.outline, width: 2.8 });
+  // Bright inner rim highlight for crisp mobile pop
+  g.circle(0, 0, 11.2).stroke({ color: 0xfef9c3, width: 1.5, alpha: 0.92 });
+
+  // Crisp bold diagonal wrench silhouette in #0f172a + metallic shine
+  g.poly([
+    -6.5, 5.2,
+    -4.2, 7.5,
+    2.6, 0.7,
+    5.8, 1.4,
+    8.2, -1.0,
+    7.6, -3.4,
+    5.2, -1.6,
+    3.6, -3.2,
+    5.4, -5.6,
+    3.0, -6.2,
+    0.6, -3.8,
+    1.3, -0.6,
+  ])
+    .fill({ color: PALETTE.outline });
+  g.moveTo(-4.4, 5.1)
+    .lineTo(1.2, -0.5)
+    .stroke({ color: 0xf8fafc, width: 1.3, alpha: 0.85 });
+
+  badge.addChild(g);
+  return badge;
+}
+
+/**
+ * 7a. Reception Door Hardware Crate (DELIVERED_AT_DOOR) placed in the non-overlapping
+ * reception grid next to the CPD Blast Door, topped with a high-contrast pulsing wrench
+ * badge and generous mobile touch target (>=44px).
+ */
+export function buildIsoDoorCrateSprite(params: {
   readonly delivery: PendingDelivery;
   readonly gx: number;
   readonly gy: number;
-  readonly isWallAc: boolean;
+  readonly elevation?: number;
+  readonly layer?: number;
   readonly styles: SpriteTextStyles;
 }): IsoMachineHandle {
-  const { delivery, gx, gy, isWallAc, styles } = params;
-  const elevation = isWallAc ? 52 : 0;
+  const { delivery, gx, gy, elevation = 0, layer = 0, styles } = params;
   const pos = isoToScreen(gx, gy, elevation);
-  const pct = Math.max(
-    0.05,
-    Math.min(
-      1,
-      1 - delivery.remainingTicks / Math.max(1, delivery.totalDeliveryTicks),
-    ),
-  );
 
   const container = new Container();
   container.position.set(pos.x, pos.y);
-  container.zIndex = gx + gy;
+  container.zIndex = gx + gy + 0.06 + layer * 0.08;
 
   const visualRoot = new Container();
   container.addChild(visualRoot);
 
-  const halfW = 22;
-  const halfH = 11;
-  const height = 28;
+  const halfW = 16;
+  const halfH = 8;
+  const height = 20;
 
   const g = new Graphics();
-  if (!isWallAc) {
-    drawProjectedIsoShadow(g, halfW, halfH, 8);
+  if (elevation <= 0.1) {
+    drawProjectedIsoShadow(g, halfW, halfH, 6);
+  }
+
+  // Subtle luminous amber ground ring signaling tap-to-install readiness
+  if (elevation <= 0.1) {
+    drawIsoDiamond(g, 0, 0, halfW + 5, halfH + 2.5)
+      .fill({ color: PALETTE.powerBright, alpha: 0.18 })
+      .stroke({ color: PALETTE.powerBright, width: 1.6, alpha: 0.85 });
   }
 
   drawIsoBox({
@@ -1424,71 +1498,170 @@ export function buildIsoDeliveryCrateSprite(params: {
     halfW,
     halfH,
     height,
-    topColor: PALETTE.crateTop,
-    leftColor: PALETTE.crateLight,
-    rightColor: PALETTE.crateWood,
+    topColor: PALETTE.parcelTop,
+    leftColor: PALETTE.parcelLeft,
+    rightColor: PALETTE.parcelRight,
     outlineColor: PALETTE.outline,
     strokeWidth: STROKE_CHUNKY,
   });
 
-  // Diagonal plank straps
-  g.moveTo(-halfW + 3, -height + 3)
-    .lineTo(-2, halfH - 3)
-    .moveTo(2, halfH - 3)
-    .lineTo(halfW - 3, -height + 3)
-    .stroke({ color: PALETTE.outline, width: 1.6, alpha: 0.45 });
+  // Cardboard packing tape across top & down left face
+  g.moveTo(-halfW * 0.5, -height - halfH * 0.5)
+    .lineTo(halfW * 0.5, -height + halfH * 0.5)
+    .stroke({ color: PALETTE.parcelTape, width: 3.2, alpha: 0.92 });
+  g.moveTo(-halfW * 0.5, -height + halfH * 0.5)
+    .lineTo(-halfW * 0.5, -height + halfH * 0.5 + 8)
+    .stroke({ color: PALETTE.parcelTape, width: 2.8, alpha: 0.88 });
 
-  // Cyan delivery progress bar
-  g.roundRect(-20, halfH + 3, 40, 6, 3)
-    .fill({ color: PALETTE.rackInner })
-    .stroke({ color: PALETTE.outline, width: 1.4 });
-  g.roundRect(-19, halfH + 4, 38 * pct, 4, 2).fill({ color: PALETTE.compute });
+  // Mini white shipping barcode sticker on front-right face
+  g.poly([4, -12, 13, -16.5, 13, -9.5, 4, -5])
+    .fill({ color: 0xf8fafc })
+    .stroke({ color: PALETTE.outline, width: 1.1 });
+  g.moveTo(6, -10.5)
+    .lineTo(11, -13)
+    .stroke({ color: PALETTE.compute, width: 1.8 });
 
   visualRoot.addChild(g);
 
-  // Bobbing cyan drop arrow above crate
-  const arrow = new Container();
-  const ag = new Graphics();
-  ag.poly([0, 7, -6, -2, -2.5, -2, -2.5, -8, 2.5, -8, 2.5, -2, 6, -2])
-    .fill({ color: PALETTE.compute })
-    .stroke({ color: PALETTE.outline, width: 1.8 });
-  arrow.addChild(ag);
-  arrow.position.set(0, -height - 14);
-  visualRoot.addChild(arrow);
+  // High-contrast pulsing floating wrench badge (`🔧`) above the crate
+  const wrenchBadge = createWrenchInstallBadge();
+  wrenchBadge.position.set(0, -height - 20);
+  visualRoot.addChild(wrenchBadge);
+
+  // Compact item tag pill below crate so stacked deliveries stay distinguishable
+  const itemPill = createPillBadge({
+    text: getShortDeliveryLabel(delivery.hardwareId),
+    style: styles.pillMono,
+    borderColor: PALETTE.powerBright,
+    padX: 4,
+    padY: 1,
+  });
+  itemPill.position.set(0, halfH + 10);
+  visualRoot.addChild(itemPill);
+
+  return {
+    kind: 'doorCrate',
+    entityKey: `door_crate_${delivery.id}`,
+    hardwareInstanceId: null,
+    deliveryId: delivery.id,
+    deliveryStatus: delivery.status,
+    gx,
+    gy,
+    zIndex: gx + gy + 0.06 + layer * 0.08,
+    container,
+    visualRoot,
+    // Generous hitBox spanning both the crate and its floating wrench badge
+    hitBox: {
+      x: pos.x - 28,
+      y: pos.y - height - 38,
+      w: 56,
+      h: height + 54,
+    },
+    packetAnchor: { x: pos.x, y: pos.y - height * 0.5 },
+    fxOrigin: { x: pos.x, y: pos.y - height - 8 },
+    isOperational: false,
+    loadRatio: 0,
+    hasIncident: false,
+    incidentKind: null,
+    alertBadge: wrenchBadge,
+  };
+}
+
+/**
+ * 7b. Translucent holographic reserved floor/wall slot marker for standalone deliveries
+ * (IN_TRANSIT / DELIVERED_AT_DOOR / INSTALLING) before the unit is physically mounted.
+ */
+export function buildIsoReservedSlotSprite(params: {
+  readonly delivery: PendingDelivery;
+  readonly gx: number;
+  readonly gy: number;
+  readonly isWallAc: boolean;
+  readonly styles: SpriteTextStyles;
+}): IsoMachineHandle {
+  const { delivery, gx, gy, isWallAc, styles } = params;
+  const elevation = isWallAc ? 52 : 0;
+  const pos = isoToScreen(gx, gy, elevation);
+
+  const container = new Container();
+  container.position.set(pos.x, pos.y);
+  container.zIndex = gx + gy;
+
+  const visualRoot = new Container();
+  container.addChild(visualRoot);
+
+  const isAtDoor = delivery.status === 'DELIVERED_AT_DOOR';
+  const isInstalling = delivery.status === 'INSTALLING';
+  const accent = isInstalling
+    ? PALETTE.ledGreen
+    : isAtDoor
+      ? PALETTE.powerBright
+      : PALETTE.compute;
+
+  const g = new Graphics();
+  const halfW = 24;
+  const halfH = 12;
+
+  drawIsoDiamond(g, 0, 0, halfW, halfH)
+    .fill({ color: accent, alpha: 0.22 })
+    .stroke({ color: accent, width: 2.2, alpha: 0.92 });
+  drawIsoDiamond(g, 0, 0, halfW - 6, halfH - 3)
+    .stroke({ color: PALETTE.outline, width: 1.5, alpha: 0.7 });
+
+  visualRoot.addChild(g);
+
+  const statusText = isInstalling
+    ? `🔧 ${delivery.remainingInstallTicks}t`
+    : isAtDoor
+      ? `EN PUERTA 🔧`
+      : `EN RUTA ${delivery.remainingTicks}t`;
 
   const pill = createPillBadge({
-    text: `${delivery.remainingTicks}t`,
+    text: `${getShortDeliveryLabel(delivery.hardwareId)} · ${statusText}`,
     style: styles.pillMono,
-    borderColor: PALETTE.power,
+    borderColor: accent,
     padX: 5,
     padY: 1.5,
   });
-  pill.position.set(0, halfH + 17);
+  pill.position.set(0, isWallAc ? 14 : -14);
   visualRoot.addChild(pill);
 
   return {
-    kind: 'crate',
-    entityKey: `delivery_${delivery.id}`,
+    kind: 'reservedSlot',
+    entityKey: `reserved_${delivery.id}`,
     hardwareInstanceId: null,
+    deliveryId: isAtDoor ? delivery.id : null,
+    deliveryStatus: delivery.status,
     gx,
     gy,
     zIndex: gx + gy,
     container,
     visualRoot,
     hitBox: {
-      x: pos.x - HALF_TILE_W * 0.6,
-      y: pos.y - height - 10,
-      w: HALF_TILE_W * 1.2,
-      h: height + HALF_TILE_H + 16,
+      x: pos.x - HALF_TILE_W * 0.55,
+      y: pos.y - 26,
+      w: HALF_TILE_W * 1.1,
+      h: 44,
     },
     packetAnchor: pos,
-    fxOrigin: { x: pos.x, y: pos.y - height },
+    fxOrigin: { x: pos.x, y: pos.y - 20 },
     isOperational: false,
-    loadRatio: pct,
+    loadRatio: 0,
     hasIncident: false,
     incidentKind: null,
-    alertBadge: arrow,
   };
+}
+
+/**
+ * 7. Legacy Isometric Pending Delivery Cargo Crate sitting on its target tile.
+ */
+export function buildIsoDeliveryCrateSprite(params: {
+  readonly delivery: PendingDelivery;
+  readonly gx: number;
+  readonly gy: number;
+  readonly isWallAc: boolean;
+  readonly styles: SpriteTextStyles;
+}): IsoMachineHandle {
+  return buildIsoReservedSlotSprite(params);
 }
 
 /**
@@ -1893,12 +2066,22 @@ export function buildIsoRackCabinet5uSprite(params: {
       unit: torMounted,
     });
   } else if (torPending) {
+    const isDoor = torPending.status === 'DELIVERED_AT_DOOR';
+    const isInst = torPending.status === 'INSTALLING';
     drawBayFace({
       startBay: payloadBays,
       spanU: 1,
-      fillColor: PALETTE.network,
-      accentColor: PALETTE.networkBright,
-      alpha: 0.34,
+      fillColor: isInst
+        ? PALETTE.ledGreen
+        : isDoor
+          ? PALETTE.power
+          : PALETTE.network,
+      accentColor: isInst
+        ? PALETTE.ledGreen
+        : isDoor
+          ? PALETTE.powerBright
+          : PALETTE.networkBright,
+      alpha: isInst ? 0.52 : isDoor ? 0.44 : 0.34,
       styleKind: 'pending',
     });
   }
@@ -1945,18 +2128,32 @@ export function buildIsoRackCabinet5uSprite(params: {
     bayCursor += spanU;
   }
 
-  // Pending lower-4U deliveries render as translucent holographic bays
+  // Pending lower-4U deliveries render as translucent holographic bays tinted by delivery status
   for (const delivery of payloadPending) {
     const spec = HARDWARE_BY_ID[delivery.hardwareId];
     const spanU = Math.max(1, spec.rackUnits);
     if (bayCursor + spanU > payloadBays) break;
     const isUps = spec.category === 'power';
+    const isDoor = delivery.status === 'DELIVERED_AT_DOOR';
+    const isInst = delivery.status === 'INSTALLING';
     drawBayFace({
       startBay: bayCursor,
       spanU,
-      fillColor: isUps ? PALETTE.power : PALETTE.compute,
-      accentColor: isUps ? PALETTE.powerBright : PALETTE.computeBright,
-      alpha: 0.28,
+      fillColor: isInst
+        ? PALETTE.ledGreen
+        : isDoor
+          ? PALETTE.power
+          : isUps
+            ? PALETTE.power
+            : PALETTE.compute,
+      accentColor: isInst
+        ? PALETTE.ledGreen
+        : isDoor
+          ? PALETTE.powerBright
+          : isUps
+            ? PALETTE.powerBright
+            : PALETTE.computeBright,
+      alpha: isInst ? 0.5 : isDoor ? 0.42 : 0.28,
       styleKind: 'pending',
     });
     bayCursor += spanU;

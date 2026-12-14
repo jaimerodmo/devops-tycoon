@@ -820,3 +820,99 @@
   color: #cbd5e1;
 }
 
+/* Compact On-Screen CPD Door Delivery Alert (Mobile-First >= 44px, chunky #0f172a outline) */
+.hud-door-alert {
+  pointer-events: auto;
+  margin: 6px max(10px, env(safe-area-inset-right)) 0
+    max(10px, env(safe-area-inset-left));
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 2.5px solid #0f172a;
+  box-shadow:
+    0 4px 12px rgba(2, 6, 23, 0.55),
+    inset 0 0 0 2px #fbbf24;
+  color: #fef3c7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.hud-door-alert-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-btn-door {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 2.5px solid #0f172a;
+  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%);
+  color: #0f172a;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 0 3px 0 #0f172a;
+  white-space: nowrap;
+}
+
+.hud-btn-door:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #0f172a;
+}
+
+.hud-btn-door:disabled {
+  background: #475569;
+  color: #e2e8f0;
+  opacity: 0.6;
+}
+
+/* Reserved Delivery Cards inside Shop Drawer */
+.hud-card-delivery {
+  border: 2px dashed #38bdf8;
+  background: rgba(14, 116, 144, 0.22);
+}
+
+.hud-card-delivery-door {
+  border-color: #fbbf24;
+  background: rgba(180, 83, 9, 0.28);
+}
+
+.hud-card-delivery-installing {
+  border-style: solid;
+  border-color: #22c55e;
+  background: rgba(6, 95, 70, 0.34);
+}
+
+.hud-badge-door {
+  border-color: #fbbf24;
+  background: rgba(180, 83, 9, 0.55);
+  color: #fef3c7;
+}
+
+.hud-badge-installing {
+  border-color: #22c55e;
+  background: rgba(6, 95, 70, 0.65);
+  color: #bbf7d0;
+}
+
+.hud-shop-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+

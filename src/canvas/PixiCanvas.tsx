@@ -16,6 +16,7 @@ interface PixiCanvasProps {
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onSmartMaintain: (target: SmartTapTarget) => void;
+  readonly onStartInstallDelivery?: (deliveryId: string) => void;
 }
 
 interface RendererFailure {
@@ -34,6 +35,7 @@ export function PixiCanvas({
   onSelectHardware,
   onSelectRack,
   onSmartMaintain,
+  onStartInstallDelivery,
 }: PixiCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ServerRoomScene | null>(null);
@@ -45,6 +47,9 @@ export function PixiCanvas({
   const onSelectRackRef = useRef<(rackId: string | null) => void>(onSelectRack);
   const onSmartMaintainRef =
     useRef<(target: SmartTapTarget) => void>(onSmartMaintain);
+  const onStartInstallDeliveryRef = useRef<((deliveryId: string) => void) | undefined>(
+    onStartInstallDelivery,
+  );
 
   const [initError, setInitError] = useState<RendererFailure | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -58,6 +63,7 @@ export function PixiCanvas({
     onSelectRef.current = onSelectHardware;
     onSelectRackRef.current = onSelectRack;
     onSmartMaintainRef.current = onSmartMaintain;
+    onStartInstallDeliveryRef.current = onStartInstallDelivery;
   }, [
     gameState,
     selectedHardwareId,
@@ -66,6 +72,7 @@ export function PixiCanvas({
     onSelectHardware,
     onSelectRack,
     onSmartMaintain,
+    onStartInstallDelivery,
   ]);
 
   useEffect(() => {
@@ -163,6 +170,9 @@ export function PixiCanvas({
           },
           (rackId) => {
             onSelectRackRef.current(rackId);
+          },
+          (deliveryId) => {
+            onStartInstallDeliveryRef.current?.(deliveryId);
           },
         );
         sceneRef.current = scene;

@@ -2,16 +2,24 @@ import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import type { Application } from 'pixi.js';
 import { HARDWARE_BY_ID } from '../data/index.ts';
 import type {
+  DeliveryStatus,
   FeedbackTone,
   GameState,
   MaintenanceFeedback,
+  PendingDelivery,
   SmartTapTarget,
 } from '../engine/index.ts';
+import { CourierSprite } from './CourierSprite.ts';
 import { DevOpsEngineerSprite } from './DevOpsEngineerSprite.ts';
-import type { EngineerFxKind, EngineerTool } from './DevOpsEngineerSprite.ts';
+import type {
+  DeliveryInstallDirective,
+  EngineerFxKind,
+  EngineerTool,
+} from './DevOpsEngineerSprite.ts';
 import {
   buildDevOpsDeskSprite,
   buildIsoDeliveryCrateSprite,
+  buildIsoDoorCrateSprite,
   buildIsoNetworkFirewallSprite,
   buildIsoRackCabinet5uSprite,
   buildIsoRackServerSprite,
@@ -32,10 +40,14 @@ import {
   COOLING_SLOTS,
   DESK_STAND_TILE,
   DESK_TILE,
+  DOOR_PICKUP_TILE,
+  DOOR_RECEPTION_SLOTS,
   DOOR_WALL_GY,
   drawDashedIsoDiamond,
+  drawIsoBox,
   drawIsoDiamond,
   findAdjacentWalkableTile,
+  getReceptionSlotPosition,
   GRID_SIZE,
   HALF_TILE_H,
   HALF_TILE_W,
@@ -49,6 +61,7 @@ import type { GridPoint, Point2D } from './isoMath.ts';
 import {
   getThermalVisual,
   PALETTE,
+  STROKE_CHUNKY,
   STROKE_HEAVY,
 } from './palette.ts';
 
@@ -137,12 +150,14 @@ export class ServerRoomScene {
   private readonly onSelectHardware: (id: string | null) => void;
   private readonly onSmartMaintain: (target: SmartTapTarget) => void;
   private readonly onSelectRack: (rackId: string | null) => void;
+  private readonly onStartInstallDelivery: (deliveryId: string) => void;
 
   private readonly root = new Container();
   private readonly bgFill = new Graphics();
   private readonly worldContainer = new Container();
 
   private readonly roomLayer = new Graphics();
+  private readonly doorLayer = new Container();
   private readonly slotHintLayer = new Container();
   private readonly cableLayer = new Graphics();
   private readonly sortableLayer = new Container();
@@ -152,7 +167,19 @@ export class ServerRoomScene {
   private readonly thermalOverlay = new Graphics();
   private readonly roomLabelLayer = new Container();
 
+  // Animated CPD Blast Door leaves & status beacon (zero per-frame allocations)
+  private readonly doorLeafLeft = new Container();
+  private readonly doorLeafRight = new Container();
+  private readonly doorBeacon = new Graphics();
+
+  // Persistent animated characters & staged delivery install overlays
   private readonly engineerSprite = new DevOpsEngineerSprite();
+  private readonly courierSprite = new CourierSprite();
+  private readonly stagedInstallCrate = new Container();
+  private readonly installProgressContainer = new Container();
+  private readonly installProgressFill = new Graphics();
+  private readonly installProgressLabel: Text;
+
   private readonly trafficParticles: TrafficParticle[] = [];
   private readonly fxParticles: FxParticle[] = [];
   private readonly codeParticles: CodeParticle[] = [];
@@ -208,12 +235,26 @@ export class ServerRoomScene {
   private deskHandle: IsoMachineHandle | null = null;
   private machineHandles: IsoMachineHandle[] = [];
   private machineById = new Map<string, IsoMachineHandle>();
+  private doorCrateById = new Map<string, IsoMachineHandle>();
+  private doorCrateTileById = new Map<string, GridPoint>();
+  private deliveryDestTileById = new Map<
+    string,
+    { readonly gx: number; readonly gy: number; readonly isRack: boolean; readonly isWallAc: boolean }
+  >();
   private blockedTiles = new Set<string>();
   private patrolTiles: GridPoint[] = [DESK_STAND_TILE];
   private fiberIngressPoint: Point2D = isoToScreen(0, 1, 50);
   private switchPacketPoint: Point2D = isoToScreen(0, 1, 35);
   private switchPacketPoints: Point2D[] = [];
   private serverPacketTargets: Point2D[] = [];
+
+  // Delivery lifecycle tracking across state updates (courier drop & engineer pickup)
+  private hasInitializedDeliveries = false;
+  private readonly previousDeliveryStatuses = new Map<string, DeliveryStatus>();
+  private readonly pendingCourierDropIds = new Set<string>();
+  private readonly pickedUpDeliveryIds = new Set<string>();
+  private smoothedInstallProgress = 0;
+  private activeProgressDeliveryId: string | null = null;
 
   // Spawn pop / squash & stretch tracking across state updates
   private hasInitializedKnownEntities = false;
@@ -235,11 +276,13 @@ export class ServerRoomScene {
     onSelectHardware: (id: string | null) => void,
     onSmartMaintain: (target: SmartTapTarget) => void,
     onSelectRack: (rackId: string | null) => void = () => undefined,
+    onStartInstallDelivery: (deliveryId: string) => void = () => undefined,
   ) {
     this.app = app;
     this.onSelectHardware = onSelectHardware;
     this.onSmartMaintain = onSmartMaintain;
     this.onSelectRack = onSelectRack;
+    this.onStartInstallDelivery = onStartInstallDelivery;
 
     this.titleStyle = new TextStyle({
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -302,11 +345,21 @@ export class ServerRoomScene {
       }),
     };
 
+    this.installProgressLabel = new Text({
+      text: '🔧 Instalando...',
+      style: this.spriteStyles.pillMono,
+    });
+
     this.sortableLayer.sortableChildren = true;
-    this.sortableLayer.addChild(this.engineerSprite.container);
+    this.sortableLayer.addChild(
+      this.engineerSprite.container,
+      this.courierSprite.container,
+      this.stagedInstallCrate,
+    );
 
     this.worldContainer.addChild(
       this.roomLayer,
+      this.doorLayer,
       this.slotHintLayer,
       this.cableLayer,
       this.sortableLayer,
@@ -322,10 +375,141 @@ export class ServerRoomScene {
     this.viewportW = Math.max(1, app.renderer.width);
     this.viewportH = Math.max(1, app.renderer.height);
 
+    this.initAnimatedDoorAndInstallOverlays();
     this.initPools();
     this.resetCamera();
     this.bindCameraEvents();
     this.app.ticker.add(this.handleTick);
+  }
+
+  private initAnimatedDoorAndInstallOverlays(): void {
+    // 1. Sliding twin-leaf CPD blast door leaves anchored to each jamb (zero stencil overhead!)
+    const doorRight = isoToScreen(-0.5, DOOR_WALL_GY - 0.65);
+    const doorLeft = isoToScreen(-0.5, DOOR_WALL_GY + 0.65);
+    const midX = (doorLeft.x + doorRight.x) / 2;
+    const midY = (doorLeft.y + doorRight.y) / 2;
+    const doorH = 74;
+
+    // Right leaf anchored at doorRight (retracts smoothly toward doorRight)
+    this.doorLeafRight.position.set(doorRight.x, doorRight.y);
+    const rightG = new Graphics();
+    const rdx = midX - doorRight.x;
+    const rdy = midY - doorRight.y;
+    rightG
+      .poly([0, -doorH, rdx, rdy - doorH, rdx, rdy, 0, 0])
+      .fill({ color: 0x64748b })
+      .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
+    // Industrial recessed metallic rib & half porthole window
+    rightG
+      .moveTo(rdx * 0.25, rdy * 0.25 - doorH + 10)
+      .lineTo(rdx * 0.25, rdy * 0.25 - 10)
+      .stroke({ color: 0x475569, width: 1.8 });
+    rightG
+      .arc(rdx, rdy - 46, 8.5, -Math.PI * 0.5, Math.PI * 0.5)
+      .fill({ color: PALETTE.computeBright })
+      .stroke({ color: PALETTE.outline, width: 2 });
+    this.doorLeafRight.addChild(rightG);
+
+    // Left leaf anchored at doorLeft (retracts smoothly toward doorLeft)
+    this.doorLeafLeft.position.set(doorLeft.x, doorLeft.y);
+    const leftG = new Graphics();
+    const ldx = midX - doorLeft.x;
+    const ldy = midY - doorLeft.y;
+    leftG
+      .poly([0, -doorH, ldx, ldy - doorH, ldx, ldy, 0, 0])
+      .fill({ color: 0x5b6c82 })
+      .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
+    leftG
+      .moveTo(ldx * 0.25, ldy * 0.25 - doorH + 10)
+      .lineTo(ldx * 0.25, ldy * 0.25 - 10)
+      .stroke({ color: 0x475569, width: 1.8 });
+    leftG
+      .arc(ldx, ldy - 46, 8.5, Math.PI * 0.5, Math.PI * 1.5)
+      .fill({ color: PALETTE.computeBright })
+      .stroke({ color: PALETTE.outline, width: 2 });
+    this.doorLeafLeft.addChild(leftG);
+
+    // Overhead status beacon light above blast door lintel
+    this.doorBeacon.position.set(midX, midY - doorH - 7);
+    this.doorBeacon
+      .circle(0, 0, 5.2)
+      .fill({ color: 0xffffff })
+      .stroke({ color: PALETTE.outline, width: 1.8 });
+    this.doorBeacon.tint = PALETTE.ledGreen;
+
+    this.doorLayer.addChild(
+      this.doorLeafRight,
+      this.doorLeafLeft,
+      this.doorBeacon,
+    );
+
+    // 2. Pre-allocated staged cardboard crate placed beside destination during INSTALLING
+    const crateG = new Graphics();
+    drawIsoDiamond(crateG, 1, 2, 16, 8).fill({
+      color: PALETTE.outline,
+      alpha: 0.26,
+    });
+    drawIsoBox({
+      g: crateG,
+      cx: 0,
+      cy: 0,
+      halfW: 14,
+      halfH: 7,
+      height: 17,
+      topColor: PALETTE.parcelTop,
+      leftColor: PALETTE.parcelLeft,
+      rightColor: PALETTE.parcelRight,
+      outlineColor: PALETTE.outline,
+      strokeWidth: 2.2,
+    });
+    crateG
+      .moveTo(-7, -17 - 3.5)
+      .lineTo(7, -17 + 3.5)
+      .stroke({ color: PALETTE.parcelTape, width: 2.8 });
+    this.stagedInstallCrate.addChild(crateG);
+    this.stagedInstallCrate.visible = false;
+
+    // 3. Pre-allocated chunky installation progress bar shown above destination while wrenching
+    const barW = 72;
+    const barH = 10;
+    const barBg = new Graphics();
+    barBg
+      .roundRect(-barW / 2 - 4, -22, barW + 8, 34, 9)
+      .fill({ color: PALETTE.pillBg, alpha: 0.94 })
+      .stroke({ color: PALETTE.powerBright, width: 2.2 });
+    barBg
+      .roundRect(-barW / 2, -2, barW, barH, 4)
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 1.6 });
+
+    this.installProgressFill.position.set(-barW / 2 + 1.5, -0.5);
+    this.installProgressFill
+      .roundRect(0, 0, barW - 3, barH - 3, 3)
+      .fill({ color: PALETTE.ledGreen });
+
+    this.installProgressLabel.anchor.set(0.5, 0.5);
+    this.installProgressLabel.position.set(0, -12);
+
+    this.installProgressContainer.addChild(
+      barBg,
+      this.installProgressFill,
+      this.installProgressLabel,
+    );
+    this.installProgressContainer.visible = false;
+    this.overlayLayer.addChild(this.installProgressContainer);
+  }
+
+  private updateDoorAnimation(openProgress: number): void {
+    const clamped = Math.max(0, Math.min(1, openProgress));
+    const leafScale = Math.max(0.06, 1 - clamped * 0.94);
+    this.doorLeafLeft.scale.set(leafScale, 1);
+    this.doorLeafRight.scale.set(leafScale, 1);
+    if (clamped > 0.05) {
+      const flash = Math.sin(this.animClock * 12) > 0;
+      this.doorBeacon.tint = flash ? PALETTE.powerBright : PALETTE.ledGreen;
+    } else {
+      this.doorBeacon.tint = PALETTE.ledGreen;
+    }
   }
 
   private initPools(): void {
@@ -1043,7 +1227,8 @@ export class ServerRoomScene {
 
   /**
    * Accurate camera-aware hit test guaranteeing >= 44x44 CSS px touch targets
-   * across racks, floor/wall hardware units, and the DevOps Desk:
+   * across reception door crates (wrench icon), racks, floor/wall hardware units, and the DevOps Desk:
+   * - Tapping a DELIVERED_AT_DOOR crate or its pulsing wrench badge dispatches START_INSTALL_DELIVERY.
    * - Tapping any 5U rack or floor/wall equipment zooms smoothly onto it and opens its interactive front view.
    * - Tapping the DevOps Desk sends the engineer for a quick coffee rest.
    */
@@ -1054,13 +1239,52 @@ export class ServerRoomScene {
     const worldX = (screenX - this.camX) / this.camZoom;
     const worldY = (screenY - this.camY) / this.camZoom;
     const minWorldTarget = MIN_SCREEN_TOUCH_PX / Math.max(MIN_ZOOM, this.camZoom);
+    const minCrateTarget = 52 / Math.max(MIN_ZOOM, this.camZoom);
+
+    // 0. Priority hit test on visible DELIVERED_AT_DOOR crates & their pulsing wrench badges
+    let bestDoorCrate: IsoMachineHandle | null = null;
+    for (const handle of this.machineHandles) {
+      if (
+        handle.kind !== 'doorCrate' ||
+        handle.deliveryId == null ||
+        handle.deliveryStatus !== 'DELIVERED_AT_DOOR' ||
+        !handle.container.visible
+      ) {
+        continue;
+      }
+      const hb = handle.hitBox;
+      const padX = Math.max(0, (minCrateTarget - hb.w) / 2);
+      const padY = Math.max(0, (minCrateTarget - hb.h) / 2);
+      const inside =
+        worldX >= hb.x - padX &&
+        worldX <= hb.x + hb.w + padX &&
+        worldY >= hb.y - padY &&
+        worldY <= hb.y + hb.h + padY;
+      if (
+        inside &&
+        (bestDoorCrate === null || handle.zIndex >= bestDoorCrate.zIndex)
+      ) {
+        bestDoorCrate = handle;
+      }
+    }
+
+    if (bestDoorCrate && bestDoorCrate.deliveryId) {
+      this.handleDoorCrateTap(bestDoorCrate);
+      return;
+    }
 
     const candidates: IsoMachineHandle[] = [];
     if (this.deskHandle) {
       candidates.push(this.deskHandle);
     }
     for (const handle of this.machineHandles) {
-      if (handle.hardwareInstanceId !== null || handle.rackCabinetId != null) {
+      if (
+        handle.hardwareInstanceId !== null ||
+        handle.rackCabinetId != null ||
+        (handle.kind === 'reservedSlot' &&
+          handle.deliveryId != null &&
+          handle.deliveryStatus === 'DELIVERED_AT_DOOR')
+      ) {
         candidates.push(handle);
       }
     }
@@ -1082,6 +1306,16 @@ export class ServerRoomScene {
     }
 
     if (!bestMatch) return;
+
+    // 0b. Tapping a reserved floor/wall slot whose box is already waiting at the door installs it
+    if (
+      bestMatch.kind === 'reservedSlot' &&
+      bestMatch.deliveryId != null &&
+      bestMatch.deliveryStatus === 'DELIVERED_AT_DOOR'
+    ) {
+      this.handleDoorCrateTap(bestMatch);
+      return;
+    }
 
     // 1. Tapping a 5U rack cabinet smoothly zooms onto it and opens its interactive 5U front view
     if (bestMatch.kind === 'rackCabinet5u' && bestMatch.rackCabinetId != null) {
@@ -1150,6 +1384,43 @@ export class ServerRoomScene {
     );
   }
 
+  private handleDoorCrateTap(handle: IsoMachineHandle): void {
+    const state = this.state;
+    const deliveryId = handle.deliveryId;
+    if (!state || !deliveryId) return;
+    if (state.status === 'game_over' || state.status === 'era_2_unlocked') {
+      return;
+    }
+
+    const floatAnchor: Point2D = {
+      x: handle.fxOrigin.x,
+      y: handle.fxOrigin.y - 16,
+    };
+
+    if (state.engineer.lockoutRemainingTicks > 0) {
+      this.onStartInstallDelivery(deliveryId);
+      this.spawnFloatingText(
+        floatAnchor.x,
+        floatAnchor.y,
+        `Burnout (${state.engineer.lockoutRemainingTicks}t)`,
+        'warning',
+      );
+      return;
+    }
+    if (state.engineer.activeTask !== null) {
+      this.onStartInstallDelivery(deliveryId);
+      this.spawnFloatingText(
+        floatAnchor.x,
+        floatAnchor.y,
+        'DevOps ocupado',
+        'warning',
+      );
+      return;
+    }
+
+    this.onStartInstallDelivery(deliveryId);
+  }
+
   public resize(width: number, height: number): void {
     if (this.destroyed || width <= 0 || height <= 0) return;
     this.viewportW = width;
@@ -1182,8 +1453,61 @@ export class ServerRoomScene {
     this.state = state;
     this.selectedHardwareId = selectedHardwareId;
     this.selectedRackId = selectedRackId;
+    this.trackDeliveryTransitions(state);
     this.redrawAll();
     this.processNewFeedback(state);
+  }
+
+  private trackDeliveryTransitions(state: GameState): void {
+    const activeIds = new Set(state.pendingDeliveries.map((d) => d.id));
+
+    // Clean up completed or cancelled delivery tracking
+    for (const id of Array.from(this.pendingCourierDropIds)) {
+      const d = state.pendingDeliveries.find((item) => item.id === id);
+      if (!d || d.status !== 'DELIVERED_AT_DOOR') {
+        this.pendingCourierDropIds.delete(id);
+        this.courierSprite.cancelDelivery(id);
+      }
+    }
+    for (const id of Array.from(this.pickedUpDeliveryIds)) {
+      if (!activeIds.has(id)) {
+        this.pickedUpDeliveryIds.delete(id);
+      }
+    }
+
+    if (this.hasInitializedDeliveries) {
+      const doorVisibleList = state.pendingDeliveries.filter(
+        (d) =>
+          d.status === 'DELIVERED_AT_DOOR' ||
+          (d.status === 'INSTALLING' && !this.pickedUpDeliveryIds.has(d.id)),
+      );
+
+      for (const delivery of state.pendingDeliveries) {
+        const prevStatus = this.previousDeliveryStatuses.get(delivery.id);
+        if (
+          prevStatus === 'IN_TRANSIT' &&
+          delivery.status === 'DELIVERED_AT_DOOR'
+        ) {
+          const slotIdx = Math.max(
+            0,
+            doorVisibleList.findIndex((d) => d.id === delivery.id),
+          );
+          const slot = getReceptionSlotPosition(slotIdx);
+          this.pendingCourierDropIds.add(delivery.id);
+          this.courierSprite.enqueueDelivery({
+            deliveryId: delivery.id,
+            dropGx: slot.gx,
+            dropGy: slot.gy,
+          });
+        }
+      }
+    }
+
+    this.previousDeliveryStatuses.clear();
+    for (const d of state.pendingDeliveries) {
+      this.previousDeliveryStatuses.set(d.id, d.status);
+    }
+    this.hasInitializedDeliveries = true;
   }
 
   private redrawAll(): void {
@@ -1410,10 +1734,12 @@ export class ServerRoomScene {
       .stroke({ color: PALETTE.outline, width: 1.5 });
     this.fiberIngressPoint = fiberWall;
 
-    // Industrial CPD Access Blast Door on Back-Left Wall (gy = DOOR_WALL_GY)
+    // Industrial CPD Access Blast Door recessed opening on Back-Left Wall (gy = DOOR_WALL_GY)
+    // (Animated twin sliding blast leaves render above this recess in this.doorLayer)
     const doorLeft = isoToScreen(-0.5, DOOR_WALL_GY + 0.65);
     const doorRight = isoToScreen(-0.5, DOOR_WALL_GY - 0.65);
     const doorH = 74;
+    // Dark exterior loading-bay interior revealed when sliding door opens
     g.poly([
       doorRight.x,
       doorRight.y - doorH,
@@ -1424,12 +1750,31 @@ export class ServerRoomScene {
       doorRight.x,
       doorRight.y,
     ])
-      .fill({ color: 0x64748b })
+      .fill({ color: 0x0b1324 })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
-    const midDoorX = (doorLeft.x + doorRight.x) / 2;
-    const midDoorY = (doorLeft.y + doorRight.y) / 2;
-    g.circle(midDoorX, midDoorY - 46, 9)
-      .fill({ color: PALETTE.computeBright })
+    // Subtle illuminated corridor floor strip inside the open doorway
+    g.poly([
+      doorRight.x - 2,
+      doorRight.y - 12,
+      doorLeft.x + 2,
+      doorLeft.y - 12,
+      doorLeft.x + 2,
+      doorLeft.y,
+      doorRight.x - 2,
+      doorRight.y,
+    ]).fill({ color: 0x1e3a5f, alpha: 0.72 });
+    // Chunky amber-black safety lintel header above the blast door
+    g.poly([
+      doorRight.x,
+      doorRight.y - doorH - 7,
+      doorLeft.x,
+      doorLeft.y - doorH - 7,
+      doorLeft.x,
+      doorLeft.y - doorH,
+      doorRight.x,
+      doorRight.y - doorH,
+    ])
+      .fill({ color: PALETTE.hazardYellow })
       .stroke({ color: PALETTE.outline, width: 2 });
     // Keycard reader LED beside door
     g.roundRect(doorRight.x + 5, doorRight.y - 42, 7, 11, 2)
@@ -1483,6 +1828,24 @@ export class ServerRoomScene {
       }
     }
 
+    // Delivery Reception Zone pad beside the CPD Blast Door (gx = 0..1, gy = 3.2..5.2)
+    const recTop = isoToScreen(-0.22, 3.0);
+    const recRight = isoToScreen(1.48, 3.0);
+    const recBot = isoToScreen(1.48, 5.42);
+    const recLeft = isoToScreen(-0.22, 5.42);
+    g.poly([
+      recTop.x,
+      recTop.y,
+      recRight.x,
+      recRight.y,
+      recBot.x,
+      recBot.y,
+      recLeft.x,
+      recLeft.y,
+    ])
+      .fill({ color: PALETTE.power, alpha: 0.08 })
+      .stroke({ color: PALETTE.power, width: 1.6, alpha: 0.55 });
+
     // Crisp dark outer perimeter border around the illuminated 8x8 floor diamond
     g.poly([
       topCorner.x,
@@ -1501,9 +1864,12 @@ export class ServerRoomScene {
    * marks empty slots with clean subtle dashed lines, tracks pop/squash-stretch spawns, and draws cables.
    */
   private drawMachinesAndCables(): void {
-    // Keep persistent engineerSprite safe while rebuilding dynamic hardware nodes
+    // Keep persistent animated characters & staged install crate safe while rebuilding dynamic hardware nodes
     const toRemove = this.sortableLayer.children.filter(
-      (child) => child !== this.engineerSprite.container,
+      (child) =>
+        child !== this.engineerSprite.container &&
+        child !== this.courierSprite.container &&
+        child !== this.stagedInstallCrate,
     );
     for (const child of toRemove) {
       this.sortableLayer.removeChild(child);
@@ -1519,6 +1885,9 @@ export class ServerRoomScene {
     this.cableLayer.clear();
     this.machineHandles = [];
     this.machineById.clear();
+    this.doorCrateById.clear();
+    this.doorCrateTileById.clear();
+    this.deliveryDestTileById.clear();
     this.blockedTiles.clear();
     this.serverPacketTargets = [];
 
@@ -1606,15 +1975,20 @@ export class ServerRoomScene {
         this.machineById.set(handle.hardwareInstanceId, handle);
       }
       occupiedSlotKeys.add(tileKey(handle.gx, handle.gy));
-      // Floor-standing objects block walking; wall A/C at gy=0 doesn't block central corridors
-      if (handle.kind !== 'ac') {
+      // Floor-standing objects block walking; wall A/C, reserved slots, and door reception crates keep aisles clear
+      if (
+        handle.kind !== 'ac' &&
+        handle.kind !== 'doorCrate' &&
+        handle.kind !== 'reservedSlot'
+      ) {
         this.blockedTiles.add(tileKey(handle.gx, handle.gy));
       }
 
       currentEntityKeys.add(handle.entityKey);
       if (
         this.hasInitializedKnownEntities &&
-        !this.knownEntityKeys.has(handle.entityKey)
+        !this.knownEntityKeys.has(handle.entityKey) &&
+        handle.kind !== 'doorCrate'
       ) {
         // Brand-new purchase or newly delivered machine -> trigger juicy pop squash & stretch!
         this.spawnPopTimers.set(handle.entityKey, 0);
@@ -1674,9 +2048,16 @@ export class ServerRoomScene {
     for (let i = 0; i < pendingNetwork.length; i++) {
       const slot = NETWORK_SLOTS[networkUnits.length + i];
       if (!slot) break;
+      const del = pendingNetwork[i];
+      this.deliveryDestTileById.set(del.id, {
+        gx: slot.gx,
+        gy: slot.gy,
+        isRack: false,
+        isWallAc: false,
+      });
       registerMachine(
         buildIsoDeliveryCrateSprite({
-          delivery: pendingNetwork[i],
+          delivery: del,
           gx: slot.gx,
           gy: slot.gy,
           isWallAc: false,
@@ -1704,9 +2085,16 @@ export class ServerRoomScene {
     for (let i = 0; i < pendingCooling.length; i++) {
       const slot = COOLING_SLOTS[coolingUnits.length + i];
       if (!slot) break;
+      const del = pendingCooling[i];
+      this.deliveryDestTileById.set(del.id, {
+        gx: slot.gx,
+        gy: slot.gy,
+        isRack: false,
+        isWallAc: true,
+      });
       registerMachine(
         buildIsoDeliveryCrateSprite({
-          delivery: pendingCooling[i],
+          delivery: del,
           gx: slot.gx,
           gy: slot.gy,
           isWallAc: true,
@@ -1734,6 +2122,12 @@ export class ServerRoomScene {
       );
       for (const d of rackPending) {
         rackPendingIds.add(d.id);
+        this.deliveryDestTileById.set(d.id, {
+          gx: slot.gx,
+          gy: slot.gy,
+          isRack: true,
+          isWallAc: false,
+        });
       }
 
       // Prioritize any mounted unit with an incident (ToR, server, or Rack UPS) or awaiting install
@@ -1860,9 +2254,16 @@ export class ServerRoomScene {
     for (let i = 0; i < standalonePendingCompute.length; i++) {
       const slot = COMPUTE_SLOTS[4 + standaloneCompute.length + i];
       if (!slot) break;
+      const del = standalonePendingCompute[i];
+      this.deliveryDestTileById.set(del.id, {
+        gx: slot.gx,
+        gy: slot.gy,
+        isRack: false,
+        isWallAc: false,
+      });
       registerMachine(
         buildIsoDeliveryCrateSprite({
-          delivery: standalonePendingCompute[i],
+          delivery: del,
           gx: slot.gx,
           gy: slot.gy,
           isWallAc: false,
@@ -1889,15 +2290,56 @@ export class ServerRoomScene {
     for (let i = 0; i < pendingPower.length; i++) {
       const slot = POWER_SLOTS[powerUnits.length + i];
       if (!slot) break;
+      const del = pendingPower[i];
+      this.deliveryDestTileById.set(del.id, {
+        gx: slot.gx,
+        gy: slot.gy,
+        isRack: false,
+        isWallAc: false,
+      });
       registerMachine(
         buildIsoDeliveryCrateSprite({
-          delivery: pendingPower[i],
+          delivery: del,
           gx: slot.gx,
           gy: slot.gy,
           isWallAc: false,
           styles: this.spriteStyles,
         }),
       );
+    }
+
+    // 5b. Reception Door Crates (DELIVERED_AT_DOOR + INSTALLING boxes not yet picked up by DevOps)
+    // Arranged in a non-overlapping 2x3 isometric grid (stacked vertically if >6) beside the blast door.
+    const doorDeliveries = state.pendingDeliveries.filter(
+      (d) =>
+        d.status === 'DELIVERED_AT_DOOR' ||
+        (d.status === 'INSTALLING' && !this.pickedUpDeliveryIds.has(d.id)),
+    );
+    for (let i = 0; i < doorDeliveries.length; i++) {
+      const delivery = doorDeliveries[i];
+      const recSlot = getReceptionSlotPosition(i);
+      const crateHandle = buildIsoDoorCrateSprite({
+        delivery,
+        gx: recSlot.gx,
+        gy: recSlot.gy,
+        elevation: recSlot.elevation,
+        layer: recSlot.layer,
+        styles: this.spriteStyles,
+      });
+      // Hide pulsing wrench badge once engineer is already on their way to pick it up
+      if (delivery.status === 'INSTALLING' && crateHandle.alertBadge) {
+        crateHandle.alertBadge.visible = false;
+      }
+      // Keep newly arrived crate hidden until the courier physically sets it down
+      if (this.pendingCourierDropIds.has(delivery.id)) {
+        crateHandle.container.visible = false;
+      }
+      this.doorCrateById.set(delivery.id, crateHandle);
+      this.doorCrateTileById.set(delivery.id, {
+        gx: recSlot.gx,
+        gy: recSlot.gy,
+      });
+      registerMachine(crateHandle);
     }
 
     // Commit known entities for pop detection
@@ -2040,7 +2482,13 @@ export class ServerRoomScene {
       tileKey(DESK_STAND_TILE.gx, DESK_STAND_TILE.gy),
     ]);
     for (const handle of this.machineHandles) {
-      if (handle.kind === 'crate') continue;
+      if (
+        handle.kind === 'crate' ||
+        handle.kind === 'doorCrate' ||
+        handle.kind === 'reservedSlot'
+      ) {
+        continue;
+      }
       const adj = findAdjacentWalkableTile(
         handle.gx,
         handle.gy,
@@ -2379,10 +2827,13 @@ export class ServerRoomScene {
         }
       }
 
-      // Alert badges pulsing
+      // Alert badges pulsing (plus floating bob for DELIVERED_AT_DOOR wrench badges)
       if (m.alertBadge) {
         const pulse = 1 + Math.sin(this.animClock * 7 + idx) * 0.14;
         m.alertBadge.scale.set(pulse);
+        if (m.kind === 'doorCrate') {
+          m.alertBadge.position.y = -40 + Math.sin(this.animClock * 4.5 + idx) * 2.5;
+        }
       }
 
       // Dangling unplugged RJ45 cable pendulum
@@ -2572,8 +3023,28 @@ export class ServerRoomScene {
       }
     }
 
-    // 7. Update Chunky Isometric DevOps Engineer (patrol / sprint / repair / depth-sorted)
-    const taskDest = this.resolveEngineTaskDestination();
+    // 7. Animate Delivery Courier & Sliding CPD Blast Door
+    const courierRes = this.courierSprite.update(
+      isPaused ? 0 : dt,
+      this.state.speed || 1,
+    );
+    this.updateDoorAnimation(courierRes.doorOpenProgress);
+    if (courierRes.droppedDeliveryId !== null) {
+      this.pendingCourierDropIds.delete(courierRes.droppedDeliveryId);
+      const crateHandle = this.doorCrateById.get(courierRes.droppedDeliveryId);
+      if (crateHandle) {
+        crateHandle.container.visible = true;
+        this.spawnPopTimers.set(crateHandle.entityKey, 0);
+      }
+      this.emitEngineerFx('dust', courierRes.dropWorldX, courierRes.dropWorldY);
+    }
+
+    // 8. Update Chunky Isometric DevOps Engineer (delivery carry/install / patrol / repair / depth-sorted)
+    const activeDelivery = this.resolveActiveDeliveryInstall();
+    const taskDest = activeDelivery
+      ? { standTile: null, faceTile: null, tool: null }
+      : this.resolveEngineTaskDestination();
+
     this.engineerSprite.update({
       dt,
       engineer: this.state.engineer,
@@ -2581,12 +3052,140 @@ export class ServerRoomScene {
       taskStandTile: taskDest.standTile,
       taskFaceTile: taskDest.faceTile,
       taskTool: taskDest.tool,
+      deliveryInstall: activeDelivery?.directive ?? null,
       patrolTiles: this.patrolTiles,
       isPaused,
       onEmitFx: this.emitEngineerFx,
       onRepairComplete: this.triggerRepairCheckmark,
+      onDeliveryStageChange: this.handleDeliveryStageChange,
     });
+
+    // 9. Update staged installation crate & chunky progress bar above destination while mounting
+    const engDelivery = this.engineerSprite.getDeliveryInstallStatus();
+    if (
+      activeDelivery !== null &&
+      engDelivery.deliveryId === activeDelivery.delivery.id &&
+      engDelivery.stage === 'installing'
+    ) {
+      const dest = activeDelivery.destMeta;
+      const crateGx = dest.gx;
+      const crateGy = dest.isRack ? dest.gy + 0.45 : dest.gy;
+      const cratePos = isoToScreen(crateGx, crateGy, dest.isWallAc ? 48 : 0);
+      this.stagedInstallCrate.position.set(cratePos.x, cratePos.y);
+      this.stagedInstallCrate.zIndex = crateGx + crateGy + 0.1;
+      this.stagedInstallCrate.visible = true;
+
+      const totalTicks = Math.max(1, activeDelivery.delivery.totalInstallTicks);
+      const completedTicks = Math.max(
+        0,
+        totalTicks - activeDelivery.delivery.remainingInstallTicks,
+      );
+      const targetProgress = Math.max(0.08, Math.min(1, completedTicks / totalTicks));
+      if (this.activeProgressDeliveryId !== activeDelivery.delivery.id) {
+        this.activeProgressDeliveryId = activeDelivery.delivery.id;
+        this.smoothedInstallProgress = targetProgress;
+      } else {
+        const tickFillRate = isPaused ? 0 : (this.state.speed || 1) / totalTicks;
+        const maxIntraTick = Math.min(0.98, (completedTicks + 0.92) / totalTicks);
+        this.smoothedInstallProgress = Math.min(
+          maxIntraTick,
+          Math.max(
+            targetProgress,
+            this.smoothedInstallProgress + dt * tickFillRate * 0.85,
+          ),
+        );
+      }
+
+      const barElevation = dest.isRack ? 124 : dest.isWallAc ? 94 : 68;
+      const barPos = isoToScreen(dest.gx, dest.gy, barElevation);
+      this.installProgressContainer.position.set(barPos.x, barPos.y);
+      this.installProgressFill.scale.set(
+        Math.max(0.06, Math.min(1, this.smoothedInstallProgress)),
+        1,
+      );
+      const pctInt = Math.round(this.smoothedInstallProgress * 100);
+      this.installProgressLabel.text = `🔧 ${pctInt}%`;
+      this.installProgressContainer.visible = true;
+    } else {
+      this.stagedInstallCrate.visible = false;
+      this.installProgressContainer.visible = false;
+      if (activeDelivery === null) {
+        this.activeProgressDeliveryId = null;
+        this.smoothedInstallProgress = 0;
+      }
+    }
   };
+
+  private readonly handleDeliveryStageChange = (
+    deliveryId: string,
+    stage: 'picked_up' | 'placed_at_dest',
+  ): void => {
+    if (stage === 'picked_up') {
+      this.pickedUpDeliveryIds.add(deliveryId);
+      const crateHandle = this.doorCrateById.get(deliveryId);
+      if (crateHandle) {
+        crateHandle.container.visible = false;
+      }
+    } else if (stage === 'placed_at_dest') {
+      const destMeta = this.deliveryDestTileById.get(deliveryId);
+      if (destMeta) {
+        const pos = isoToScreen(destMeta.gx, destMeta.gy);
+        this.emitEngineerFx('dust', pos.x, pos.y);
+      }
+    }
+  };
+
+  private resolveActiveDeliveryInstall(): {
+    readonly delivery: PendingDelivery;
+    readonly directive: DeliveryInstallDirective;
+    readonly destMeta: {
+      readonly gx: number;
+      readonly gy: number;
+      readonly isRack: boolean;
+      readonly isWallAc: boolean;
+    };
+  } | null {
+    const state = this.state;
+    const task = state?.engineer.activeTask;
+    if (!state || !task || task.kind !== 'install_hardware') {
+      return null;
+    }
+    const deliveryId = task.targetDeliveryId;
+    if (!deliveryId) return null;
+
+    const delivery = state.pendingDeliveries.find(
+      (d) => d.id === deliveryId && d.status === 'INSTALLING',
+    );
+    if (!delivery) return null;
+
+    const destMeta = this.deliveryDestTileById.get(delivery.id) ?? {
+      gx: COMPUTE_SLOTS[0].gx,
+      gy: COMPUTE_SLOTS[0].gy,
+      isRack: delivery.targetRackId !== null,
+      isWallAc: HARDWARE_BY_ID[delivery.hardwareId].category === 'cooling',
+    };
+
+    const pickupFaceTile =
+      this.doorCrateTileById.get(delivery.id) ?? DOOR_RECEPTION_SLOTS[0];
+    const destStandTile = findAdjacentWalkableTile(
+      destMeta.gx,
+      destMeta.gy,
+      this.blockedTiles,
+    );
+
+    return {
+      delivery,
+      destMeta,
+      directive: {
+        deliveryId: delivery.id,
+        pickupStandTile: DOOR_PICKUP_TILE,
+        pickupFaceTile,
+        destStandTile,
+        destFaceTile: { gx: destMeta.gx, gy: destMeta.gy },
+        speedMultiplier: state.speed || 1,
+      },
+    };
+  }
 
   public destroy(): void {
     if (this.destroyed) return;
