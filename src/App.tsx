@@ -21,8 +21,10 @@ import {
   getSupabaseClient,
   isSupabaseConfigured,
   registerWithInviteCode,
+  requestPasswordReset,
   signInWithEmail,
   signOutUser,
+  updateUserPassword,
 } from './services/supabase.ts';
 import { AuthGate } from './ui/AuthGate.tsx';
 import { HudOverlay } from './ui/HudOverlay.tsx';
@@ -35,6 +37,7 @@ import type {
 export interface AppProps {
   readonly initialAuthUser?: AuthUserSummary | null;
   readonly initialLoadingAuth?: boolean;
+  readonly initialPasswordRecovery?: boolean;
   readonly initialGameState?: GameState;
 }
 
@@ -101,9 +104,68 @@ function translateRegisterError(status: number, rawError?: string): string {
     : 'No se pudo crear la cuenta.';
 }
 
+function translatePasswordResetError(rawError?: string): string {
+  const msg = (rawError ?? '').toLowerCase();
+  if (msg.includes('not configured') || msg.includes('disabled')) {
+    return 'La autenticación con Supabase no está configurada en este entorno.';
+  }
+  if (
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('security purposes')
+  ) {
+    return 'Has realizado demasiadas solicitudes. Espera un momento e inténtalo de nuevo.';
+  }
+  if (msg.includes('valid email') || msg.includes('invalid email')) {
+    return 'Introduce un correo electrónico válido.';
+  }
+  if (msg.includes('network') || msg.includes('fetch')) {
+    return 'Error de conexión. Comprueba tu red e inténtalo de nuevo.';
+  }
+  return rawError && rawError.length > 0
+    ? rawError
+    : 'No se pudo enviar el enlace de recuperación.';
+}
+
+function translateUpdatePasswordError(rawError?: string): string {
+  const msg = (rawError ?? '').toLowerCase();
+  if (msg.includes('not configured') || msg.includes('disabled')) {
+    return 'La autenticación con Supabase no está configurada en este entorno.';
+  }
+  if (
+    msg.includes('expired') ||
+    msg.includes('invalid') ||
+    msg.includes('otp_expired') ||
+    msg.includes('auth session missing') ||
+    msg.includes('session_not_found')
+  ) {
+    return 'El enlace de recuperación ha caducado o no es válido. Solicita uno nuevo.';
+  }
+  if (
+    msg.includes('different from the old password') ||
+    msg.includes('same password')
+  ) {
+    return 'La nueva contraseña debe ser diferente a la anterior.';
+  }
+  if (
+    msg.includes('at least 6') ||
+    msg.includes('password should be') ||
+    msg.includes('weak')
+  ) {
+    return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  if (msg.includes('network') || msg.includes('fetch')) {
+    return 'Error de conexión. Comprueba tu red e inténtalo de nuevo.';
+  }
+  return rawError && rawError.length > 0
+    ? rawError
+    : 'No se pudo actualizar la contraseña.';
+}
+
 export function App({
   initialAuthUser,
   initialLoadingAuth,
+  initialPasswordRecovery,
   initialGameState,
 }: AppProps = {}) {
   const [gameState, setGameState] = useState<GameState>(
@@ -121,6 +183,15 @@ export function App({
     () =>
       initialLoadingAuth ?? (initialAuthUser === undefined ? true : false),
   );
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(
+    () => initialPasswordRecovery ?? false,
+  );
+  const isPasswordRecoveryRef = useRef<boolean>(
+    initialPasswordRecovery ?? false,
+  );
+  const [passwordRecoveryNotice, setPasswordRecoveryNotice] = useState<
+    string | null
+  >(null);
   const isHydratingAuthRef = useRef(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('local');
   const [lastCloudSaveAt, setLastCloudSaveAt] = useState<string | null>(null);
@@ -245,9 +316,13 @@ export function App({
           return;
         }
 
+        if (isPasswordRecoveryRef.current) {
+          return;
+        }
+
         const summary = toAuthUserSummary(user);
         await hydrateUserSave(user.id);
-        if (cancelled) return;
+        if (cancelled || isPasswordRecoveryRef.current) return;
 
         lastAutosavedTickRef.current = -1;
         authUserRef.current = summary;
@@ -262,9 +337,19 @@ export function App({
 
     void bootstrapSession();
 
-    const { data: authSub } = client.auth.onAuthStateChange((_event, session) => {
+    const { data: authSub } = client.auth.onAuthStateChange((event, session) => {
       if (cancelled) return;
+
+      if (event === 'PASSWORD_RECOVERY') {
+        isPasswordRecoveryRef.current = true;
+        setIsPasswordRecovery(true);
+        setIsLoadingAuth(false);
+        return;
+      }
+
       if (!session?.user) {
+        isPasswordRecoveryRef.current = false;
+        setIsPasswordRecovery(false);
         authUserRef.current = null;
         setAuthUser(null);
         setSyncStatus('local');
@@ -277,6 +362,7 @@ export function App({
       }
 
       if (
+        isPasswordRecoveryRef.current ||
         isHydratingAuthRef.current ||
         authUserRef.current?.id === session.user.id
       ) {
@@ -288,7 +374,7 @@ export function App({
         isHydratingAuthRef.current = true;
         try {
           await hydrateUserSave(session.user.id);
-          if (cancelled) return;
+          if (cancelled || isPasswordRecoveryRef.current) return;
           lastAutosavedTickRef.current = -1;
           authUserRef.current = summary;
           setAuthUser(summary);
@@ -307,9 +393,9 @@ export function App({
     };
   }, [applyHydratedState, hydrateUserSave, initialAuthUser]);
 
-  // Periodic time-based (15s) + visibilitychange + pagehide autosave (only when authenticated)
+  // Periodic time-based (15s) + visibilitychange + pagehide autosave (only when authenticated and not in recovery)
   useEffect(() => {
-    if (isLoadingAuth || !authUser) {
+    if (isLoadingAuth || isPasswordRecovery || !authUser) {
       return;
     }
 
@@ -336,11 +422,11 @@ export function App({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [authUser, isLoadingAuth, persistSnapshot]);
+  }, [authUser, isLoadingAuth, isPasswordRecovery, persistSnapshot]);
 
   // Periodic tick-based autosave every 15 ticks (deduplicated per tick, only when authenticated)
   useEffect(() => {
-    if (isLoadingAuth || !authUser) {
+    if (isLoadingAuth || isPasswordRecovery || !authUser) {
       return;
     }
     if (
@@ -351,12 +437,13 @@ export function App({
     }
     lastAutosavedTickRef.current = gameState.tick;
     void persistSnapshot(gameState);
-  }, [authUser, gameState, isLoadingAuth, persistSnapshot]);
+  }, [authUser, gameState, isLoadingAuth, isPasswordRecovery, persistSnapshot]);
 
-  // Simulation loop: strictly blocked while auth is loading or unauthenticated
+  // Simulation loop: strictly blocked while auth is loading, unauthenticated, or in password recovery
   useEffect(() => {
     if (
       isLoadingAuth ||
+      isPasswordRecovery ||
       !authUser ||
       gameState.status !== 'running' ||
       gameState.speed <= 0
@@ -376,22 +463,22 @@ export function App({
     return () => {
       window.clearInterval(timerId);
     };
-  }, [authUser, gameState.speed, gameState.status, isLoadingAuth]);
+  }, [authUser, gameState.speed, gameState.status, isLoadingAuth, isPasswordRecovery]);
 
   const handleDispatch = useCallback((action: GameAction) => {
-    if (!authUserRef.current) return;
+    if (!authUserRef.current || isPasswordRecoveryRef.current) return;
     setGameState((prev) => applyAction(prev, action));
   }, []);
 
   const handleSmartMaintain = useCallback((target: SmartTapTarget) => {
-    if (!authUserRef.current) return;
+    if (!authUserRef.current || isPasswordRecoveryRef.current) return;
     setGameState((prev) =>
       applyAction(prev, { type: 'SMART_MAINTAIN', target }),
     );
   }, []);
 
   const handleStartInstallDelivery = useCallback((deliveryId: string) => {
-    if (!authUserRef.current) return;
+    if (!authUserRef.current || isPasswordRecoveryRef.current) return;
     setGameState((prev) =>
       applyAction(prev, { type: 'START_INSTALL_DELIVERY', deliveryId }),
     );
@@ -501,8 +588,68 @@ export function App({
     [hydrateUserSave],
   );
 
+  const handleRequestPasswordReset = useCallback(
+    async (email: string): Promise<AuthActionResult> => {
+      const res = await requestPasswordReset(email);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: translatePasswordResetError(res.error),
+        };
+      }
+      return { ok: true };
+    },
+    [],
+  );
+
+  const handleUpdatePassword = useCallback(
+    async (password: string): Promise<AuthActionResult> => {
+      isHydratingAuthRef.current = true;
+      try {
+        const res = await updateUserPassword(password);
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: translateUpdatePasswordError(res.error),
+          };
+        }
+
+        const resolvedUser = res.user ?? (await getAuthenticatedUser());
+        isPasswordRecoveryRef.current = false;
+        setIsPasswordRecovery(false);
+
+        if (resolvedUser) {
+          const summary = toAuthUserSummary(resolvedUser);
+          await hydrateUserSave(resolvedUser.id);
+          lastAutosavedTickRef.current = -1;
+          authUserRef.current = summary;
+          setAuthUser(summary);
+        }
+
+        setPasswordRecoveryNotice('Contraseña actualizada correctamente.');
+        return { ok: true };
+      } finally {
+        isHydratingAuthRef.current = false;
+      }
+    },
+    [hydrateUserSave],
+  );
+
+  useEffect(() => {
+    if (!passwordRecoveryNotice) return;
+    const timerId = window.setTimeout(() => {
+      setPasswordRecoveryNotice(null);
+    }, 6000);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [passwordRecoveryNotice]);
+
   const handleSignOut = useCallback(async () => {
     // Pause and lock immediately before async sign-out
+    isPasswordRecoveryRef.current = false;
+    setIsPasswordRecovery(false);
+    setPasswordRecoveryNotice(null);
     authUserRef.current = null;
     setAuthUser(null);
     setSyncStatus('local');
@@ -517,13 +664,16 @@ export function App({
     await persistSnapshot(latestStateRef.current);
   }, [persistSnapshot]);
 
-  if (isLoadingAuth || !authUser) {
+  if (isLoadingAuth || isPasswordRecovery || !authUser) {
     return (
       <AuthGate
         isLoadingAuth={isLoadingAuth}
+        isPasswordRecovery={isPasswordRecovery}
         cloudConfigured={cloudConfigured}
         onSignIn={handleSignIn}
         onRegister={handleRegister}
+        onRequestPasswordReset={handleRequestPasswordReset}
+        onUpdatePassword={handleUpdatePassword}
       />
     );
   }
@@ -565,6 +715,23 @@ export function App({
         onSignOut={handleSignOut}
         onManualSave={handleManualSave}
       />
+      {passwordRecoveryNotice ? (
+        <div
+          className="auth-recovery-toast"
+          role="status"
+          aria-live="polite"
+        >
+          <span>{passwordRecoveryNotice}</span>
+          <button
+            type="button"
+            className="hud-btn hud-btn-ghost auth-recovery-toast-close"
+            onClick={() => setPasswordRecoveryNotice(null)}
+            aria-label="Cerrar aviso"
+          >
+            OK
+          </button>
+        </div>
+      ) : null}
     </main>
   );
 }

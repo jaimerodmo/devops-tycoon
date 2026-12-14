@@ -170,6 +170,80 @@ export async function signOutUser(
 }
 
 /**
+ * Sends a password recovery email using Supabase Auth.
+ */
+export async function requestPasswordReset(
+  email: string,
+  client: SupabaseClient | null = getSupabaseClient(),
+  redirectTo?: string,
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  if (!client) {
+    return {
+      ok: false,
+      error: 'Cloud sync is disabled (Supabase not configured).',
+    };
+  }
+
+  const resolvedRedirect =
+    redirectTo ??
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : undefined);
+
+  try {
+    const { error } = await client.auth.resetPasswordForEmail(
+      email,
+      resolvedRedirect ? { redirectTo: resolvedRedirect } : undefined,
+    );
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unexpected password reset error',
+    };
+  }
+}
+
+/**
+ * Updates the authenticated user's password (used during PASSWORD_RECOVERY flow).
+ */
+export async function updateUserPassword(
+  password: string,
+  client: SupabaseClient | null = getSupabaseClient(),
+): Promise<{ readonly ok: boolean; readonly user: User | null; readonly error?: string }> {
+  if (!client) {
+    return {
+      ok: false,
+      user: null,
+      error: 'Cloud sync is disabled (Supabase not configured).',
+    };
+  }
+
+  try {
+    const { data, error } = await client.auth.updateUser({ password });
+    if (error) {
+      return { ok: false, user: null, error: error.message };
+    }
+    return { ok: true, user: data.user };
+  } catch (err) {
+    return {
+      ok: false,
+      user: null,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unexpected password update error',
+    };
+  }
+}
+
+/**
  * Registers a closed-alpha user via the Vercel Serverless Function (/api/register)
  * protected by an invite code.
  */

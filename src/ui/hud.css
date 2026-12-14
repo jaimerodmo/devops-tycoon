@@ -1000,3 +1000,48 @@
   color: #94a3b8;
 }
 
+.hud-profile-success {
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(6, 95, 70, 0.55);
+  border: 1px solid #22c55e;
+  color: #bbf7d0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.auth-gate-link-btn {
+  width: 100%;
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.auth-recovery-toast {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: min(92vw, 420px);
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(6, 95, 70, 0.95);
+  border: 1px solid #22c55e;
+  color: #dcfce7;
+  box-shadow: 0 10px 25px rgba(2, 6, 23, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.auth-recovery-toast-close {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+}
