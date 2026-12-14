@@ -161,6 +161,7 @@ export class ServerRoomScene {
   private readonly slotHintLayer = new Container();
   private readonly cableLayer = new Graphics();
   private readonly sortableLayer = new Container();
+  private readonly containmentLayer = new Container();
   private readonly particleLayer = new Container();
   private readonly heatWavesLayer = new Container();
   private readonly overlayLayer = new Container();
@@ -369,12 +370,14 @@ export class ServerRoomScene {
       this.stagedInstallCrate,
     );
 
+    this.containmentLayer.eventMode = 'none';
     this.worldContainer.addChild(
       this.roomLayer,
       this.doorLayer,
       this.slotHintLayer,
       this.cableLayer,
       this.sortableLayer,
+      this.containmentLayer,
       this.particleLayer,
       this.heatWavesLayer,
       this.overlayLayer,
@@ -1589,7 +1592,116 @@ export class ServerRoomScene {
     this.redrawBackdrop();
     this.drawIsometricRoomShell();
     this.drawMachinesAndCables();
+    this.drawColdAisleContainment();
     this.positionHeatWaves();
+  }
+
+  /**
+   * Draws translucent sky-blue Cold Aisle Containment glass panels & overhead roof canopy
+   * spanning the central rack row (gx = 2.55..6.45, gy = 1.55..3.35) once unlocked in R&D.
+   */
+  private drawColdAisleContainment(): void {
+    for (const child of this.containmentLayer.removeChildren()) {
+      child.destroy({ children: true });
+    }
+    const state = this.state;
+    const coldAisleActive = Boolean(
+      state?.room.hasColdAisleContainment || state?.hasColdAisleContainment,
+    );
+    if (!coldAisleActive) return;
+
+    const g = new Graphics();
+    const roofH = 92;
+    const gxMin = 2.55;
+    const gxMax = 6.45;
+    const gyMin = 1.55;
+    const gyMax = 3.35;
+
+    // 4 floor corners & 4 roof corners in 2:1 isometric world coordinates
+    const flTL = isoToScreen(gxMin, gyMin, 0);
+    const flTR = isoToScreen(gxMax, gyMin, 0);
+    const flBR = isoToScreen(gxMax, gyMax, 0);
+    const flBL = isoToScreen(gxMin, gyMax, 0);
+
+    const rfTL = isoToScreen(gxMin, gyMin, roofH);
+    const rfTR = isoToScreen(gxMax, gyMin, roofH);
+    const rfBR = isoToScreen(gxMax, gyMax, roofH);
+    const rfBL = isoToScreen(gxMin, gyMax, roofH);
+
+    // Subtle cool-blue floor aura along the contained cold aisle
+    g.poly([flTL.x, flTL.y, flTR.x, flTR.y, flBR.x, flBR.y, flBL.x, flBL.y]).fill({
+      color: PALETTE.cooling,
+      alpha: 0.08,
+    });
+
+    // Translucent front-left glass containment wall (facing aisle / gyMax side)
+    g.poly([rfBL.x, rfBL.y, rfBR.x, rfBR.y, flBR.x, flBR.y, flBL.x, flBL.y])
+      .fill({ color: PALETTE.cooling, alpha: 0.14 })
+      .stroke({ color: 0x7dd3fc, width: 1.6, alpha: 0.65 });
+
+    // Translucent end-cap sliding containment door (left entry at gxMin)
+    g.poly([rfTL.x, rfTL.y, rfBL.x, rfBL.y, flBL.x, flBL.y, flTL.x, flTL.y])
+      .fill({ color: 0x38bdf8, alpha: 0.18 })
+      .stroke({ color: 0xbae6fd, width: 1.8, alpha: 0.78 });
+
+    // Translucent overhead containment roof canopy
+    g.poly([rfTL.x, rfTL.y, rfTR.x, rfTR.y, rfBR.x, rfBR.y, rfBL.x, rfBL.y])
+      .fill({ color: 0x38bdf8, alpha: 0.22 })
+      .stroke({ color: PALETTE.outline, width: 2.2, alpha: 0.85 });
+
+    // Crisp inner cyan highlight frame on canopy roof
+    g.poly([rfTL.x, rfTL.y, rfTR.x, rfTR.y, rfBR.x, rfBR.y, rfBL.x, rfBL.y]).stroke({
+      color: PALETTE.coolingCold,
+      width: 1.4,
+      alpha: 0.85,
+    });
+
+    // Structural roof cross-ribs dividing the 4 rack bays cleanly
+    for (let bay = 1; bay <= 3; bay++) {
+      const gx = gxMin + ((gxMax - gxMin) * bay) / 4;
+      const r0 = isoToScreen(gx, gyMin, roofH);
+      const r1 = isoToScreen(gx, gyMax, roofH);
+      g.moveTo(r0.x, r0.y)
+        .lineTo(r1.x, r1.y)
+        .stroke({ color: 0xbae6fd, width: 1.4, alpha: 0.62 });
+
+      // Diagonal glass glare streak across each roof skylight panel
+      const gMid0 = isoToScreen(gx - 0.55, gyMin + 0.35, roofH);
+      const gMid1 = isoToScreen(gx - 0.2, gyMax - 0.35, roofH);
+      g.moveTo(gMid0.x, gMid0.y)
+        .lineTo(gMid1.x, gMid1.y)
+        .stroke({ color: 0xffffff, width: 2, alpha: 0.28 });
+    }
+
+    // Chunky corner structural posts anchoring the containment frame
+    const posts: readonly [Point2D, Point2D][] = [
+      [flTL, rfTL],
+      [flBL, rfBL],
+      [flBR, rfBR],
+    ];
+    for (const [bot, top] of posts) {
+      g.moveTo(bot.x, bot.y)
+        .lineTo(top.x, top.y)
+        .stroke({ color: PALETTE.outline, width: 3.4, alpha: 0.78 });
+      g.moveTo(bot.x, bot.y)
+        .lineTo(top.x, top.y)
+        .stroke({ color: 0x7dd3fc, width: 1.4, alpha: 0.85 });
+    }
+
+    this.containmentLayer.addChild(g);
+
+    // Compact badge on the front-left canopy edge for instant mobile readability
+    const badgePos = isoToScreen((gxMin + gxMax) * 0.5, gyMax, roofH + 6);
+    const pill = createPillBadge({
+      text: '❄ PASILLO FRÍO',
+      style: this.spriteStyles.pillMono,
+      borderColor: PALETTE.cooling,
+      padX: 6,
+      padY: 1.5,
+    });
+    pill.alpha = 0.9;
+    pill.position.set(badgePos.x, badgePos.y);
+    this.containmentLayer.addChild(pill);
   }
 
   private redrawBackdrop(): void {
@@ -3038,22 +3150,31 @@ export class ServerRoomScene {
         }
       }
 
+      // Rotating dual fans on CRAC Industrial & Chiller units (faster in Turbo Mode)
+      if (m.fanRotors && m.isOperational) {
+        const spinRate = m.turboMode ? 18.0 : 9.5;
+        for (let rIdx = 0; rIdx < m.fanRotors.length; rIdx++) {
+          m.fanRotors[rIdx].rotation = this.animClock * spinRate + rIdx * 0.9;
+        }
+      }
+
       // Wall A/C oscillating louver & cool-cyan airflow particles blowing across central rows
       if (m.louver) {
         if (m.isOperational) {
+          const boostedAirflow = emergencyVentActive || Boolean(m.turboMode);
           const swing = Math.sin(
-            this.animClock * (emergencyVentActive ? 6.5 : 3.0),
+            this.animClock * (boostedAirflow ? 7.2 : 3.0),
           );
-          m.louver.position.y = swing * 2.2;
-          if (this.acEmitClock >= (emergencyVentActive ? 0.14 : 0.28)) {
+          m.louver.position.y = swing * (m.turboMode ? 2.8 : 2.2);
+          if (this.acEmitClock >= (boostedAirflow ? 0.14 : 0.28)) {
             this.spawnFxParticle({
               x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 18,
               y: m.fxOrigin.y + (this.nextPseudoRand() - 0.5) * 8,
-              vx: -34 - this.nextPseudoRand() * 20,
-              vy: 22 + this.nextPseudoRand() * 14,
-              tint: PALETTE.coolingCold,
-              maxLife: 0.8,
-              startScale: 0.72,
+              vx: (m.turboMode ? -46 : -34) - this.nextPseudoRand() * 20,
+              vy: (m.turboMode ? 28 : 22) + this.nextPseudoRand() * 14,
+              tint: m.turboMode ? 0x7dd3fc : PALETTE.coolingCold,
+              maxLife: m.turboMode ? 0.92 : 0.8,
+              startScale: m.turboMode ? 0.85 : 0.72,
               endScale: 0.18,
             });
           }
@@ -3126,7 +3247,31 @@ export class ServerRoomScene {
       }
     }
 
-    if (this.acEmitClock >= (emergencyVentActive ? 0.14 : 0.28)) {
+    const anyTurboCooling = this.machineHandles.some(
+      (m) => m.kind === 'ac' && m.isOperational && Boolean(m.turboMode),
+    );
+    const acEmitThreshold =
+      emergencyVentActive || anyTurboCooling ? 0.14 : 0.28;
+    if (this.acEmitClock >= acEmitThreshold) {
+      if (
+        anyTurboCooling &&
+        (this.state?.room.hasColdAisleContainment ||
+          this.state?.hasColdAisleContainment)
+      ) {
+        const aisleGx = 2.8 + this.nextPseudoRand() * 3.4;
+        const aisleGy = 2.1 + this.nextPseudoRand() * 1.0;
+        const mistPos = isoToScreen(aisleGx, aisleGy, 36 + this.nextPseudoRand() * 34);
+        this.spawnFxParticle({
+          x: mistPos.x,
+          y: mistPos.y,
+          vx: -18 - this.nextPseudoRand() * 14,
+          vy: 10 + this.nextPseudoRand() * 10,
+          tint: PALETTE.coolingCold,
+          maxLife: 0.78,
+          startScale: 0.65,
+          endScale: 0.16,
+        });
+      }
       this.acEmitClock = 0;
     }
     if (this.smokeEmitClock >= 0.22) {

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   ECONOMY_CONFIG,
+  ERA1_HARDWARE,
   HARDWARE_BY_ID,
   MAINTENANCE_CONFIG,
+  THERMAL_CONFIG,
 } from '../data/index.ts';
 import type {
   GameAction,
@@ -82,6 +84,20 @@ function getTypeHeaderMeta(unit: HardwareInstance): {
     };
   }
   if (unit.category === 'cooling') {
+    if (unit.hardwareId === 'hw_cooling_chiller') {
+      return {
+        prefix: 'CHILLER',
+        switchPrefix: 'CH',
+        badgeClass: 'efv-type-badge-cooling',
+      };
+    }
+    if (unit.hardwareId === 'hw_cooling_crac') {
+      return {
+        prefix: 'CRAC',
+        switchPrefix: 'CR',
+        badgeClass: 'efv-type-badge-cooling',
+      };
+    }
     return {
       prefix: 'A/C SPLIT',
       switchPrefix: 'AC',
@@ -146,9 +162,13 @@ export function EquipmentFrontView({
     unit.maintenanceCooldownRemaining > 0 && !hasRelevantIncident;
   const isArmedDelete = confirmDeleteId === unit.id;
 
-  // Peer standalone units of the same hardware type for fast 1-tap switching in header
+  // Peer standalone units of the same hardware type (or any cooling tier) for fast 1-tap switching in header
   const peerUnits = gameState.hardware.filter(
-    (h) => h.rackId === null && h.hardwareId === unit.hardwareId,
+    (h) =>
+      h.rackId === null &&
+      (unit.category === 'cooling'
+        ? h.category === 'cooling'
+        : h.hardwareId === unit.hardwareId),
   );
   const peerIdx = peerUnits.findIndex((h) => h.id === unit.id);
   const headerMeta = getTypeHeaderMeta(unit);
@@ -362,22 +382,57 @@ export function EquipmentFrontView({
       );
     }
 
-    // 2. Aire Acondicionado Split / Industrial
+    // 2. Aire Acondicionado Split / CRAC / Chiller
     if (unit.category === 'cooling') {
       const roomTempC = gameState.room.temperatureC;
       const tempTone =
         roomTempC >= 36 ? 'err' : roomTempC >= 28 ? 'warn' : 'ok';
       const hasBoost = unit.maintenanceBoostRemainingTicks > 0;
+      const filterPct = Math.round(
+        Math.max(0, Math.min(100, unit.filterHealth)),
+      );
+      const filterTone =
+        filterPct < 30 ? 'err' : filterPct < 60 ? 'warn' : 'ok';
+      const filterFactor =
+        THERMAL_CONFIG.minFilterCoolingEfficiency +
+        (1 - THERMAL_CONFIG.minFilterCoolingEfficiency) * (filterPct / 100);
+      const turboCoolPct = Math.round(
+        (THERMAL_CONFIG.acTurboCoolingMultiplier - 1) * 100,
+      );
+      const turboPowerPct = Math.round(
+        (THERMAL_CONFIG.acTurboPowerMultiplier - 1) * 100,
+      );
+      const containmentMult = gameState.room.hasColdAisleContainment
+        ? THERMAL_CONFIG.coldAisleContainmentMultiplier
+        : 1;
       const coolingPower = isRunning
         ? spec.coolingCapacityUnits *
-          (hasBoost ? 1 + MAINTENANCE_CONFIG.coolingBonusRatio : 1)
+          filterFactor *
+          (unit.turboMode ? THERMAL_CONFIG.acTurboCoolingMultiplier : 1) *
+          (hasBoost ? 1 + MAINTENANCE_CONFIG.coolingBonusRatio : 1) *
+          containmentMult
         : 0;
+      const canControlCooling =
+        unit.status !== 'AWAITING_INSTALL' && unit.status !== 'INSTALLING';
+      const unlockedUpgrades = ERA1_HARDWARE.filter(
+        (item) =>
+          item.category === 'cooling' &&
+          item.coolingCapacityUnits > spec.coolingCapacityUnits &&
+          (item.requiredTechId === null ||
+            gameState.research.completedTechIds.includes(item.requiredTechId)),
+      );
+      const tierChassisClass =
+        unit.hardwareId === 'hw_cooling_chiller'
+          ? 'efv-chassis-ac-chiller'
+          : unit.hardwareId === 'hw_cooling_crac'
+            ? 'efv-chassis-ac-crac'
+            : '';
 
       return (
         <div
-          className={`efv-chassis efv-chassis-ac ${
-            hasRelevantIncident ? 'efv-chassis-incident' : ''
-          }`}
+          className={`efv-chassis efv-chassis-ac ${tierChassisClass} ${
+            unit.turboMode ? 'efv-chassis-ac-turbo' : ''
+          } ${hasRelevantIncident ? 'efv-chassis-incident' : ''}`}
         >
           <span className="efv-rivet efv-rivet-tl" aria-hidden="true" />
           <span className="efv-rivet efv-rivet-tr" aria-hidden="true" />
@@ -393,6 +448,9 @@ export function EquipmentFrontView({
               <span className="efv-hostname efv-hostname-dark">
                 {unit.hostname}
               </span>
+              {unit.turboMode ? (
+                <span className="efv-chip efv-chip-turbo">❄️ TURBO</span>
+              ) : null}
               {hasBoost ? (
                 <span className="efv-chip efv-chip-boost">
                   ❄ BOOST {unit.maintenanceBoostRemainingTicks}t
@@ -408,19 +466,31 @@ export function EquipmentFrontView({
           <div className="efv-ac-body">
             <div className="efv-ac-vents" aria-hidden="true">
               <span
-                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''}`}
+                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''} ${
+                  unit.turboMode && isRunning ? 'efv-ac-louver-turbo' : ''
+                }`}
               />
               <span
-                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''}`}
+                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''} ${
+                  unit.turboMode && isRunning ? 'efv-ac-louver-turbo' : ''
+                }`}
               />
               <span
-                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''}`}
+                className={`efv-ac-louver ${isRunning ? 'efv-ac-louver-active' : ''} ${
+                  unit.turboMode && isRunning ? 'efv-ac-louver-turbo' : ''
+                }`}
               />
               {isRunning ? (
                 <div className="efv-ac-airflow">
-                  <span className="efv-ac-breeze" />
-                  <span className="efv-ac-breeze" />
-                  <span className="efv-ac-breeze" />
+                  <span
+                    className={`efv-ac-breeze ${unit.turboMode ? 'efv-ac-breeze-turbo' : ''}`}
+                  />
+                  <span
+                    className={`efv-ac-breeze ${unit.turboMode ? 'efv-ac-breeze-turbo' : ''}`}
+                  />
+                  <span
+                    className={`efv-ac-breeze ${unit.turboMode ? 'efv-ac-breeze-turbo' : ''}`}
+                  />
                 </div>
               ) : null}
             </div>
@@ -438,7 +508,150 @@ export function EquipmentFrontView({
             </div>
           </div>
 
-          {renderActionDock('Limpiar filtros')}
+          <button
+            type="button"
+            className={`efv-ac-turbo-switch ${
+              unit.turboMode ? 'efv-ac-turbo-switch-on' : ''
+            }`}
+            aria-pressed={unit.turboMode}
+            disabled={!canControlCooling}
+            aria-label={`Modo Turbo ${unit.turboMode ? 'activado' : 'desactivado'}: más ${turboCoolPct}% frío y más ${turboPowerPct}% vatios`}
+            onClick={() =>
+              onDispatch({
+                type: 'TOGGLE_AC_TURBO',
+                instanceId: unit.id,
+              })
+            }
+          >
+            <span className="efv-ac-turbo-left">
+              <span className="efv-ac-turbo-title">❄️ Turbo</span>
+              <span className="efv-ac-turbo-meta">
+                +{turboCoolPct}% frío · +{turboPowerPct}% W
+              </span>
+            </span>
+            <span className="efv-ac-turbo-pill">
+              {unit.turboMode ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
+          <div className="efv-ac-filter-dock">
+            <div
+              className="efv-ac-filter-meter"
+              aria-label={`Estado de filtros ${filterPct}%`}
+            >
+              <div className="efv-ac-filter-row">
+                <span>FILTROS</span>
+                <span className={`efv-ac-filter-pct efv-ac-filter-pct-${filterTone}`}>
+                  {filterPct}%
+                </span>
+              </div>
+              <div className="efv-meter-track">
+                <div
+                  className={`efv-meter-fill efv-filter-fill-${filterTone}`}
+                  style={{ width: `${filterPct}%` }}
+                />
+              </div>
+            </div>
+
+            {unit.status === 'AWAITING_INSTALL' ? (
+              <button
+                type="button"
+                className="efv-action-btn efv-btn-install efv-ac-clean-btn"
+                aria-label={`Instalar ${unit.hostname}`}
+                onClick={handleMaintainTap}
+              >
+                <span aria-hidden="true">⚡</span>
+                <span>Instalar</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`efv-action-btn efv-ac-clean-btn ${
+                  hasRelevantIncident
+                    ? 'efv-btn-alert'
+                    : onCooldown
+                      ? 'efv-btn-cd'
+                      : 'efv-btn-maintain'
+                }`}
+                disabled={onCooldown}
+                aria-label={
+                  hasRelevantIncident
+                    ? `Reparar incidente en ${unit.hostname}`
+                    : onCooldown
+                      ? `Cooldown ${unit.maintenanceCooldownRemaining} ticks en ${unit.hostname}`
+                      : `Limpiar filtros en ${unit.hostname} (${filterPct}%)`
+                }
+                onClick={handleMaintainTap}
+              >
+                <span aria-hidden="true">🔧</span>
+                <span>
+                  {hasRelevantIncident
+                    ? 'Reparar'
+                    : onCooldown
+                      ? `${unit.maintenanceCooldownRemaining}t`
+                      : 'Limpiar'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`efv-action-btn ${
+                isArmedDelete ? 'efv-btn-delete-confirm' : 'efv-btn-delete'
+              }`}
+              disabled={isBusy}
+              aria-label={
+                isArmedDelete
+                  ? `Confirmar retirar ${unit.hostname} (+$${refund})`
+                  : `Retirar ${unit.hostname}`
+              }
+              onClick={handleDeleteTap}
+            >
+              {isArmedDelete ? (
+                <span>✓ +${refund}</span>
+              ) : (
+                <span aria-hidden="true">🗑</span>
+              )}
+            </button>
+          </div>
+
+          {unlockedUpgrades.length > 0 ? (
+            <div
+              className="efv-ac-upgrades"
+              role="group"
+              aria-label="Mejoras de climatización disponibles"
+            >
+              {unlockedUpgrades.map((target) => {
+                const upgradeCost = Math.max(0, target.purchaseCost - refund);
+                const canAfford = gameState.money >= upgradeCost;
+                const shortName =
+                  target.id === 'hw_cooling_chiller' ? 'Chiller' : 'CRAC';
+                return (
+                  <button
+                    key={target.id}
+                    type="button"
+                    className="efv-ac-upgrade-btn"
+                    disabled={!canControlCooling || !canAfford}
+                    aria-label={`Mejorar a ${shortName} por $${upgradeCost} (${target.coolingCapacityUnits}u de enfriamiento)`}
+                    onClick={() =>
+                      onDispatch({
+                        type: 'UPGRADE_COOLING_UNIT',
+                        instanceId: unit.id,
+                        targetHardwareId: target.id,
+                      })
+                    }
+                  >
+                    <span className="efv-ac-upgrade-main">
+                      ⬆ Mejorar a {shortName}
+                    </span>
+                    <span className="efv-ac-upgrade-sub">
+                      ❄ -{target.coolingCapacityUnits.toFixed(0)}u · ${upgradeCost}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       );
     }

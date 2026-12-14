@@ -10,6 +10,7 @@ import {
   POWER_ZONE_CONFIG,
   SIMULATION_CONFIG,
   TECH_BY_ID,
+  THERMAL_CONFIG,
 } from '../data/index.ts';
 import type {
   GameAction,
@@ -71,6 +72,7 @@ export function HudOverlay({
 }: HudOverlayProps) {
   const [openTab, setOpenTab] = useState<DrawerTab>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [tempBreakdownOpen, setTempBreakdownOpen] = useState(false);
 
   // Automatically open the interactive front view when the user taps any rack or floor/wall equipment on the canvas
   useEffect(() => {
@@ -407,12 +409,19 @@ export function HudOverlay({
               </span>
             </button>
 
-            <span className="hud-pill">
+            <button
+              type="button"
+              className={`hud-pill hud-pill-btn ${tempBreakdownOpen ? 'hud-pill-btn-active' : ''}`}
+              aria-expanded={tempBreakdownOpen}
+              aria-controls="temp-breakdown-popover"
+              aria-label={`Temperatura ${gameState.room.temperatureC.toFixed(1)} grados — Ver desglose térmico`}
+              onClick={() => setTempBreakdownOpen((prev) => !prev)}
+            >
               <span className="hud-pill-label">TEMP</span>
               <span className={`hud-pill-value ${tempClass}`}>
                 {gameState.room.temperatureC.toFixed(1)}°C
               </span>
-            </span>
+            </button>
 
             <span className="hud-pill">
               <span className="hud-pill-label">STRESS</span>
@@ -487,6 +496,125 @@ export function HudOverlay({
             </button>
           </div>
         </header>
+
+        {tempBreakdownOpen ? (() => {
+          const heat = gameState.room.heatOutputUnits;
+          const cool = gameState.room.coolingCapacityUnits;
+          const totalThermal = Math.max(0.01, heat + cool);
+          const heatSharePct = Math.round((heat / totalThermal) * 100);
+          const coolSharePct = 100 - heatSharePct;
+          const netHeat = heat - cool;
+          const pue = gameState.room.pue;
+          const pueHeatPenaltyPct = Math.max(
+            0,
+            Math.round(((pue - POWER_CONFIG.pueMin) / POWER_CONFIG.pueMin) * 100),
+          );
+          const containmentBonusPct = Math.round(
+            (THERMAL_CONFIG.coldAisleContainmentMultiplier - 1) * 100,
+          );
+          const coldAisleActive = gameState.room.hasColdAisleContainment;
+
+          return (
+            <section
+              id="temp-breakdown-popover"
+              className="hud-temp-popover"
+              aria-label="Desglose térmico del CPD"
+            >
+              <div className="hud-temp-popover-head">
+                <span className="hud-temp-popover-title">
+                  <span>🌡 Balance Térmico</span>
+                  <span className={tempClass}>
+                    {gameState.room.temperatureC.toFixed(1)}°C
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="hud-btn"
+                  aria-label="Cerrar desglose térmico"
+                  onClick={() => setTempBreakdownOpen(false)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div
+                className="hud-temp-balance-bar"
+                aria-label={`Calor generado ${heat.toFixed(1)} frente a enfriamiento ${cool.toFixed(1)}`}
+              >
+                <span
+                  className="hud-temp-balance-heat"
+                  style={{ width: `${heatSharePct}%` }}
+                />
+                <span
+                  className="hud-temp-balance-cool"
+                  style={{ width: `${coolSharePct}%` }}
+                />
+              </div>
+
+              <div className="hud-temp-grid">
+                <div className="hud-temp-stat">
+                  <span className="hud-temp-stat-label">Calor generado</span>
+                  <span className="hud-temp-stat-val hud-val-warn">
+                    +{heat.toFixed(1)} u
+                  </span>
+                  <span className="hud-temp-stat-sub">
+                    {netHeat > 0.2
+                      ? `Δ +${netHeat.toFixed(1)}u (subiendo)`
+                      : netHeat < -0.2
+                        ? `Δ ${netHeat.toFixed(1)}u (enfriando)`
+                        : 'En equilibrio'}
+                  </span>
+                </div>
+
+                <div className="hud-temp-stat">
+                  <span className="hud-temp-stat-label">Enfriamiento total</span>
+                  <span className="hud-temp-stat-val hud-val-ok">
+                    -{cool.toFixed(1)} u
+                  </span>
+                  <span className="hud-temp-stat-sub">
+                    Pasivo + A/C activos
+                  </span>
+                </div>
+
+                <div className="hud-temp-stat">
+                  <span className="hud-temp-stat-label">Pasillo Frío</span>
+                  <span
+                    className={`hud-temp-stat-val ${
+                      coldAisleActive ? 'hud-val-ok' : ''
+                    }`}
+                  >
+                    {coldAisleActive ? 'ACTIVO' : 'Inactivo'}
+                  </span>
+                  <span className="hud-temp-stat-sub">
+                    {coldAisleActive
+                      ? `+${containmentBonusPct}% eficiencia frío`
+                      : 'Desbloqueable en I+D'}
+                  </span>
+                </div>
+
+                <div className="hud-temp-stat">
+                  <span className="hud-temp-stat-label">Penalización PUE</span>
+                  <span
+                    className={`hud-temp-stat-val ${
+                      pueHeatPenaltyPct >= 15
+                        ? 'hud-val-err'
+                        : pueHeatPenaltyPct > 0
+                          ? 'hud-val-warn'
+                          : 'hud-val-ok'
+                    }`}
+                  >
+                    {pue.toFixed(2)}×
+                  </span>
+                  <span className="hud-temp-stat-sub">
+                    {pueHeatPenaltyPct > 0
+                      ? `+${pueHeatPenaltyPct}% extra por calor`
+                      : 'Sin penalización térmica'}
+                  </span>
+                </div>
+              </div>
+            </section>
+          );
+        })() : null}
 
         {gameState.status === 'game_over' ? (
           <div className="hud-alert-banner" role="alert">
@@ -1258,14 +1386,23 @@ export function HudOverlay({
                 <h3 className="hud-section-title">Climatización (Pared 0U)</h3>
                 {coolingShopItems.map((item) => {
                   const canAfford = gameState.money >= item.purchaseCost;
-                  const coolingAtCap =
-                    item.specs.kind === 'cooling' &&
-                    gameState.hardware.filter((u) => u.hardwareId === item.id)
+                  const isUnlocked =
+                    item.requiredTechId === null ||
+                    gameState.research.completedTechIds.includes(
+                      item.requiredTechId,
+                    );
+                  const requiredTechName =
+                    item.requiredTechId !== null
+                      ? TECH_BY_ID[item.requiredTechId].name
+                      : null;
+                  const totalCoolingSlotsUsed =
+                    gameState.hardware.filter((u) => u.category === 'cooling')
                       .length +
-                      gameState.pendingDeliveries.filter(
-                        (d) => d.hardwareId === item.id,
-                      ).length >=
-                      item.specs.maxUnitsInRoom;
+                    gameState.pendingDeliveries.filter(
+                      (d) => HARDWARE_BY_ID[d.hardwareId].category === 'cooling',
+                    ).length;
+                  const coolingAtCap =
+                    totalCoolingSlotsUsed >= THERMAL_CONFIG.coolingRoomMaxSlots;
 
                   return (
                     <div key={item.id} className="hud-card">
@@ -1276,15 +1413,22 @@ export function HudOverlay({
                             Pared (0U)
                           </span>
                           <span className="hud-badge">
+                            ❄ -{item.coolingCapacityUnits.toFixed(0)}u
+                          </span>
+                          <span className="hud-badge">
                             ⚡ {item.idlePowerDrawWatts}-{item.powerDrawWatts}W
                           </span>
                           <span className="hud-badge">
                             Entrega {item.deliveryTicks}t
                           </span>
                         </div>
-                        {coolingAtCap ? (
+                        {!isUnlocked && requiredTechName ? (
                           <span className="hud-badge hud-badge-warn">
-                            Límite de unidades murales alcanzado
+                            🔒 Requiere I+D: {requiredTechName}
+                          </span>
+                        ) : coolingAtCap ? (
+                          <span className="hud-badge hud-badge-warn">
+                            Huecos murales llenos ({THERMAL_CONFIG.coolingRoomMaxSlots}/{THERMAL_CONFIG.coolingRoomMaxSlots}) · Mejora desde el A/C
                           </span>
                         ) : null}
                         {renderItemPendingBadges(item.id)}
@@ -1292,7 +1436,7 @@ export function HudOverlay({
                       <button
                         type="button"
                         className="hud-btn hud-btn-active"
-                        disabled={!canAfford || coolingAtCap}
+                        disabled={!isUnlocked || !canAfford || coolingAtCap}
                         onClick={() =>
                           onDispatch({
                             type: 'BUY_HARDWARE',
@@ -1300,9 +1444,11 @@ export function HudOverlay({
                           })
                         }
                       >
-                        {coolingAtCap
-                          ? 'Máx. pared'
-                          : `Pedir $${item.purchaseCost}`}
+                        {!isUnlocked
+                          ? 'Bloqueado'
+                          : coolingAtCap
+                            ? 'Máx. pared'
+                            : `Pedir $${item.purchaseCost}`}
                       </button>
                     </div>
                   );
