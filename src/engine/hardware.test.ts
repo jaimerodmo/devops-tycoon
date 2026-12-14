@@ -66,7 +66,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     );
   });
 
-  it('orders hardware into a 5U cabinet, counts down deliveryTicks, arrives as AWAITING_INSTALL, and installs online', () => {
+  it('orders hardware into a 5U cabinet, counts down deliveryTicks, waits as DELIVERED_AT_DOOR, and installs online via START_INSTALL_DELIVERY', () => {
     let state = createInitialState();
     const rack1u = HARDWARE_BY_ID.hw_rack_1u;
 
@@ -78,6 +78,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.money).toBe(ECONOMY_CONFIG.initialBudget - rack1u.purchaseCost);
     expect(state.pendingDeliveries.length).toBe(1);
+    expect(state.pendingDeliveries[0].status).toBe('IN_TRANSIT');
     expect(state.pendingDeliveries[0].remainingTicks).toBe(rack1u.deliveryTicks);
     expect(state.pendingDeliveries[0].targetRackId).toBe(state.racks[0].id);
     expect(state.racks[0].payloadUsedU).toBe(2);
@@ -90,38 +91,47 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
       state = stepTick(state, QUIET_RNG);
     }
     expect(state.pendingDeliveries.length).toBe(1);
+    expect(state.pendingDeliveries[0].status).toBe('IN_TRANSIT');
     expect(state.hardware.length).toBe(3);
 
-    // Final delivery tick
+    // Final delivery tick -> DELIVERED_AT_DOOR (still in pendingDeliveries, not yet in hardware)
     state = stepTick(state, QUIET_RNG);
-    expect(state.pendingDeliveries.length).toBe(0);
-    expect(state.hardware.length).toBe(4);
+    expect(state.pendingDeliveries.length).toBe(1);
+    expect(state.hardware.length).toBe(3);
 
-    const delivered = state.hardware.find(
-      (h) => h.hardwareId === 'hw_rack_1u' && h.status === 'AWAITING_INSTALL',
+    const atDoor = state.pendingDeliveries.find(
+      (d) =>
+        d.hardwareId === 'hw_rack_1u' && d.status === 'DELIVERED_AT_DOOR',
     );
-    expect(delivered).toBeDefined();
-    expect(delivered!.rackId).toBe(state.racks[0].id);
-    expect(state.racks[0].installedHardwareIds).toContain(delivered!.id);
+    expect(atDoor).toBeDefined();
+    expect(atDoor!.remainingTicks).toBe(0);
+    expect(atDoor!.targetRackId).toBe(state.racks[0].id);
 
-    // Start manual installation
+    // Start manual installation via START_INSTALL_DELIVERY
     state = applyAction(state, {
-      type: 'INSTALL_HARDWARE',
-      instanceId: delivered!.id,
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: atDoor!.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.engineer.burnout).toBe(rack1u.installBurnoutCost);
     expect(state.engineer.activeTask?.kind).toBe('install_hardware');
+    expect(state.engineer.activeTask?.targetDeliveryId).toBe(atDoor!.id);
     expect(
-      state.hardware.find((h) => h.id === delivered!.id)?.status,
+      state.pendingDeliveries.find((d) => d.id === atDoor!.id)?.status,
     ).toBe('INSTALLING');
 
-    // Advance installTicks to bring server online
+    // Advance installTicks to mount server online
     for (let i = 0; i < rack1u.installTicks; i++) {
       state = stepTick(state, QUIET_RNG);
     }
-    const online = state.hardware.find((h) => h.id === delivered!.id);
+    expect(state.pendingDeliveries.length).toBe(0);
+    expect(state.hardware.length).toBe(4);
+    const online = state.hardware.find(
+      (h) => h.hardwareId === 'hw_rack_1u' && h.id !== state.hardware[1].id,
+    );
     expect(online?.status).toBe('ONLINE');
+    expect(online?.rackId).toBe(state.racks[0].id);
+    expect(state.racks[0].installedHardwareIds).toContain(online!.id);
     expect(state.engineer.activeTask).toBeNull();
   });
 
@@ -415,28 +425,29 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     for (let i = 0; i < HARDWARE_BY_ID.hw_ups_floor.deliveryTicks; i++) {
       state = stepTick(state, QUIET_RNG);
     }
-    const arrivedFloorUps = state.hardware.find(
-      (u) => u.hardwareId === 'hw_ups_floor',
+    const arrivedFloorUps = state.pendingDeliveries.find(
+      (d) =>
+        d.hardwareId === 'hw_ups_floor' && d.status === 'DELIVERED_AT_DOOR',
     );
     expect(arrivedFloorUps).toBeDefined();
-    expect(arrivedFloorUps!.rackId).toBeNull();
-    expect(state.racks[0].installedHardwareIds).not.toContain(
-      arrivedFloorUps!.id,
-    );
+    expect(arrivedFloorUps!.targetRackId).toBeNull();
 
     state = applyAction(state, {
-      type: 'INSTALL_HARDWARE',
-      instanceId: arrivedFloorUps!.id,
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: arrivedFloorUps!.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     for (let i = 0; i < HARDWARE_BY_ID.hw_ups_floor.installTicks; i++) {
       state = stepTick(state, QUIET_RNG);
     }
     const onlineFloorUps = state.hardware.find(
-      (u) => u.id === arrivedFloorUps!.id,
+      (u) => u.hardwareId === 'hw_ups_floor',
     );
     expect(onlineFloorUps?.status).toBe('ONLINE');
     expect(onlineFloorUps?.rackId).toBeNull();
+    expect(state.racks[0].installedHardwareIds).not.toContain(
+      onlineFloorUps!.id,
+    );
     // Total rack U usage (installed + pending) across all racks is still exactly 5U (0U consumed by Floor UPS!)
     expect(state.room.usedRackUnits + state.room.pendingRackUnits).toBe(5);
     expect(state.racks[0].usedU).toBe(5);
@@ -644,25 +655,26 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     for (let i = 0; i < HARDWARE_BY_ID.hw_rack_1u.deliveryTicks; i++) {
       state = stepTick(state, QUIET_RNG);
     }
-    const server1u = state.hardware.find(
-      (h) =>
-        h.rackId === newRack.id &&
-        h.hardwareId === 'hw_rack_1u' &&
-        h.status === 'AWAITING_INSTALL',
+    const server1uDelivery = state.pendingDeliveries.find(
+      (d) =>
+        d.targetRackId === newRack.id &&
+        d.hardwareId === 'hw_rack_1u' &&
+        d.status === 'DELIVERED_AT_DOOR',
     );
-    expect(server1u).toBeDefined();
+    expect(server1uDelivery).toBeDefined();
 
     state = applyAction(state, {
-      type: 'INSTALL_HARDWARE',
-      instanceId: server1u!.id,
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: server1uDelivery!.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     for (let i = 0; i < HARDWARE_BY_ID.hw_rack_1u.installTicks + 1; i++) {
       state = stepTick(state, QUIET_RNG);
     }
-    expect(state.hardware.find((h) => h.id === server1u!.id)?.status).toBe(
-      'ONLINE',
+    const server1u = state.hardware.find(
+      (h) => h.rackId === newRack.id && h.hardwareId === 'hw_rack_1u',
     );
+    expect(server1u?.status).toBe('ONLINE');
     expect(state.totalPowerWatts).toBeGreaterThan(powerAfterCabinetW);
     expect(state.energyCostPerTick).toBeGreaterThan(energyAfterCabinet);
 
@@ -682,25 +694,26 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     for (let i = 0; i < HARDWARE_BY_ID.hw_rack_2u_ent.deliveryTicks; i++) {
       state = stepTick(state, QUIET_RNG);
     }
-    const server2u = state.hardware.find(
-      (h) =>
-        h.rackId === newRack.id &&
-        h.hardwareId === 'hw_rack_2u_ent' &&
-        h.status === 'AWAITING_INSTALL',
+    const server2uDelivery = state.pendingDeliveries.find(
+      (d) =>
+        d.targetRackId === newRack.id &&
+        d.hardwareId === 'hw_rack_2u_ent' &&
+        d.status === 'DELIVERED_AT_DOOR',
     );
-    expect(server2u).toBeDefined();
+    expect(server2uDelivery).toBeDefined();
 
     state = applyAction(state, {
-      type: 'INSTALL_HARDWARE',
-      instanceId: server2u!.id,
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: server2uDelivery!.id,
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     for (let i = 0; i < HARDWARE_BY_ID.hw_rack_2u_ent.installTicks + 1; i++) {
       state = stepTick(state, QUIET_RNG);
     }
-    expect(state.hardware.find((h) => h.id === server2u!.id)?.status).toBe(
-      'ONLINE',
+    const server2u = state.hardware.find(
+      (h) => h.rackId === newRack.id && h.hardwareId === 'hw_rack_2u_ent',
     );
+    expect(server2u?.status).toBe('ONLINE');
     expect(state.totalPowerWatts).toBeGreaterThan(powerAfter1uW);
     expect(state.energyCostPerTick).toBeGreaterThan(energyAfter1u);
     expect(state.totalPowerWatts).toBe(state.room.currentPowerWatts);
@@ -709,5 +722,113 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
       6,
     );
     expect(state.maxPowerWatts).toBe(state.room.maxPowerWatts);
+  });
+
+  it('consumes 0 live Watts and 0 RPS until INSTALLED, and prevents DevOps from installing two deliveries at once', () => {
+    let state = createInitialState({ initialBudget: 10000 });
+    let control = createInitialState({ initialBudget: 10000 });
+    const acSpec = HARDWARE_BY_ID.hw_cooling_ac_basic;
+    const swSpec = HARDWARE_BY_ID.hw_switch_basic;
+
+    // Order an A/C (wall) and a ToR Switch (1U) — neither should draw live Watts until INSTALLED
+    state = applyAction(state, {
+      type: 'BUY_HARDWARE',
+      hardwareId: 'hw_cooling_ac_basic',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    const acDeliveryId = state.pendingDeliveries[0].id;
+
+    // Buy a second 5U rack in both state and control so rack power is identical
+    state = applyAction(state, { type: 'BUY_RACK_CABINET' });
+    control = applyAction(control, { type: 'BUY_RACK_CABINET' });
+    const secondRackId = state.racks[1].id;
+    state = applyAction(state, {
+      type: 'BUY_HARDWARE',
+      hardwareId: 'hw_switch_basic',
+      rackId: secondRackId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    const swDeliveryId = state.pendingDeliveries[1].id;
+
+    // Duplicate ToR purchase into the same reserved 1U ToR slot must be blocked
+    state = applyAction(state, {
+      type: 'BUY_HARDWARE',
+      hardwareId: 'hw_switch_basic',
+      rackId: secondRackId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(false);
+
+    // Advance until both are DELIVERED_AT_DOOR
+    const maxDelivery = Math.max(acSpec.deliveryTicks, swSpec.deliveryTicks);
+    for (let i = 0; i < maxDelivery; i++) {
+      state = stepTick(state, QUIET_RNG);
+      control = stepTick(control, QUIET_RNG);
+    }
+
+    const acAtDoor = state.pendingDeliveries.find((d) => d.id === acDeliveryId);
+    const swAtDoor = state.pendingDeliveries.find((d) => d.id === swDeliveryId);
+    expect(acAtDoor?.status).toBe('DELIVERED_AT_DOOR');
+    expect(swAtDoor?.status).toBe('DELIVERED_AT_DOOR');
+    // Still 0 live Watts from either undelivered/uninstalled item
+    expect(state.room.currentPowerWatts).toBeCloseTo(
+      control.room.currentPowerWatts,
+      6,
+    );
+
+    // Start installing A/C -> enters INSTALLING
+    state = applyAction(state, {
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: acDeliveryId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(
+      state.pendingDeliveries.find((d) => d.id === acDeliveryId)?.status,
+    ).toBe('INSTALLING');
+    // Still 0 live Watts while INSTALLING
+    expect(state.room.currentPowerWatts).toBeCloseTo(
+      control.room.currentPowerWatts,
+      6,
+    );
+
+    // Attempting to install the second box while DevOps is busy must be rejected with a clear warning
+    state = applyAction(state, {
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: swDeliveryId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(false);
+    expect(state.lastActionResult?.reason).toContain('busy');
+    expect(
+      state.pendingDeliveries.find((d) => d.id === swDeliveryId)?.status,
+    ).toBe('DELIVERED_AT_DOOR');
+
+    // Finish A/C installation -> becomes ONLINE and starts drawing live Watts
+    for (let i = 0; i < acSpec.installTicks; i++) {
+      state = stepTick(state, QUIET_RNG);
+      control = stepTick(control, QUIET_RNG);
+    }
+    expect(state.engineer.activeTask).toBeNull();
+    expect(
+      state.pendingDeliveries.find((d) => d.id === acDeliveryId),
+    ).toBeUndefined();
+    const installedAc = state.hardware.find(
+      (h) => h.hardwareId === 'hw_cooling_ac_basic',
+    );
+    expect(installedAc?.status).toBe('ONLINE');
+    expect(state.room.currentPowerWatts).toBeCloseTo(
+      control.room.currentPowerWatts + acSpec.powerDrawWatts,
+      6,
+    );
+
+    // Now DevOps is free and player can CANCEL_DELIVERY cleanly
+    const moneyBeforeCancel = state.money;
+    state = applyAction(state, {
+      type: 'CANCEL_DELIVERY',
+      deliveryId: swDeliveryId,
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.money).toBe(moneyBeforeCancel + swSpec.purchaseCost);
+    expect(state.pendingDeliveries.length).toBe(0);
+    // Reserved ToR bay in secondRackId is freed cleanly
+    expect(state.racks.find((r) => r.id === secondRackId)?.torFreeU).toBe(1);
   });
 });

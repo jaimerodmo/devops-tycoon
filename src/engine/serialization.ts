@@ -30,6 +30,7 @@ import type {
   ActionResult,
   ActiveIncident,
   ActiveResearch,
+  DeliveryStatus,
   EconomyState,
   EngineerState,
   EngineerTask,
@@ -63,6 +64,12 @@ const VALID_GAME_STATUSES = new Set<GameStatus>([
   'era_2_unlocked',
 ]);
 const VALID_SPEEDS = new Set<SimulationSpeed>([0, 1, 2, 4]);
+const VALID_DELIVERY_STATUSES = new Set<DeliveryStatus>([
+  'IN_TRANSIT',
+  'DELIVERED_AT_DOOR',
+  'INSTALLING',
+  'INSTALLED',
+]);
 const VALID_HARDWARE_STATUSES = new Set<HardwareStatus>([
   'AWAITING_INSTALL',
   'INSTALLING',
@@ -126,6 +133,8 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'BUY_HARDWARE',
   'BUY_SERVER',
   'INSTALL_HARDWARE',
+  'START_INSTALL_DELIVERY',
+  'CANCEL_DELIVERY',
   'SELL_HARDWARE',
   'TOGGLE_HARDWARE_POWER',
   'RESOLVE_INCIDENT',
@@ -383,16 +392,39 @@ function deserializePendingDeliveries(raw: unknown): readonly PendingDelivery[] 
     if (!isHardwareId(entry.hardwareId)) continue;
     const spec = HARDWARE_BY_ID[entry.hardwareId];
 
+    const remainingTicks = readNonNegInt(
+      entry.remainingTicks,
+      spec.deliveryTicks,
+    );
+    const status: DeliveryStatus =
+      typeof entry.status === 'string' &&
+      VALID_DELIVERY_STATUSES.has(entry.status as DeliveryStatus)
+        ? (entry.status as DeliveryStatus)
+        : remainingTicks === 0
+          ? 'DELIVERED_AT_DOOR'
+          : 'IN_TRANSIT';
+    const totalInstallTicks = readPositiveInt(
+      entry.totalInstallTicks,
+      Math.max(1, spec.installTicks),
+    );
+    const remainingInstallTicks = readNonNegInt(
+      entry.remainingInstallTicks,
+      totalInstallTicks,
+    );
+
     sanitized.push({
       id: readString(entry.id, `deliv_${i + 1}`),
       hardwareId: entry.hardwareId,
+      status,
       targetRackId: readNullableString(entry.targetRackId, null),
       orderedAtTick: readNonNegInt(entry.orderedAtTick, 0),
       totalDeliveryTicks: readPositiveInt(
         entry.totalDeliveryTicks,
         Math.max(1, spec.deliveryTicks),
       ),
-      remainingTicks: readNonNegInt(entry.remainingTicks, spec.deliveryTicks),
+      remainingTicks,
+      totalInstallTicks,
+      remainingInstallTicks,
     });
   }
   return sanitized;
@@ -448,11 +480,16 @@ function deserializeEngineerTask(raw: unknown): EngineerTask | null {
   const baseDurationTicks = readPositiveInt(raw.baseDurationTicks, 1);
   const totalTicks = readPositiveInt(raw.totalTicks, baseDurationTicks);
   const remainingTicks = readNonNegInt(raw.remainingTicks, totalTicks);
+  const targetDeliveryId =
+    raw.targetDeliveryId !== undefined
+      ? readNullableString(raw.targetDeliveryId, null)
+      : undefined;
 
   return {
     kind: raw.kind as EngineerTaskKind,
     label: readString(raw.label, raw.kind),
     targetHardwareId: readNullableString(raw.targetHardwareId, null),
+    ...(targetDeliveryId !== undefined ? { targetDeliveryId } : {}),
     targetIncidentId: readNullableString(raw.targetIncidentId, null),
     startedAtTick: readNonNegInt(raw.startedAtTick, 0),
     baseDurationTicks,

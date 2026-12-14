@@ -300,16 +300,25 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           incidentInstanceId: urgentIncident.id,
         });
       } else {
-        // 2b. Install arrived hardware deliveries
-        const awaiting = state.hardware.find(
-          (u) => u.status === 'AWAITING_INSTALL',
+        // 2b. Install arrived hardware deliveries at CPD door
+        const atDoor = state.pendingDeliveries.find(
+          (d) => d.status === 'DELIVERED_AT_DOOR',
         );
-        if (awaiting) {
+        if (atDoor) {
           state = applyAction(state, {
-            type: 'INSTALL_HARDWARE',
-            instanceId: awaiting.id,
+            type: 'START_INSTALL_DELIVERY',
+            deliveryId: atDoor.id,
           });
-        } else if (!hasTech('tech_bash_logrotate')) {
+        } else {
+          const awaiting = state.hardware.find(
+            (u) => u.status === 'AWAITING_INSTALL',
+          );
+          if (awaiting) {
+            state = applyAction(state, {
+              type: 'INSTALL_HARDWARE',
+              instanceId: awaiting.id,
+            });
+          } else if (!hasTech('tech_bash_logrotate')) {
           // 2c. Preventive log purge before disk hits 100%
           const nearFullDisk = state.hardware.find(
             (u) =>
@@ -331,15 +340,16 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
               (u.status === 'DEGRADED' ||
                 (u.status === 'ONLINE' && u.ramUsedRatio >= 0.84)),
           );
-          if (
-            swappingNode &&
-            state.traffic.effectiveComputeRps - swappingNode.effectiveRps >
-              state.traffic.incomingRps * 1.05
-          ) {
-            state = applyAction(state, {
-              type: 'REBOOT_SERVER',
-              instanceId: swappingNode.id,
-            });
+            if (
+              swappingNode &&
+              state.traffic.effectiveComputeRps - swappingNode.effectiveRps >
+                state.traffic.incomingRps * 1.05
+            ) {
+              state = applyAction(state, {
+                type: 'REBOOT_SERVER',
+                instanceId: swappingNode.id,
+              });
+            }
           }
         }
       }

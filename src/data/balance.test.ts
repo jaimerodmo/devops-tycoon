@@ -1219,6 +1219,10 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     expect(RACK_ARCHITECTURE_CONFIG.payloadCapacityU).toBe(4);
     expect(cabinet.purchaseCost).toBeGreaterThan(0);
     expect(cabinet.maintenanceCostPerTick).toBeGreaterThan(0);
+    expect(cabinet.deliveryTicks).toBeGreaterThan(0);
+    expect(cabinet.installTicks).toBeGreaterThan(0);
+    expect(Number.isInteger(cabinet.deliveryTicks)).toBe(true);
+    expect(Number.isInteger(cabinet.installTicks)).toBe(true);
     expect(cabinet.idlePowerDrawWatts).toBeGreaterThan(0);
     expect(cabinet.idlePowerDrawWatts).toBeLessThanOrEqual(
       cabinet.powerDrawWatts,
