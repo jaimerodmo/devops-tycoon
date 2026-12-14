@@ -17,6 +17,12 @@ import type {
   SimulationSpeed,
 } from '../engine/index.ts';
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
+import {
+  ProfileSheet,
+  type AuthActionResult,
+  type AuthUserSummary,
+  type CloudSyncStatus,
+} from './ProfileSheet.tsx';
 import { RackFrontView } from './RackFrontView.tsx';
 import './hud.css';
 
@@ -25,11 +31,24 @@ interface HudOverlayProps {
   readonly selectedHardwareId: string | null;
   readonly selectedRackId: string | null;
   readonly nodeInspectNonce?: number;
+  readonly cloudConfigured: boolean;
+  readonly authUser: AuthUserSummary | null;
+  readonly syncStatus: CloudSyncStatus;
+  readonly lastCloudSaveAt: string | null;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onFocusChange?: (target: CameraFocusTarget | null) => void;
   readonly onDispatch: (action: GameAction) => void;
   readonly onReset: () => void;
+  readonly onSignIn: (email: string, password: string) => Promise<AuthActionResult>;
+  readonly onRegister: (payload: {
+    readonly username: string;
+    readonly email: string;
+    readonly password: string;
+    readonly inviteCode: string;
+  }) => Promise<AuthActionResult>;
+  readonly onSignOut: () => Promise<void>;
+  readonly onManualSave: () => Promise<void>;
 }
 
 type DrawerTab = 'node' | 'shop' | 'tech' | 'logs' | 'traffic' | null;
@@ -46,13 +65,22 @@ export function HudOverlay({
   selectedHardwareId,
   selectedRackId,
   nodeInspectNonce = 0,
+  cloudConfigured,
+  authUser,
+  syncStatus,
+  lastCloudSaveAt,
   onSelectHardware,
   onSelectRack,
   onFocusChange,
   onDispatch,
   onReset,
+  onSignIn,
+  onRegister,
+  onSignOut,
+  onManualSave,
 }: HudOverlayProps) {
   const [openTab, setOpenTab] = useState<DrawerTab>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   // Automatically open the interactive front view when the user taps any rack or floor/wall equipment on the canvas
   useEffect(() => {
@@ -317,38 +345,69 @@ export function HudOverlay({
             </span>
           </div>
 
-          <div
-            className="hud-speed-group"
-            role="group"
-            aria-label="Velocidad de simulación"
-          >
-            {SPEED_OPTIONS.map(({ speed, label }) => {
-              const isActive =
-                speed === 0
-                  ? gameState.status === 'paused' || gameState.speed === 0
-                  : gameState.status === 'running' && gameState.speed === speed;
+          <div className="hud-top-controls">
+            <div
+              className="hud-speed-group"
+              role="group"
+              aria-label="Velocidad de simulación"
+            >
+              {SPEED_OPTIONS.map(({ speed, label }) => {
+                const isActive =
+                  speed === 0
+                    ? gameState.status === 'paused' || gameState.speed === 0
+                    : gameState.status === 'running' && gameState.speed === speed;
 
-              return (
-                <button
-                  key={speed}
-                  type="button"
-                  className={`hud-btn hud-btn-speed ${isActive ? 'hud-btn-active' : ''}`}
-                  aria-pressed={isActive}
-                  onClick={() => {
-                    if (speed === 0) {
-                      onDispatch({ type: 'PAUSE' });
-                    } else {
-                      if (gameState.status === 'paused') {
-                        onDispatch({ type: 'RESUME' });
+                return (
+                  <button
+                    key={speed}
+                    type="button"
+                    className={`hud-btn hud-btn-speed ${isActive ? 'hud-btn-active' : ''}`}
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      if (speed === 0) {
+                        onDispatch({ type: 'PAUSE' });
+                      } else {
+                        if (gameState.status === 'paused') {
+                          onDispatch({ type: 'RESUME' });
+                        }
+                        onDispatch({ type: 'SET_SPEED', speed });
                       }
-                      onDispatch({ type: 'SET_SPEED', speed });
-                    }
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className={`hud-btn hud-btn-profile ${profileOpen ? 'hud-btn-active' : ''}`}
+              aria-expanded={profileOpen}
+              aria-controls="profile-auth-sheet"
+              aria-label={
+                authUser
+                  ? `Perfil ${authUser.username} · ${
+                      syncStatus === 'syncing'
+                        ? 'Sincronizando con la nube'
+                        : syncStatus === 'synced'
+                          ? 'Guardado en la nube'
+                          : syncStatus === 'error'
+                            ? 'Error al sincronizar'
+                            : 'Guardado local'
+                    }`
+                  : 'Perfil y guardado (modo local)'
+              }
+              onClick={() => setProfileOpen((prev) => !prev)}
+            >
+              <span className="hud-profile-cloud" aria-hidden="true">
+                ☁️
+              </span>
+              <span
+                className={`hud-sync-dot hud-sync-dot-${syncStatus}`}
+                aria-hidden="true"
+              />
+            </button>
           </div>
         </header>
 
@@ -1192,6 +1251,21 @@ export function HudOverlay({
           </button>
         </nav>
       </div>
+
+      <ProfileSheet
+        isOpen={profileOpen}
+        cloudConfigured={cloudConfigured}
+        authUser={authUser}
+        syncStatus={syncStatus}
+        lastCloudSaveAt={lastCloudSaveAt}
+        currentTick={gameState.tick}
+        onClose={() => setProfileOpen(false)}
+        onSignIn={onSignIn}
+        onRegister={onRegister}
+        onSignOut={onSignOut}
+        onManualSave={onManualSave}
+        onReset={onReset}
+      />
     </div>
   );
 }
