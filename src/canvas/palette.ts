@@ -147,7 +147,8 @@ export function getLedColors(
   if (
     unit.status === 'OFFLINE_MANUAL' ||
     unit.status === 'AWAITING_INSTALL' ||
-    unit.status === 'INSTALLING'
+    unit.status === 'INSTALLING' ||
+    unit.status === 'POWER_OUTAGE'
   ) {
     return [PALETTE.ledOff, PALETTE.ledOff, PALETTE.ledOff, PALETTE.ledOff];
   }

@@ -165,7 +165,14 @@ export class ServerRoomScene {
   private readonly heatWavesLayer = new Container();
   private readonly overlayLayer = new Container();
   private readonly thermalOverlay = new Graphics();
+  private readonly blackoutOverlay = new Graphics();
+  private readonly emergencyLightOverlay = new Graphics();
   private readonly roomLabelLayer = new Container();
+
+  // Pre-allocated electrical overload flashes & red blackout emergency beacon (zero per-frame allocations)
+  private readonly electricalPanelFlash = new Graphics();
+  private readonly rackOverloadFlashes: Graphics[] = [];
+  private readonly emergencyBeaconGlow = new Graphics();
 
   // Animated CPD Blast Door leaves & status beacon (zero per-frame allocations)
   private readonly doorLeafLeft = new Container();
@@ -245,6 +252,8 @@ export class ServerRoomScene {
   private patrolTiles: GridPoint[] = [DESK_STAND_TILE];
   private fiberIngressPoint: Point2D = isoToScreen(0, 1, 50);
   private switchPacketPoint: Point2D = isoToScreen(0, 1, 35);
+  private electricalPanelPoint: Point2D = isoToScreen(1.15, -0.5, 54);
+  private emergencyBeaconPoint: Point2D = isoToScreen(1.15, -0.5, 86);
   private switchPacketPoints: Point2D[] = [];
   private serverPacketTargets: Point2D[] = [];
 
@@ -266,8 +275,11 @@ export class ServerRoomScene {
   private lastSeenFeedbackId = 0;
 
   private animClock = 0;
+  private visualClock = 0;
   private acEmitClock = 0;
   private smokeEmitClock = 0;
+  private overloadEmitClock = 0;
+  private overloadSparkCursor = 0;
   private fxRngStep = 7;
   private destroyed = false;
 
@@ -369,7 +381,15 @@ export class ServerRoomScene {
       this.roomLabelLayer,
     );
 
-    this.root.addChild(this.bgFill, this.worldContainer, this.thermalOverlay);
+    this.blackoutOverlay.visible = false;
+    this.emergencyLightOverlay.visible = false;
+    this.root.addChild(
+      this.bgFill,
+      this.worldContainer,
+      this.thermalOverlay,
+      this.blackoutOverlay,
+      this.emergencyLightOverlay,
+    );
     this.app.stage.addChild(this.root);
 
     this.viewportW = Math.max(1, app.renderer.width);
@@ -621,6 +641,61 @@ export class ServerRoomScene {
         maxLife: 1.85,
       });
     }
+
+    // 6. Pre-allocated chunky amber electrical overload flashes (wall breaker panel + up to 4 racks)
+    const drawAmberArcBurst = (g: Graphics, radius: number): void => {
+      g.circle(0, 0, radius * 1.35).fill({
+        color: PALETTE.power,
+        alpha: 0.28,
+      });
+      g.poly([
+        0,
+        -radius,
+        radius * 0.28,
+        -radius * 0.28,
+        radius,
+        0,
+        radius * 0.28,
+        radius * 0.28,
+        0,
+        radius,
+        -radius * 0.28,
+        radius * 0.28,
+        -radius,
+        0,
+        -radius * 0.28,
+        -radius * 0.28,
+      ])
+        .fill({ color: PALETTE.powerBright })
+        .stroke({ color: PALETTE.outline, width: 1.8 });
+      g.circle(0, 0, radius * 0.32).fill({ color: 0xfef3c7 });
+    };
+
+    drawAmberArcBurst(this.electricalPanelFlash, 13);
+    this.electricalPanelFlash.visible = false;
+    this.overlayLayer.addChild(this.electricalPanelFlash);
+
+    for (let i = 0; i < 4; i++) {
+      const flash = new Graphics();
+      drawAmberArcBurst(flash, 11);
+      flash.visible = false;
+      this.overlayLayer.addChild(flash);
+      this.rackOverloadFlashes.push(flash);
+    }
+
+    // 7. Pre-allocated red emergency beacon strobe glow (mounted above wall electrical panel)
+    this.emergencyBeaconGlow
+      .circle(0, 0, 34)
+      .fill({ color: PALETTE.danger, alpha: 0.22 });
+    this.emergencyBeaconGlow
+      .circle(0, 0, 17)
+      .fill({ color: PALETTE.danger, alpha: 0.42 });
+    this.emergencyBeaconGlow
+      .circle(0, 0, 7)
+      .fill({ color: PALETTE.dangerSoft })
+      .stroke({ color: PALETTE.outline, width: 2 });
+    this.emergencyBeaconGlow.visible = false;
+    this.overlayLayer.addChild(this.emergencyBeaconGlow);
   }
 
   private nextPseudoRand(): number {
@@ -1548,18 +1623,40 @@ export class ServerRoomScene {
         .rect(0, 0, w, h)
         .fill({ color: thermal.tintColor, alpha: thermal.tintAlpha });
     }
+
+    // Night-blue blackout dimming + red emergency lighting wash (pure vectors, zero GPU filters)
+    const isBreakerTripped = Boolean(this.state?.room.isBreakerTripped);
+    this.blackoutOverlay.clear();
+    this.blackoutOverlay
+      .rect(0, 0, w, h)
+      .fill({ color: 0x061028, alpha: 0.54 });
+    this.blackoutOverlay.visible = isBreakerTripped;
+
+    this.emergencyLightOverlay.clear();
+    this.emergencyLightOverlay
+      .rect(0, 0, w, h)
+      .fill({ color: 0x991b1b, alpha: 0.22 });
+    this.emergencyLightOverlay
+      .ellipse(w * 0.5, h * 0.34, Math.max(w, h) * 0.48, Math.max(w, h) * 0.34)
+      .fill({ color: PALETTE.danger, alpha: 0.26 });
+    this.emergencyLightOverlay.visible = isBreakerTripped;
   }
 
   /**
    * Draws the illuminated 2:1 isometric CPD shell: bright steel-blue raised technical floor,
-   * medium-light metallic back walls with glowing overhead LED light strips, blast door,
-   * overhead cable trays & ventilation ducts.
+   * medium-light metallic back walls with glowing overhead LED light strips, wall electrical panel,
+   * blast door, overhead cable trays & ventilation ducts.
    */
   private drawIsometricRoomShell(): void {
     const g = this.roomLayer;
     g.clear();
 
     const installedCount = this.state?.hardware.length ?? 0;
+    const isBreakerTripped = Boolean(this.state?.room.isBreakerTripped);
+    const isElectricalOverload =
+      !isBreakerTripped &&
+      this.state !== null &&
+      this.state.room.totalPowerWatts > this.state.room.contractedGridWatts + 1e-6;
 
     // 4 outer corners of the 8x8 floor grid
     const topCorner = isoToScreen(-0.5, -0.5);
@@ -1636,29 +1733,31 @@ export class ServerRoomScene {
       .fill({ color: PALETTE.wallRight })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
 
-    // Soft overhead LED light wash falling down the upper third of both back walls
-    const washH = 38;
-    g.poly([
-      topCorner.x,
-      topCorner.y - WALL_HEIGHT + 4,
-      leftCorner.x,
-      leftCorner.y - WALL_HEIGHT + 4,
-      leftCorner.x,
-      leftCorner.y - WALL_HEIGHT + washH,
-      topCorner.x,
-      topCorner.y - WALL_HEIGHT + washH,
-    ]).fill({ color: PALETTE.wallLedCore, alpha: 0.22 });
+    // Soft overhead LED light wash falling down the upper third of both back walls (off during blackout)
+    if (!isBreakerTripped) {
+      const washH = 38;
+      g.poly([
+        topCorner.x,
+        topCorner.y - WALL_HEIGHT + 4,
+        leftCorner.x,
+        leftCorner.y - WALL_HEIGHT + 4,
+        leftCorner.x,
+        leftCorner.y - WALL_HEIGHT + washH,
+        topCorner.x,
+        topCorner.y - WALL_HEIGHT + washH,
+      ]).fill({ color: PALETTE.wallLedCore, alpha: 0.22 });
 
-    g.poly([
-      topCorner.x,
-      topCorner.y - WALL_HEIGHT + 4,
-      rightCorner.x,
-      rightCorner.y - WALL_HEIGHT + 4,
-      rightCorner.x,
-      rightCorner.y - WALL_HEIGHT + washH,
-      topCorner.x,
-      topCorner.y - WALL_HEIGHT + washH,
-    ]).fill({ color: PALETTE.wallLedCore, alpha: 0.26 });
+      g.poly([
+        topCorner.x,
+        topCorner.y - WALL_HEIGHT + 4,
+        rightCorner.x,
+        rightCorner.y - WALL_HEIGHT + 4,
+        rightCorner.x,
+        rightCorner.y - WALL_HEIGHT + washH,
+        topCorner.x,
+        topCorner.y - WALL_HEIGHT + washH,
+      ]).fill({ color: PALETTE.wallLedCore, alpha: 0.26 });
+    }
 
     // Industrial riveted metallic wall panel dividers along both back walls
     for (let i = 1; i < GRID_SIZE; i++) {
@@ -1673,14 +1772,20 @@ export class ServerRoomScene {
         .stroke({ color: PALETTE.wallRightSeam, width: 1.6, alpha: 0.85 });
     }
 
-    // Glowing Overhead LED Lighting Strips crowning both back walls!
+    // Glowing Overhead LED Lighting Strips crowning both back walls (dimmed when breaker tripped)
     const drawWallLedStrip = (p0: Point2D, p1: Point2D): void => {
-      g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
-        .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
-        .stroke({ color: PALETTE.wallLedGlow, width: 8, alpha: 0.35 });
-      g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
-        .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
-        .stroke({ color: PALETTE.wallLedCore, width: 3.8, alpha: 0.96 });
+      if (isBreakerTripped) {
+        g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
+          .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
+          .stroke({ color: 0x334155, width: 4, alpha: 0.7 });
+      } else {
+        g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
+          .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
+          .stroke({ color: PALETTE.wallLedGlow, width: 8, alpha: 0.35 });
+        g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
+          .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
+          .stroke({ color: PALETTE.wallLedCore, width: 3.8, alpha: 0.96 });
+      }
     };
     drawWallLedStrip(topCorner, leftCorner);
     drawWallLedStrip(topCorner, rightCorner);
@@ -1783,6 +1888,142 @@ export class ServerRoomScene {
     g.circle(doorRight.x + 8.5, doorRight.y - 38, 2.2).fill({
       color: PALETTE.ledGreen,
     });
+
+    // Chunky Industrial Wall Electrical Breaker Panel ("Cuadro Eléctrico") on Back-Right Wall (gx = 1.15, gy = -0.5)
+    const panelGx0 = 0.82;
+    const panelGx1 = 1.48;
+    const panelMidGx = (panelGx0 + panelGx1) / 2;
+    const panelBotElev = 32;
+    const panelTopElev = 76;
+
+    const pTL = isoToScreen(panelGx0, -0.5, panelTopElev);
+    const pTR = isoToScreen(panelGx1, -0.5, panelTopElev);
+    const pBR = isoToScreen(panelGx1, -0.5, panelBotElev);
+    const pBL = isoToScreen(panelGx0, -0.5, panelBotElev);
+
+    // Conduits running vertically from ceiling duct & floor hazard trim into electrical panel
+    const condTopL = isoToScreen(panelGx0 + 0.14, -0.5, WALL_HEIGHT - 16);
+    const condTopR = isoToScreen(panelGx1 - 0.14, -0.5, WALL_HEIGHT - 16);
+    const condBotMid = isoToScreen(panelMidGx, -0.5, 8);
+    const panelTopL = isoToScreen(panelGx0 + 0.14, -0.5, panelTopElev);
+    const panelTopR = isoToScreen(panelGx1 - 0.14, -0.5, panelTopElev);
+    const panelBotMid = isoToScreen(panelMidGx, -0.5, panelBotElev);
+
+    g.moveTo(condTopL.x, condTopL.y)
+      .lineTo(panelTopL.x, panelTopL.y)
+      .moveTo(condTopR.x, condTopR.y)
+      .lineTo(panelTopR.x, panelTopR.y)
+      .moveTo(panelBotMid.x, panelBotMid.y)
+      .lineTo(condBotMid.x, condBotMid.y)
+      .stroke({ color: PALETTE.outline, width: 6.2 });
+    g.moveTo(condTopL.x, condTopL.y)
+      .lineTo(panelTopL.x, panelTopL.y)
+      .moveTo(condTopR.x, condTopR.y)
+      .lineTo(panelTopR.x, panelTopR.y)
+      .moveTo(panelBotMid.x, panelBotMid.y)
+      .lineTo(condBotMid.x, condBotMid.y)
+      .stroke({ color: 0x64748b, width: 2.6 });
+
+    // Cabinet shadow & chunky metallic enclosure body
+    g.poly([
+      pTL.x + 2,
+      pTL.y + 3,
+      pTR.x + 3,
+      pTR.y + 4,
+      pBR.x + 3,
+      pBR.y + 4,
+      pBL.x + 2,
+      pBL.y + 3,
+    ]).fill({ color: PALETTE.outline, alpha: 0.34 });
+
+    g.poly([pTL.x, pTL.y, pTR.x, pTR.y, pBR.x, pBR.y, pBL.x, pBL.y])
+      .fill({ color: isElectricalOverload ? 0x451a03 : 0x475569 })
+      .stroke({
+        color: isElectricalOverload ? PALETTE.powerBright : PALETTE.outline,
+        width: STROKE_CHUNKY,
+      });
+
+    // Recessed inner breaker plate
+    const inTL = isoToScreen(panelGx0 + 0.08, -0.5, panelTopElev - 5);
+    const inTR = isoToScreen(panelGx1 - 0.08, -0.5, panelTopElev - 5);
+    const inBR = isoToScreen(panelGx1 - 0.08, -0.5, panelBotElev + 9);
+    const inBL = isoToScreen(panelGx0 + 0.08, -0.5, panelBotElev + 9);
+    g.poly([inTL.x, inTL.y, inTR.x, inTR.y, inBR.x, inBR.y, inBL.x, inBL.y])
+      .fill({ color: PALETTE.chassisDark })
+      .stroke({ color: PALETTE.outline, width: 1.8 });
+
+    // Bottom hazard trim bar on the electrical cabinet
+    const hzTL = isoToScreen(panelGx0 + 0.05, -0.5, panelBotElev + 7);
+    const hzTR = isoToScreen(panelGx1 - 0.05, -0.5, panelBotElev + 7);
+    const hzBR = isoToScreen(panelGx1 - 0.05, -0.5, panelBotElev + 2);
+    const hzBL = isoToScreen(panelGx0 + 0.05, -0.5, panelBotElev + 2);
+    g.poly([hzTL.x, hzTL.y, hzTR.x, hzTR.y, hzBR.x, hzBR.y, hzBL.x, hzBL.y])
+      .fill({
+        color: isBreakerTripped ? PALETTE.danger : PALETTE.hazardYellow,
+      })
+      .stroke({ color: PALETTE.outline, width: 1.5 });
+
+    // Chunky lightning bolt emblem & breaker lever inside cabinet
+    const panelCenter = isoToScreen(panelMidGx, -0.5, 55);
+    this.electricalPanelPoint = panelCenter;
+    const boltColor = isBreakerTripped ? PALETTE.danger : PALETTE.powerBright;
+    g.poly([
+      panelCenter.x - 4,
+      panelCenter.y - 9,
+      panelCenter.x + 2,
+      panelCenter.y - 9,
+      panelCenter.x - 1,
+      panelCenter.y - 1,
+      panelCenter.x + 4,
+      panelCenter.y - 1,
+      panelCenter.x - 3,
+      panelCenter.y + 9,
+      panelCenter.x - 1,
+      panelCenter.y + 1,
+      panelCenter.x - 6,
+      panelCenter.y + 1,
+    ])
+      .fill({ color: boltColor })
+      .stroke({ color: PALETTE.outline, width: 1.4 });
+
+    // Breaker switch lever on right side of panel (UP = closed/live, DOWN = tripped/open)
+    const leverBase = isoToScreen(panelGx1 - 0.16, -0.5, 52);
+    const leverTipY = isBreakerTripped ? leverBase.y + 8 : leverBase.y - 7;
+    g.moveTo(leverBase.x, leverBase.y)
+      .lineTo(leverBase.x + 2, leverTipY)
+      .stroke({ color: PALETTE.outline, width: 5 });
+    g.moveTo(leverBase.x, leverBase.y)
+      .lineTo(leverBase.x + 2, leverTipY)
+      .stroke({
+        color: isBreakerTripped
+          ? PALETTE.danger
+          : isElectricalOverload
+            ? PALETTE.powerBright
+            : PALETTE.ledGreen,
+        width: 2.5,
+      });
+
+    // Status LED on top-left of breaker panel
+    const panelLed = isoToScreen(panelGx0 + 0.18, -0.5, panelTopElev - 9);
+    g.circle(panelLed.x, panelLed.y, 3.2)
+      .fill({
+        color: isBreakerTripped
+          ? PALETTE.ledRed
+          : isElectricalOverload
+            ? PALETTE.ledAmber
+            : PALETTE.ledGreen,
+      })
+      .stroke({ color: PALETTE.outline, width: 1.4 });
+
+    // Chunky red emergency strobe dome housing mounted above electrical panel
+    const beaconPos = isoToScreen(panelMidGx, -0.5, 86);
+    this.emergencyBeaconPoint = beaconPos;
+    g.roundRect(beaconPos.x - 7, beaconPos.y + 2, 14, 5, 2)
+      .fill({ color: 0x334155 })
+      .stroke({ color: PALETTE.outline, width: 1.8 });
+    g.arc(beaconPos.x, beaconPos.y + 2, 6, Math.PI, 0)
+      .fill({ color: isBreakerTripped ? PALETTE.danger : 0x7f1d1d })
+      .stroke({ color: PALETTE.outline, width: 1.8 });
 
     // Subtle Wall A/C mounting bracket outlines on Back-Right Wall
     for (const slot of COOLING_SLOTS) {
@@ -1898,13 +2139,32 @@ export class ServerRoomScene {
     const thermal = getThermalVisual(tempC);
     const usedU = state?.room.usedRackUnits ?? 0;
     const maxU = state?.room.maxRackUnits ?? 12;
-    const powerW = Math.round(state?.room.currentPowerWatts ?? 0);
+    const powerW = Math.round(state?.room.totalPowerWatts ?? 0);
+    const isBreakerTripped = Boolean(state?.room.isBreakerTripped);
+    const isElectricalOverload =
+      !isBreakerTripped &&
+      state !== null &&
+      state.room.totalPowerWatts > state.room.contractedGridWatts + 1e-6;
 
     const wallTitlePos = isoToScreen(0.1, -0.5, WALL_HEIGHT + 22);
+    const headerText = isBreakerTripped
+      ? `⚡ APAGÓN · PLOMOS SALTADOS · ${tempC.toFixed(1)}°C`
+      : isElectricalOverload
+        ? `⚠ SOBRECARGA ${powerW}W / ${Math.round(state?.room.contractedGridWatts ?? 0)}W · ${tempC.toFixed(1)}°C`
+        : `CPD ERA 1 · ${usedU}/${maxU}U · ${powerW}W · ${tempC.toFixed(1)}°C ${thermal.label}`;
     const headerPill = createPillBadge({
-      text: `CPD ERA 1 · ${usedU}/${maxU}U · ${powerW}W · ${tempC.toFixed(1)}°C ${thermal.label}`,
-      style: thermal.isHot ? this.spriteStyles.pillDangerMono : this.titleStyle,
-      borderColor: thermal.isHot ? thermal.badgeColor : PALETTE.compute,
+      text: headerText,
+      style:
+        isBreakerTripped || isElectricalOverload || thermal.isHot
+          ? this.spriteStyles.pillDangerMono
+          : this.titleStyle,
+      borderColor: isBreakerTripped
+        ? PALETTE.danger
+        : isElectricalOverload
+          ? PALETTE.powerBright
+          : thermal.isHot
+            ? thermal.badgeColor
+            : PALETTE.compute,
       padX: 10,
       padY: 4,
     });
@@ -2702,8 +2962,10 @@ export class ServerRoomScene {
     const isPaused = this.state.speed === 0 || this.state.status !== 'running';
     const animDt = isPaused ? dt * 0.2 : dt;
     this.animClock += animDt;
+    this.visualClock += dt;
     this.acEmitClock += animDt;
     this.smokeEmitClock += animDt;
+    this.overloadEmitClock += animDt;
 
     // 0. Smooth camera focus / restore tween (runs at 60 FPS even when simulation is paused, zero allocations)
     if (this.camTweenActive) {
@@ -2727,6 +2989,11 @@ export class ServerRoomScene {
     );
     const rateLimitActive = this.state.traffic.rateLimitRemainingTicks > 0;
     const emergencyVentActive = this.state.room.emergencyVentRemainingTicks > 0;
+    const isBreakerTripped = this.state.room.isBreakerTripped;
+    const isElectricalOverload =
+      !isBreakerTripped &&
+      this.state.room.totalPowerWatts >
+        this.state.room.contractedGridWatts + 1e-6;
 
     // 1. Update pop / squash-and-stretch timers for newly spawned equipment
     for (const [key, elapsed] of this.spawnPopTimers.entries()) {
@@ -2866,12 +3133,68 @@ export class ServerRoomScene {
       this.smokeEmitClock = 0;
     }
 
+    // 2b. Electrical overload amber sparks on wall breaker panel & rack cabinets (zero allocations, pooled FX)
+    if (isElectricalOverload && this.overloadEmitClock >= 0.14) {
+      this.overloadEmitClock = 0;
+
+      // Amber sparks bursting from wall electrical breaker panel
+      for (let s = 0; s < 2; s++) {
+        this.spawnFxParticle({
+          x: this.electricalPanelPoint.x + (this.nextPseudoRand() - 0.5) * 14,
+          y: this.electricalPanelPoint.y + (this.nextPseudoRand() - 0.5) * 12,
+          vx: (this.nextPseudoRand() - 0.5) * 76,
+          vy: -32 - this.nextPseudoRand() * 44,
+          tint: s === 0 ? PALETTE.powerBright : PALETTE.gold,
+          maxLife: 0.28 + this.nextPseudoRand() * 0.16,
+          startScale: 0.62,
+          endScale: 0.1,
+        });
+      }
+
+      // Cycle across installed 5U rack cabinets (or compute units) for amber overload sparks
+      let rackCount = 0;
+      for (let idx = 0; idx < this.machineHandles.length; idx++) {
+        const m = this.machineHandles[idx];
+        if (m.kind === 'rackCabinet5u' || m.kind === 'rack1u' || m.kind === 'rack2u' || m.kind === 'tower') {
+          rackCount++;
+        }
+      }
+      if (rackCount > 0) {
+        const pickIndex = this.overloadSparkCursor % rackCount;
+        this.overloadSparkCursor = (this.overloadSparkCursor + 1) % 10000;
+        let seen = 0;
+        for (let idx = 0; idx < this.machineHandles.length; idx++) {
+          const m = this.machineHandles[idx];
+          if (m.kind === 'rackCabinet5u' || m.kind === 'rack1u' || m.kind === 'rack2u' || m.kind === 'tower') {
+            if (seen === pickIndex) {
+              this.spawnFxParticle({
+                x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 20,
+                y: m.fxOrigin.y - 6 + (this.nextPseudoRand() - 0.5) * 14,
+                vx: (this.nextPseudoRand() - 0.5) * 82,
+                vy: -42 - this.nextPseudoRand() * 38,
+                tint: PALETTE.powerBright,
+                maxLife: 0.3 + this.nextPseudoRand() * 0.15,
+                startScale: 0.65,
+                endScale: 0.1,
+              });
+              break;
+            }
+            seen++;
+          }
+        }
+      }
+    } else if (!isElectricalOverload) {
+      this.overloadEmitClock = 0;
+    }
+
     // 3. Pooled Traffic Packets (Fiber Ingress -> Firewall/Switch -> Isometric Servers)
     const { incomingRps, droppedRps } = this.state.traffic;
-    const activePackets = Math.min(
-      MAX_TRAFFIC_PARTICLES,
-      Math.max(4, Math.round(incomingRps / 5)),
-    );
+    const activePackets = isBreakerTripped
+      ? 0
+      : Math.min(
+          MAX_TRAFFIC_PARTICLES,
+          Math.max(4, Math.round(incomingRps / 5)),
+        );
     const dropRatio = incomingRps > 0 ? droppedRps / incomingRps : 0;
     const origin = this.fiberIngressPoint;
     const edgeAnchors = this.switchPacketPoints;
@@ -3021,6 +3344,85 @@ export class ServerRoomScene {
       for (let i = 0; i < this.heatWaves.length; i++) {
         this.heatWaves[i].visible = false;
       }
+    }
+
+    // 6b. Electrical Overload Amber Flashes & Breaker-Tripped Blackout Emergency Lighting (zero allocations)
+    if (isElectricalOverload) {
+      const panelFlicker =
+        Math.sin(this.visualClock * 26) * Math.sin(this.visualClock * 11.3);
+      const showPanelFlash = panelFlicker > 0.12;
+      this.electricalPanelFlash.visible = showPanelFlash;
+      if (showPanelFlash) {
+        this.electricalPanelFlash.position.set(
+          this.electricalPanelPoint.x + Math.sin(this.visualClock * 31) * 3,
+          this.electricalPanelPoint.y + Math.cos(this.visualClock * 23) * 3,
+        );
+        const sc = 0.75 + Math.abs(panelFlicker) * 0.65;
+        this.electricalPanelFlash.scale.set(sc);
+        this.electricalPanelFlash.rotation = this.visualClock * 9;
+        this.electricalPanelFlash.alpha = 0.55 + Math.abs(panelFlicker) * 0.45;
+      }
+
+      let flashIdx = 0;
+      for (
+        let idx = 0;
+        idx < this.machineHandles.length &&
+        flashIdx < this.rackOverloadFlashes.length;
+        idx++
+      ) {
+        const m = this.machineHandles[idx];
+        if (
+          m.kind !== 'rackCabinet5u' &&
+          m.kind !== 'rack1u' &&
+          m.kind !== 'rack2u' &&
+          m.kind !== 'tower'
+        ) {
+          continue;
+        }
+        const flash = this.rackOverloadFlashes[flashIdx];
+        const phase = this.visualClock * (21 + flashIdx * 3.7) + flashIdx * 1.9;
+        const rackFlicker = Math.sin(phase) * Math.sin(phase * 0.43);
+        const showRackFlash = rackFlicker > 0.24;
+        flash.visible = showRackFlash;
+        if (showRackFlash) {
+          flash.position.set(
+            m.fxOrigin.x + Math.sin(phase * 1.3) * 7,
+            m.fxOrigin.y - 8 + Math.cos(phase * 1.1) * 5,
+          );
+          const sc = 0.68 + Math.abs(rackFlicker) * 0.6;
+          flash.scale.set(sc);
+          flash.rotation = -phase * 0.4;
+          flash.alpha = 0.5 + Math.abs(rackFlicker) * 0.5;
+        }
+        flashIdx++;
+      }
+      for (let i = flashIdx; i < this.rackOverloadFlashes.length; i++) {
+        this.rackOverloadFlashes[i].visible = false;
+      }
+    } else {
+      this.electricalPanelFlash.visible = false;
+      for (let i = 0; i < this.rackOverloadFlashes.length; i++) {
+        this.rackOverloadFlashes[i].visible = false;
+      }
+    }
+
+    if (isBreakerTripped) {
+      this.blackoutOverlay.visible = true;
+      this.emergencyLightOverlay.visible = true;
+      this.emergencyBeaconGlow.visible = true;
+      const strobeWave = 0.5 + 0.5 * Math.sin(this.visualClock * 6.8);
+      const sharpPulse = strobeWave * strobeWave;
+      this.emergencyLightOverlay.alpha = 0.22 + sharpPulse * 0.78;
+      this.emergencyBeaconGlow.position.set(
+        this.emergencyBeaconPoint.x,
+        this.emergencyBeaconPoint.y,
+      );
+      this.emergencyBeaconGlow.alpha = 0.32 + sharpPulse * 0.68;
+      this.emergencyBeaconGlow.scale.set(0.86 + sharpPulse * 0.36);
+    } else {
+      this.blackoutOverlay.visible = false;
+      this.emergencyLightOverlay.visible = false;
+      this.emergencyBeaconGlow.visible = false;
     }
 
     // 7. Animate Delivery Courier & Sliding CPD Blast Door

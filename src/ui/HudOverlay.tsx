@@ -17,6 +17,8 @@ import type {
   SimulationSpeed,
 } from '../engine/index.ts';
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
+import { PowerPanelSheet } from './PowerPanelSheet.tsx';
+import { getTariffUiMeta } from './tariffMeta.ts';
 import {
   ProfileSheet,
   type AuthUserSummary,
@@ -42,7 +44,7 @@ interface HudOverlayProps {
   readonly onManualSave: () => Promise<void>;
 }
 
-type DrawerTab = 'node' | 'shop' | 'tech' | 'logs' | 'traffic' | null;
+type DrawerTab = 'node' | 'shop' | 'tech' | 'logs' | 'traffic' | 'power' | null;
 
 const SPEED_OPTIONS: readonly { readonly speed: SimulationSpeed; readonly label: string }[] = [
   { speed: 0, label: '||' },
@@ -138,7 +140,12 @@ export function HudOverlay({
 
   const powerLoadRatio = gameState.room.powerLoadRatio;
   const powerPct = Math.max(0, Math.min(100, Math.round(powerLoadRatio * 100)));
+  const isBreakerTripped = gameState.room.isBreakerTripped;
+  const isUpsDischarging = gameState.room.upsDischargingWatts > 0.01;
+  const tariffMeta = getTariffUiMeta(gameState.room.tariffPeriod);
   const powerState: 'ok' | 'warn' | 'err' =
+    isBreakerTripped ||
+    gameState.room.totalPowerWatts > gameState.room.contractedGridWatts + 1e-6 ||
     powerLoadRatio > POWER_CONFIG.overloadThresholdRatio
       ? 'err'
       : powerLoadRatio >= POWER_CONFIG.warningLoadRatio
@@ -325,31 +332,46 @@ export function HudOverlay({
               </span>
             </span>
 
-            <span
-              className={`hud-pill hud-pill-power ${
+            <button
+              type="button"
+              className={`hud-pill hud-pill-btn hud-pill-power ${
                 powerState === 'err'
                   ? 'hud-pill-power-err'
                   : powerState === 'warn'
                     ? 'hud-pill-power-warn'
                     : ''
-              }`}
-              aria-label="Consumo eléctrico actual, límite en vatios y coste por tick"
+              } ${openTab === 'power' ? 'hud-pill-btn-active' : ''}`}
+              aria-expanded={openTab === 'power'}
+              aria-controls="power-panel-sheet"
+              aria-label={`Energía ${Math.round(gameState.room.totalPowerWatts)}W de ${Math.round(gameState.room.contractedGridWatts)}W · ${tariffMeta.fullName}${isUpsDischarging ? ' · SAIs descargando' : ''}${isBreakerTripped ? ' · Plomos saltados' : ''} — Abrir Cuadro Eléctrico`}
+              onClick={() => toggleTab('power')}
             >
-              <span className="hud-pill-label">⚡</span>
-              <span className={`hud-pill-value ${powerClass}`}>
-                {Math.round(gameState.totalPowerWatts)}W /{' '}
-                {Math.round(gameState.maxPowerWatts)}W
+              <span className="hud-pill-label" aria-hidden="true">
+                ⚡
               </span>
+              <span className={`hud-pill-value ${powerClass}`}>
+                {Math.round(gameState.room.totalPowerWatts)}W /{' '}
+                {Math.round(gameState.room.contractedGridWatts)}W
+              </span>
+              <span
+                className={`hud-tariff-chip hud-tariff-${tariffMeta.cssClass}`}
+                aria-hidden="true"
+              >
+                {tariffMeta.shortCode}
+              </span>
+              {isUpsDischarging ? (
+                <span
+                  className="hud-ups-discharge-dot"
+                  aria-label="SAIs descargando"
+                />
+              ) : null}
               <span className="hud-power-bar" aria-hidden="true">
                 <span
                   className={`hud-power-fill hud-power-fill-${powerState}`}
                   style={{ width: `${powerPct}%` }}
                 />
               </span>
-              <span className="hud-pill-label">
-                -${gameState.energyCostPerTick.toFixed(2)}/t
-              </span>
-            </span>
+            </button>
 
             <button
               type="button"
@@ -479,6 +501,26 @@ export function HudOverlay({
               Reiniciar
             </button>
           </div>
+        ) : isBreakerTripped ? (
+          <div
+            className="hud-alert-banner hud-breaker-alert"
+            role="alert"
+            aria-live="assertive"
+          >
+            <span className="hud-breaker-alert-text">
+              <strong>🚨 ¡APAGÓN! Plomos saltados</strong>
+              {gameState.room.gridOutageRemainingTicks > 0
+                ? ` · Micro-corte (${gameState.room.gridOutageRemainingTicks}t)`
+                : ''}
+            </span>
+            <button
+              type="button"
+              className="hud-btn hud-btn-breaker"
+              onClick={() => onDispatch({ type: 'RESET_BREAKER' })}
+            >
+              ⚡ Rearmar Cuadro
+            </button>
+          </div>
         ) : activeIncident && activeIncidentDef ? (
           <div className="hud-alert-banner" role="alert">
             <span>
@@ -541,7 +583,14 @@ export function HudOverlay({
           </div>
         ) : null}
 
-        {openTab === 'node' && selectedRack !== null ? (
+        {openTab === 'power' ? (
+          <PowerPanelSheet
+            gameState={gameState}
+            onClose={() => setOpenTab(null)}
+            onOpenShop={() => setOpenTab('shop')}
+            onDispatch={onDispatch}
+          />
+        ) : openTab === 'node' && selectedRack !== null ? (
           <RackFrontView
             gameState={gameState}
             rack={selectedRack}
