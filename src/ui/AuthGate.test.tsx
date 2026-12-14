@@ -100,4 +100,55 @@ describe('AuthGate & Mandatory Session Gate', () => {
     expect(authedSheet).toContain('Cerrar sesión');
     expect(authedSheet).not.toContain('Invitado');
   });
+
+  it('renders forgot-password touch link on the login tab', () => {
+    const html = renderToStaticMarkup(
+      <AuthGate
+        isLoadingAuth={false}
+        cloudConfigured={true}
+        onSignIn={vi.fn()}
+        onRegister={vi.fn()}
+        onRequestPasswordReset={vi.fn()}
+        onUpdatePassword={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('¿Has olvidado tu contraseña?');
+    expect(html).toContain('auth-gate-link-btn');
+  });
+
+  it('renders the new-password form and hides login/register tabs during PASSWORD_RECOVERY', () => {
+    const html = renderToStaticMarkup(
+      <AuthGate
+        isLoadingAuth={false}
+        isPasswordRecovery={true}
+        cloudConfigured={true}
+        onSignIn={vi.fn()}
+        onRegister={vi.fn()}
+        onRequestPasswordReset={vi.fn()}
+        onUpdatePassword={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('Nueva contraseña');
+    expect(html).toContain('Confirmar contraseña');
+    expect(html).toContain('Guardar nueva contraseña');
+    expect(html).not.toContain('Crear Cuenta');
+    expect(html).not.toContain('¿Has olvidado tu contraseña?');
+  });
+
+  it('blocks the game in App when PASSWORD_RECOVERY is active even if a temporary session user exists', () => {
+    const recoveryHtml = renderToStaticMarkup(
+      <App
+        initialLoadingAuth={false}
+        initialAuthUser={MOCK_USER}
+        initialPasswordRecovery={true}
+      />,
+    );
+
+    expect(recoveryHtml).toContain('auth-gate-panel');
+    expect(recoveryHtml).toContain('Nueva contraseña');
+    expect(recoveryHtml).toContain('Confirmar contraseña');
+    expect(recoveryHtml).not.toContain('hud-root');
+  });
 });
