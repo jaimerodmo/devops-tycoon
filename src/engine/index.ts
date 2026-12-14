@@ -16,5 +16,6 @@ export {
 } from './traffic.ts';
 export { applyAction } from './actions.ts';
 export { createInitialState, stepTick } from './simulation.ts';
+export { deserializeGameState, serializeGameState } from './serialization.ts';
 export { advanceTick, INITIAL_STATE } from './tick.ts';
 export type { SimulationState } from './tick.ts';
