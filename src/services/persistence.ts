@@ -11,6 +11,30 @@ export const AUTOSAVE_TICK_INTERVAL = 15;
 export const AUTOSAVE_TIME_INTERVAL_MS = 15_000;
 export const CLOUD_SAVES_TABLE = 'game_saves';
 
+/**
+ * Returns the isolated localStorage key bound to a specific authenticated user ID.
+ */
+export function getUserSaveStorageKey(userId: string): string {
+  const trimmed = userId.trim();
+  if (trimmed.length === 0) {
+    throw new Error('userId is required to resolve per-user save storage key.');
+  }
+  return `devops_tycoon_save_${trimmed}`;
+}
+
+function resolveStorageKey(options?: {
+  readonly storageKey?: string;
+  readonly userId?: string;
+}): string {
+  if (options?.storageKey) {
+    return options.storageKey;
+  }
+  if (options?.userId) {
+    return getUserSaveStorageKey(options.userId);
+  }
+  return LOCAL_SAVE_STORAGE_KEY;
+}
+
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -86,6 +110,7 @@ export function saveToLocal(
   options?: {
     readonly storage?: StorageLike | null;
     readonly storageKey?: string;
+    readonly userId?: string;
     readonly now?: () => string;
   },
 ): SaveEnvelope | null {
@@ -95,7 +120,7 @@ export function saveToLocal(
     return null;
   }
 
-  const key = options?.storageKey ?? LOCAL_SAVE_STORAGE_KEY;
+  const key = resolveStorageKey(options);
   const updatedAt = options?.now ? options.now() : new Date().toISOString();
   const normalizedState: GameState = {
     ...state,
@@ -124,6 +149,7 @@ export function saveToLocal(
 export function loadFromLocal(options?: {
   readonly storage?: StorageLike | null;
   readonly storageKey?: string;
+  readonly userId?: string;
 }): SaveEnvelope | null {
   const storage =
     options?.storage !== undefined ? options.storage : getDefaultStorage();
@@ -131,7 +157,7 @@ export function loadFromLocal(options?: {
     return null;
   }
 
-  const key = options?.storageKey ?? LOCAL_SAVE_STORAGE_KEY;
+  const key = resolveStorageKey(options);
   let raw: string | null = null;
   try {
     raw = storage.getItem(key);
@@ -176,13 +202,14 @@ export function loadFromLocal(options?: {
 export function clearLocalSave(options?: {
   readonly storage?: StorageLike | null;
   readonly storageKey?: string;
+  readonly userId?: string;
 }): void {
   const storage =
     options?.storage !== undefined ? options.storage : getDefaultStorage();
   if (!storage) {
     return;
   }
-  const key = options?.storageKey ?? LOCAL_SAVE_STORAGE_KEY;
+  const key = resolveStorageKey(options);
   try {
     storage.removeItem(key);
   } catch {
@@ -363,11 +390,13 @@ export async function loadFromCloud(options?: {
 export async function loadBestSave(options?: {
   readonly storage?: StorageLike | null;
   readonly storageKey?: string;
+  readonly userId?: string;
   readonly client?: SupabaseClient | null;
 }): Promise<ConflictResolutionResult> {
   const local = loadFromLocal({
     storage: options?.storage,
     storageKey: options?.storageKey,
+    userId: options?.userId,
   });
   const cloudResult = await loadFromCloud({ client: options?.client });
   const resolved = resolveSaveConflict(local, cloudResult.envelope);
@@ -376,6 +405,7 @@ export async function loadBestSave(options?: {
     saveToLocal(resolved.envelope.state, {
       storage: options?.storage,
       storageKey: options?.storageKey,
+      userId: options?.userId,
       now: () => resolved.envelope!.updatedAt,
     });
   }
@@ -393,6 +423,7 @@ export function attachAutosaveLifecycle(
     readonly intervalMs?: number;
     readonly storage?: StorageLike | null;
     readonly storageKey?: string;
+    readonly userId?: string;
     readonly client?: SupabaseClient | null;
     readonly syncCloud?: boolean;
   },
@@ -409,6 +440,7 @@ export function attachAutosaveLifecycle(
     saveToLocal(latest, {
       storage: options?.storage,
       storageKey: options?.storageKey,
+      userId: options?.userId,
     });
     if (syncCloud) {
       void saveToCloud(latest, { client: options?.client });

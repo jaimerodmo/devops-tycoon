@@ -10,6 +10,7 @@ import {
   AUTOSAVE_TICK_INTERVAL,
   LOCAL_SAVE_STORAGE_KEY,
   clearLocalSave,
+  getUserSaveStorageKey,
   loadBestSave,
   loadFromCloud,
   loadFromLocal,
@@ -203,4 +204,34 @@ describe('Persistence layer (localStorage + Supabase degraded/cloud sync)', () =
     // Cloud winner is persisted locally too
     expect(loadFromLocal({ storage })?.tick).toBe(30);
   });
+
+  it('isolates localStorage saves per authenticated userId without mixing accounts', async () => {
+    const storage = createMemoryStorage();
+    const stateA = advanceTicks(12, 101);
+    const stateB = advanceTicks(45, 202);
+
+    expect(getUserSaveStorageKey('user-a')).toBe('devops_tycoon_save_user-a');
+    expect(() => getUserSaveStorageKey('   ')).toThrow();
+
+    saveToLocal(stateA, { storage, userId: 'user-a' });
+    saveToLocal(stateB, { storage, userId: 'user-b' });
+
+    expect(storage.store.has('devops_tycoon_save_user-a')).toBe(true);
+    expect(storage.store.has('devops_tycoon_save_user-b')).toBe(true);
+    expect(loadFromLocal({ storage, userId: 'user-a' })?.tick).toBe(12);
+    expect(loadFromLocal({ storage, userId: 'user-b' })?.tick).toBe(45);
+
+    clearLocalSave({ storage, userId: 'user-a' });
+    expect(loadFromLocal({ storage, userId: 'user-a' })).toBeNull();
+    expect(loadFromLocal({ storage, userId: 'user-b' })?.tick).toBe(45);
+
+    const bestB = await loadBestSave({
+      storage,
+      userId: 'user-b',
+      client: null,
+    });
+    expect(bestB.source).toBe('local');
+    expect(bestB.envelope?.tick).toBe(45);
+  });
 });
+

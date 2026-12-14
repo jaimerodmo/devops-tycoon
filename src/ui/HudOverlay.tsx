@@ -19,7 +19,6 @@ import type {
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
 import {
   ProfileSheet,
-  type AuthActionResult,
   type AuthUserSummary,
   type CloudSyncStatus,
 } from './ProfileSheet.tsx';
@@ -31,7 +30,6 @@ interface HudOverlayProps {
   readonly selectedHardwareId: string | null;
   readonly selectedRackId: string | null;
   readonly nodeInspectNonce?: number;
-  readonly cloudConfigured: boolean;
   readonly authUser: AuthUserSummary | null;
   readonly syncStatus: CloudSyncStatus;
   readonly lastCloudSaveAt: string | null;
@@ -40,13 +38,6 @@ interface HudOverlayProps {
   readonly onFocusChange?: (target: CameraFocusTarget | null) => void;
   readonly onDispatch: (action: GameAction) => void;
   readonly onReset: () => void;
-  readonly onSignIn: (email: string, password: string) => Promise<AuthActionResult>;
-  readonly onRegister: (payload: {
-    readonly username: string;
-    readonly email: string;
-    readonly password: string;
-    readonly inviteCode: string;
-  }) => Promise<AuthActionResult>;
   readonly onSignOut: () => Promise<void>;
   readonly onManualSave: () => Promise<void>;
 }
@@ -65,7 +56,6 @@ export function HudOverlay({
   selectedHardwareId,
   selectedRackId,
   nodeInspectNonce = 0,
-  cloudConfigured,
   authUser,
   syncStatus,
   lastCloudSaveAt,
@@ -74,8 +64,6 @@ export function HudOverlay({
   onFocusChange,
   onDispatch,
   onReset,
-  onSignIn,
-  onRegister,
   onSignOut,
   onManualSave,
 }: HudOverlayProps) {
@@ -1418,14 +1406,11 @@ export function HudOverlay({
 
       <ProfileSheet
         isOpen={profileOpen}
-        cloudConfigured={cloudConfigured}
         authUser={authUser}
         syncStatus={syncStatus}
         lastCloudSaveAt={lastCloudSaveAt}
         currentTick={gameState.tick}
         onClose={() => setProfileOpen(false)}
-        onSignIn={onSignIn}
-        onRegister={onRegister}
         onSignOut={onSignOut}
         onManualSave={onManualSave}
         onReset={onReset}

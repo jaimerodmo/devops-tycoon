@@ -12,7 +12,6 @@ import {
   AUTOSAVE_TIME_INTERVAL_MS,
   clearLocalSave,
   loadBestSave,
-  loadFromLocal,
   saveToCloud,
   saveToLocal,
   shouldAutosaveOnTick,
@@ -25,12 +24,19 @@ import {
   signInWithEmail,
   signOutUser,
 } from './services/supabase.ts';
+import { AuthGate } from './ui/AuthGate.tsx';
 import { HudOverlay } from './ui/HudOverlay.tsx';
 import type {
   AuthActionResult,
   AuthUserSummary,
   CloudSyncStatus,
 } from './ui/ProfileSheet.tsx';
+
+export interface AppProps {
+  readonly initialAuthUser?: AuthUserSummary | null;
+  readonly initialLoadingAuth?: boolean;
+  readonly initialGameState?: GameState;
+}
 
 function toAuthUserSummary(user: User): AuthUserSummary {
   const rawUsername = user.user_metadata?.username;
@@ -54,7 +60,7 @@ function translateSignInError(rawError?: string): string {
     return 'El correo aún no está confirmado.';
   }
   if (msg.includes('not configured') || msg.includes('disabled')) {
-    return 'La sincronización en la nube no está configurada en este entorno.';
+    return 'La autenticación con Supabase no está configurada en este entorno.';
   }
   if (msg.includes('network') || msg.includes('fetch')) {
     return 'Error de conexión. Comprueba tu red e inténtalo de nuevo.';
@@ -95,16 +101,27 @@ function translateRegisterError(status: number, rawError?: string): string {
     : 'No se pudo crear la cuenta.';
 }
 
-export function App() {
+export function App({
+  initialAuthUser,
+  initialLoadingAuth,
+  initialGameState,
+}: AppProps = {}) {
   const [gameState, setGameState] = useState<GameState>(
-    () => loadFromLocal()?.state ?? createInitialState(),
+    () => initialGameState ?? createInitialState(),
   );
   const latestStateRef = useRef<GameState>(gameState);
   const lastAutosavedTickRef = useRef<number>(-1);
 
   const cloudConfigured = isSupabaseConfigured();
-  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
-  const authUserRef = useRef<AuthUserSummary | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(
+    () => initialAuthUser ?? null,
+  );
+  const authUserRef = useRef<AuthUserSummary | null>(initialAuthUser ?? null);
+  const [isLoadingAuth, setIsLoadingAuth] = useState<boolean>(
+    () =>
+      initialLoadingAuth ?? (initialAuthUser === undefined ? true : false),
+  );
+  const isHydratingAuthRef = useRef(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('local');
   const [lastCloudSaveAt, setLastCloudSaveAt] = useState<string | null>(null);
 
@@ -126,81 +143,120 @@ export function App() {
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
 
   const applyHydratedState = useCallback((next: GameState) => {
+    latestStateRef.current = next;
     setGameState(next);
     setSelectedHardwareId(next.hardware[0]?.id ?? null);
     setSelectedRackId(next.racks[0]?.id ?? null);
   }, []);
 
-  const persistSnapshot = useCallback(
-    async (state: GameState, forceCloud = false) => {
-      saveToLocal(state);
-      if (!authUserRef.current && !forceCloud) {
-        setSyncStatus('local');
-        return;
-      }
-      if (!isSupabaseConfigured()) {
-        setSyncStatus('local');
-        return;
-      }
-
-      setSyncStatus('syncing');
-      const result = await saveToCloud(state);
-      if (result.ok) {
-        setSyncStatus('synced');
-        if (result.updatedAt) {
-          setLastCloudSaveAt(result.updatedAt);
-        }
-      } else if (result.skipped) {
-        setSyncStatus('local');
-      } else {
-        setSyncStatus('error');
-      }
-    },
-    [],
-  );
-
-  // Hydrate auth session and most recent save (local vs cloud) on mount
-  useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client) {
+  const persistSnapshot = useCallback(async (state: GameState) => {
+    const currentUser = authUserRef.current;
+    if (!currentUser) {
+      setSyncStatus('local');
       return;
     }
 
-    let cancelled = false;
+    saveToLocal(state, { userId: currentUser.id });
+    if (!isSupabaseConfigured()) {
+      setSyncStatus('local');
+      return;
+    }
 
-    const bootstrapSession = async () => {
-      const user = await getAuthenticatedUser(client);
-      if (cancelled) return;
-
-      if (!user) {
-        setAuthUser(null);
-        setSyncStatus('local');
-        return;
+    setSyncStatus('syncing');
+    const result = await saveToCloud(state);
+    if (result.ok) {
+      setSyncStatus('synced');
+      if (result.updatedAt) {
+        setLastCloudSaveAt(result.updatedAt);
       }
+    } else if (result.skipped) {
+      setSyncStatus('local');
+    } else {
+      setSyncStatus('error');
+    }
+  }, []);
 
-      const summary = toAuthUserSummary(user);
-      setAuthUser(summary);
-      authUserRef.current = summary;
+  const hydrateUserSave = useCallback(
+    async (userId: string) => {
       setSyncStatus('syncing');
-
-      const resolved = await loadBestSave({ client });
-      if (cancelled) return;
+      const resolved = await loadBestSave({ userId });
 
       if (resolved.source === 'cloud' && resolved.envelope) {
         applyHydratedState(resolved.envelope.state);
         setLastCloudSaveAt(resolved.envelope.updatedAt);
         setSyncStatus('synced');
-      } else if (resolved.source === 'local' && resolved.envelope) {
-        const pushRes = await saveToCloud(resolved.envelope.state, { client });
-        if (cancelled) return;
+        return;
+      }
+
+      if (resolved.source === 'local' && resolved.envelope) {
+        applyHydratedState(resolved.envelope.state);
+        const pushRes = await saveToCloud(resolved.envelope.state);
         if (pushRes.ok) {
           setSyncStatus('synced');
           if (pushRes.updatedAt) setLastCloudSaveAt(pushRes.updatedAt);
         } else {
           setSyncStatus(pushRes.skipped ? 'local' : 'error');
         }
-      } else {
+        return;
+      }
+
+      // First-time user: start a clean game state and persist initial snapshot
+      const fresh = createInitialState();
+      applyHydratedState(fresh);
+      saveToLocal(fresh, { userId });
+      const pushRes = await saveToCloud(fresh);
+      if (pushRes.ok) {
         setSyncStatus('synced');
+        if (pushRes.updatedAt) setLastCloudSaveAt(pushRes.updatedAt);
+      } else {
+        setSyncStatus(pushRes.skipped ? 'local' : 'error');
+      }
+    },
+    [applyHydratedState],
+  );
+
+  // Hydrate auth session and most recent save (local vs cloud) on mount
+  useEffect(() => {
+    if (initialAuthUser !== undefined) {
+      return;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      setAuthUser(null);
+      authUserRef.current = null;
+      setSyncStatus('local');
+      setIsLoadingAuth(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const bootstrapSession = async () => {
+      isHydratingAuthRef.current = true;
+      try {
+        const user = await getAuthenticatedUser(client);
+        if (cancelled) return;
+
+        if (!user) {
+          setAuthUser(null);
+          authUserRef.current = null;
+          setSyncStatus('local');
+          return;
+        }
+
+        const summary = toAuthUserSummary(user);
+        await hydrateUserSave(user.id);
+        if (cancelled) return;
+
+        lastAutosavedTickRef.current = -1;
+        authUserRef.current = summary;
+        setAuthUser(summary);
+      } finally {
+        isHydratingAuthRef.current = false;
+        if (!cancelled) {
+          setIsLoadingAuth(false);
+        }
       }
     };
 
@@ -208,23 +264,55 @@ export function App() {
 
     const { data: authSub } = client.auth.onAuthStateChange((_event, session) => {
       if (cancelled) return;
-      if (session?.user) {
-        setAuthUser(toAuthUserSummary(session.user));
-      } else {
+      if (!session?.user) {
+        authUserRef.current = null;
         setAuthUser(null);
         setSyncStatus('local');
         setLastCloudSaveAt(null);
+        setFocusTarget(null);
+        applyHydratedState(createInitialState());
+        lastAutosavedTickRef.current = -1;
+        setIsLoadingAuth(false);
+        return;
       }
+
+      if (
+        isHydratingAuthRef.current ||
+        authUserRef.current?.id === session.user.id
+      ) {
+        return;
+      }
+
+      const summary = toAuthUserSummary(session.user);
+      void (async () => {
+        isHydratingAuthRef.current = true;
+        try {
+          await hydrateUserSave(session.user.id);
+          if (cancelled) return;
+          lastAutosavedTickRef.current = -1;
+          authUserRef.current = summary;
+          setAuthUser(summary);
+        } finally {
+          isHydratingAuthRef.current = false;
+          if (!cancelled) {
+            setIsLoadingAuth(false);
+          }
+        }
+      })();
     });
 
     return () => {
       cancelled = true;
       authSub.subscription.unsubscribe();
     };
-  }, [applyHydratedState]);
+  }, [applyHydratedState, hydrateUserSave, initialAuthUser]);
 
-  // Periodic time-based (15s) + visibilitychange + pagehide autosave
+  // Periodic time-based (15s) + visibilitychange + pagehide autosave (only when authenticated)
   useEffect(() => {
+    if (isLoadingAuth || !authUser) {
+      return;
+    }
+
     const flush = () => {
       void persistSnapshot(latestStateRef.current);
     };
@@ -248,10 +336,13 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [persistSnapshot]);
+  }, [authUser, isLoadingAuth, persistSnapshot]);
 
-  // Periodic tick-based autosave every 15 ticks (deduplicated per tick)
+  // Periodic tick-based autosave every 15 ticks (deduplicated per tick, only when authenticated)
   useEffect(() => {
+    if (isLoadingAuth || !authUser) {
+      return;
+    }
     if (
       !shouldAutosaveOnTick(gameState.tick) ||
       lastAutosavedTickRef.current === gameState.tick
@@ -260,10 +351,16 @@ export function App() {
     }
     lastAutosavedTickRef.current = gameState.tick;
     void persistSnapshot(gameState);
-  }, [gameState, persistSnapshot]);
+  }, [authUser, gameState, isLoadingAuth, persistSnapshot]);
 
+  // Simulation loop: strictly blocked while auth is loading or unauthenticated
   useEffect(() => {
-    if (gameState.status !== 'running' || gameState.speed <= 0) {
+    if (
+      isLoadingAuth ||
+      !authUser ||
+      gameState.status !== 'running' ||
+      gameState.speed <= 0
+    ) {
       return;
     }
 
@@ -279,19 +376,22 @@ export function App() {
     return () => {
       window.clearInterval(timerId);
     };
-  }, [gameState.status, gameState.speed]);
+  }, [authUser, gameState.speed, gameState.status, isLoadingAuth]);
 
   const handleDispatch = useCallback((action: GameAction) => {
+    if (!authUserRef.current) return;
     setGameState((prev) => applyAction(prev, action));
   }, []);
 
   const handleSmartMaintain = useCallback((target: SmartTapTarget) => {
+    if (!authUserRef.current) return;
     setGameState((prev) =>
       applyAction(prev, { type: 'SMART_MAINTAIN', target }),
     );
   }, []);
 
   const handleStartInstallDelivery = useCallback((deliveryId: string) => {
+    if (!authUserRef.current) return;
     setGameState((prev) =>
       applyAction(prev, { type: 'START_INSTALL_DELIVERY', deliveryId }),
     );
@@ -326,47 +426,40 @@ export function App() {
   }, []);
 
   const handleReset = useCallback(() => {
-    clearLocalSave();
-    const fresh = createInitialState();
-    setGameState(fresh);
-    setSelectedHardwareId(fresh.hardware[0]?.id ?? null);
-    setSelectedRackId(fresh.racks[0]?.id ?? null);
-    setFocusTarget(null);
-    if (authUserRef.current && isSupabaseConfigured()) {
-      void persistSnapshot(fresh, true);
+    const currentUser = authUserRef.current;
+    if (currentUser) {
+      clearLocalSave({ userId: currentUser.id });
     }
-  }, [persistSnapshot]);
+    const fresh = createInitialState();
+    applyHydratedState(fresh);
+    setFocusTarget(null);
+    lastAutosavedTickRef.current = -1;
+    if (currentUser) {
+      void persistSnapshot(fresh);
+    }
+  }, [applyHydratedState, persistSnapshot]);
 
   const handleSignIn = useCallback(
     async (email: string, password: string): Promise<AuthActionResult> => {
-      const res = await signInWithEmail(email, password);
-      if (!res.ok || !res.user) {
-        return { ok: false, error: translateSignInError(res.error) };
-      }
-
-      const summary = toAuthUserSummary(res.user);
-      setAuthUser(summary);
-      authUserRef.current = summary;
-      setSyncStatus('syncing');
-
-      const resolved = await loadBestSave();
-      if (resolved.source === 'cloud' && resolved.envelope) {
-        applyHydratedState(resolved.envelope.state);
-        setLastCloudSaveAt(resolved.envelope.updatedAt);
-        setSyncStatus('synced');
-      } else {
-        const pushRes = await saveToCloud(latestStateRef.current);
-        if (pushRes.ok) {
-          setSyncStatus('synced');
-          if (pushRes.updatedAt) setLastCloudSaveAt(pushRes.updatedAt);
-        } else {
-          setSyncStatus(pushRes.skipped ? 'local' : 'error');
+      isHydratingAuthRef.current = true;
+      try {
+        const res = await signInWithEmail(email, password);
+        if (!res.ok || !res.user) {
+          return { ok: false, error: translateSignInError(res.error) };
         }
-      }
 
-      return { ok: true };
+        const summary = toAuthUserSummary(res.user);
+        await hydrateUserSave(res.user.id);
+        lastAutosavedTickRef.current = -1;
+        authUserRef.current = summary;
+        setAuthUser(summary);
+
+        return { ok: true };
+      } finally {
+        isHydratingAuthRef.current = false;
+      }
     },
-    [applyHydratedState],
+    [hydrateUserSave],
   );
 
   const handleRegister = useCallback(
@@ -376,42 +469,64 @@ export function App() {
       readonly password: string;
       readonly inviteCode: string;
     }): Promise<AuthActionResult> => {
-      const reg = await registerWithInviteCode(payload);
-      if (!reg.ok) {
-        return {
-          ok: false,
-          error: translateRegisterError(reg.status, reg.error),
-        };
-      }
+      isHydratingAuthRef.current = true;
+      try {
+        const reg = await registerWithInviteCode(payload);
+        if (!reg.ok) {
+          return {
+            ok: false,
+            error: translateRegisterError(reg.status, reg.error),
+          };
+        }
 
-      const signInRes = await signInWithEmail(payload.email, payload.password);
-      if (!signInRes.ok || !signInRes.user) {
-        return {
-          ok: false,
-          error: translateSignInError(signInRes.error),
-        };
-      }
+        const signInRes = await signInWithEmail(payload.email, payload.password);
+        if (!signInRes.ok || !signInRes.user) {
+          return {
+            ok: false,
+            error: translateSignInError(signInRes.error),
+          };
+        }
 
-      const summary = toAuthUserSummary(signInRes.user);
-      setAuthUser(summary);
-      authUserRef.current = summary;
-      await persistSnapshot(latestStateRef.current, true);
-      return { ok: true };
+        const summary = toAuthUserSummary(signInRes.user);
+        await hydrateUserSave(signInRes.user.id);
+        lastAutosavedTickRef.current = -1;
+        authUserRef.current = summary;
+        setAuthUser(summary);
+
+        return { ok: true };
+      } finally {
+        isHydratingAuthRef.current = false;
+      }
     },
-    [persistSnapshot],
+    [hydrateUserSave],
   );
 
   const handleSignOut = useCallback(async () => {
-    await signOutUser();
-    setAuthUser(null);
+    // Pause and lock immediately before async sign-out
     authUserRef.current = null;
+    setAuthUser(null);
     setSyncStatus('local');
     setLastCloudSaveAt(null);
-  }, []);
+    setFocusTarget(null);
+    applyHydratedState(createInitialState());
+    lastAutosavedTickRef.current = -1;
+    await signOutUser();
+  }, [applyHydratedState]);
 
   const handleManualSave = useCallback(async () => {
-    await persistSnapshot(latestStateRef.current, true);
+    await persistSnapshot(latestStateRef.current);
   }, [persistSnapshot]);
+
+  if (isLoadingAuth || !authUser) {
+    return (
+      <AuthGate
+        isLoadingAuth={isLoadingAuth}
+        cloudConfigured={cloudConfigured}
+        onSignIn={handleSignIn}
+        onRegister={handleRegister}
+      />
+    );
+  }
 
   return (
     <main
@@ -439,7 +554,6 @@ export function App() {
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
         nodeInspectNonce={nodeInspectNonce}
-        cloudConfigured={cloudConfigured}
         authUser={authUser}
         syncStatus={syncStatus}
         lastCloudSaveAt={lastCloudSaveAt}
@@ -448,8 +562,6 @@ export function App() {
         onFocusChange={setFocusTarget}
         onDispatch={handleDispatch}
         onReset={handleReset}
-        onSignIn={handleSignIn}
-        onRegister={handleRegister}
         onSignOut={handleSignOut}
         onManualSave={handleManualSave}
       />
