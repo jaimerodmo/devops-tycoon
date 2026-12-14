@@ -444,23 +444,11 @@ export function RackFrontView({
     }
 
     if (torPending) {
-      return (
-        <div className="rfv-bay rfv-bay-1u rfv-bay-pending">
-          <div className="rfv-pending-body">
-            <span className="rfv-pending-icon" aria-hidden="true">
-              📦
-            </span>
-            <span className="rfv-pending-label">
-              {HARDWARE_BY_ID[torPending.hardwareId].id === 'hw_switch_gigabit'
-                ? 'Switch ToR GbE'
-                : 'Switch ToR FE'}
-            </span>
-            <span className="rfv-chip rfv-chip-pending">
-              {torPending.remainingTicks}t
-            </span>
-          </div>
-        </div>
-      );
+      const torLabel =
+        HARDWARE_BY_ID[torPending.hardwareId].id === 'hw_switch_gigabit'
+          ? 'Switch ToR GbE'
+          : 'Switch ToR FE';
+      return renderPendingBay(torPending, 1, torLabel, torPending.id);
     }
 
     const torPickerOpen = openPickerKey === 'tor';
@@ -551,30 +539,96 @@ export function RackFrontView({
     );
   };
 
+  const renderPendingBay = (
+    delivery: PendingDelivery,
+    spanU: number,
+    label: string,
+    key: string,
+  ) => {
+    const is2u = spanU >= 2;
+    const isAtDoor = delivery.status === 'DELIVERED_AT_DOOR';
+    const isInstalling = delivery.status === 'INSTALLING';
+    const engineerBusy =
+      gameState.engineer.activeTask !== null ||
+      gameState.engineer.lockoutRemainingTicks > 0;
+    const installPct = isInstalling
+      ? Math.max(
+          8,
+          Math.min(
+            100,
+            Math.round(
+              ((delivery.totalInstallTicks - delivery.remainingInstallTicks) /
+                Math.max(1, delivery.totalInstallTicks)) *
+                100,
+            ),
+          ),
+        )
+      : 0;
+
+    return (
+      <div
+        key={key}
+        className={`rfv-bay ${is2u ? 'rfv-bay-2u' : 'rfv-bay-1u'} rfv-bay-pending ${
+          isAtDoor
+            ? 'rfv-bay-pending-door'
+            : isInstalling
+              ? 'rfv-bay-pending-installing'
+              : ''
+        }`}
+      >
+        <div className="rfv-pending-body">
+          <span className="rfv-pending-icon" aria-hidden="true">
+            {isInstalling ? '🔧' : '📦'}
+          </span>
+          <div className="rfv-pending-info">
+            <span className="rfv-pending-label">{label}</span>
+            {isInstalling ? (
+              <div className="rfv-pending-progress-wrap">
+                <div className="rfv-pending-progress-track" aria-hidden="true">
+                  <div
+                    className="rfv-pending-progress-fill"
+                    style={{ width: `${installPct}%` }}
+                  />
+                </div>
+                <span className="rfv-chip rfv-chip-installing">
+                  Instalando · {delivery.remainingInstallTicks}t
+                </span>
+              </div>
+            ) : !isAtDoor ? (
+              <span className="rfv-chip rfv-chip-pending">
+                En reparto... {delivery.remainingTicks}t
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {isAtDoor ? (
+          <button
+            type="button"
+            className="rfv-door-install-btn"
+            disabled={engineerBusy}
+            aria-label={`Enviar DevOps a instalar ${label}`}
+            onClick={() => {
+              setConfirmDeleteId(null);
+              onDispatch({
+                type: 'START_INSTALL_DELIVERY',
+                deliveryId: delivery.id,
+              });
+            }}
+          >
+            {engineerBusy ? 'DevOps ocupado' : 'Listo en puerta 🔧'}
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderPayloadBay = (bay: PayloadBayItem) => {
     if (bay.kind === 'pending') {
       const spec = HARDWARE_BY_ID[bay.delivery.hardwareId];
-      const is2u = bay.spanU >= 2;
-      return (
-        <div
-          key={bay.key}
-          className={`rfv-bay ${is2u ? 'rfv-bay-2u' : 'rfv-bay-1u'} rfv-bay-pending`}
-        >
-          <div className="rfv-pending-body">
-            <span className="rfv-pending-icon" aria-hidden="true">
-              📦
-            </span>
-            <span className="rfv-pending-label">
-              {spec.category === 'power'
-                ? 'SAI 2U en ruta'
-                : `Srv ${spec.rackUnits}U en ruta`}
-            </span>
-            <span className="rfv-chip rfv-chip-pending">
-              {bay.delivery.remainingTicks}t
-            </span>
-          </div>
-        </div>
-      );
+      const label =
+        spec.category === 'power' ? 'SAI 2U' : `Srv ${spec.rackUnits}U`;
+      return renderPendingBay(bay.delivery, bay.spanU, label, bay.key);
     }
 
     if (bay.kind === 'empty') {

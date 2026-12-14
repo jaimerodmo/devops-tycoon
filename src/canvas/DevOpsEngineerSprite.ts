@@ -14,6 +14,17 @@ export type EngineerFxKind = 'dust' | 'spark' | 'steam' | 'code' | 'success';
 
 type FacialExpression = 'neutral' | 'focused' | 'happy' | 'stressed' | 'lockout';
 
+export type DeliveryInstallStage = 'idle' | 'to_door' | 'carrying' | 'installing';
+
+export interface DeliveryInstallDirective {
+  readonly deliveryId: string;
+  readonly pickupStandTile: GridPoint;
+  readonly pickupFaceTile: GridPoint;
+  readonly destStandTile: GridPoint;
+  readonly destFaceTile: GridPoint;
+  readonly speedMultiplier: number;
+}
+
 export interface IsoEngineerUpdateParams {
   readonly dt: number;
   readonly engineer: EngineerState;
@@ -21,10 +32,15 @@ export interface IsoEngineerUpdateParams {
   readonly taskStandTile: GridPoint | null;
   readonly taskFaceTile: GridPoint | null;
   readonly taskTool: EngineerTool | null;
+  readonly deliveryInstall?: DeliveryInstallDirective | null;
   readonly patrolTiles: readonly GridPoint[];
   readonly isPaused: boolean;
   readonly onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void;
   readonly onRepairComplete: (targetTile: GridPoint) => void;
+  readonly onDeliveryStageChange?: (
+    deliveryId: string,
+    stage: 'picked_up' | 'placed_at_dest',
+  ) => void;
 }
 
 const WALK_TILES_PER_SEC = 1.65;
@@ -100,6 +116,7 @@ export class DevOpsEngineerSprite {
   private readonly laptopCodeBars: Graphics[] = [];
   private readonly wrenchProp = new Container();
   private readonly coffeeProp = new Container();
+  private readonly carriedBoxProp = new Container();
 
   // Compact celebration check icon above character on task completion
   private readonly successBadge = new Container();
@@ -138,6 +155,14 @@ export class DevOpsEngineerSprite {
     arrived: boolean;
   } | null = null;
 
+  // Multi-stage hardware delivery carry & install animation state
+  private deliveryState: {
+    readonly deliveryId: string;
+    stage: 'to_door' | 'picking_up' | 'carrying' | 'installing';
+    pickupTimer: number;
+    destFaceTile: GridPoint;
+  } | null = null;
+
   // Engine task completion tracking
   private lastEngineTaskFaceTile: GridPoint | null = null;
   private wasRunningEngineTask = false;
@@ -169,6 +194,7 @@ export class DevOpsEngineerSprite {
     this.buildTorso();
     this.buildHead();
     this.buildLaptopProp();
+    this.buildCarriedBoxProp();
     this.buildSuccessBadge();
 
     // Assemble rig in strict back-to-front painter order
@@ -179,6 +205,7 @@ export class DevOpsEngineerSprite {
       this.frontLegPivot,
       this.headGroup,
       this.laptopProp,
+      this.carriedBoxProp,
       this.frontArmPivot,
     );
   }
@@ -877,6 +904,53 @@ export class DevOpsEngineerSprite {
     this.laptopProp.visible = false;
   }
 
+  private buildCarriedBoxProp(): void {
+    const boxG = new Graphics();
+    // Chunky cardboard hardware parcel held with both arms in front of chest
+    boxG
+      .roundRect(7, -34, 18.5, 15.5, 2.6)
+      .fill({ color: PALETTE.parcelLeft })
+      .stroke({ color: PALETTE.outline, width: 2.2 });
+    // Bright lit top lid
+    boxG
+      .poly([7, -34, 12.5, -38.5, 30, -38.5, 25.5, -34])
+      .fill({ color: PALETTE.parcelTop })
+      .stroke({ color: PALETTE.outline, width: 2 });
+    // Shaded right side
+    boxG
+      .poly([25.5, -34, 30, -38.5, 30, -23.5, 25.5, -18.5])
+      .fill({ color: PALETTE.parcelRight })
+      .stroke({ color: PALETTE.outline, width: 2 });
+    // Tape stripe + cyan hardware shipping tag
+    boxG
+      .rect(14.2, -34, 4.2, 15.5)
+      .fill({ color: PALETTE.parcelTape, alpha: 0.92 });
+    boxG
+      .roundRect(9.2, -26.5, 6.4, 4.2, 1)
+      .fill({ color: PALETTE.sneakerSole })
+      .stroke({ color: PALETTE.outline, width: 1.1 });
+    boxG.rect(10.2, -25.1, 4.4, 1.4).fill({ color: PALETTE.compute });
+    this.carriedBoxProp.addChild(boxG);
+    this.carriedBoxProp.visible = false;
+  }
+
+  public getDeliveryInstallStatus(): {
+    readonly deliveryId: string | null;
+    readonly stage: DeliveryInstallStage;
+  } {
+    if (!this.deliveryState) {
+      return { deliveryId: null, stage: 'idle' };
+    }
+    const stage: DeliveryInstallStage =
+      this.deliveryState.stage === 'picking_up'
+        ? 'to_door'
+        : this.deliveryState.stage;
+    return {
+      deliveryId: this.deliveryState.deliveryId,
+      stage,
+    };
+  }
+
   private buildSuccessBadge(): void {
     const g = new Graphics();
     // Soft glowing green outer halo
@@ -1024,10 +1098,12 @@ export class DevOpsEngineerSprite {
       taskStandTile,
       taskFaceTile,
       taskTool,
+      deliveryInstall = null,
       patrolTiles,
       isPaused,
       onEmitFx,
       onRepairComplete,
+      onDeliveryStageChange,
     } = params;
 
     const animDt = isPaused ? dt * 0.25 : dt;
@@ -1045,12 +1121,13 @@ export class DevOpsEngineerSprite {
     // Trigger celebration jump + green checkmark when an engine task completes!
     if (this.wasRunningEngineTask && engineer.activeTask === null) {
       this.wasRunningEngineTask = false;
-      if (this.lastEngineTaskFaceTile !== null) {
-        this.triggerCelebration(
-          this.lastEngineTaskFaceTile,
-          onEmitFx,
-          onRepairComplete,
-        );
+      const doneTile =
+        this.deliveryState?.destFaceTile ?? this.lastEngineTaskFaceTile;
+      this.deliveryState = null;
+      this.activePath = [];
+      this.pathGoalKey = '';
+      if (doneTile !== null) {
+        this.triggerCelebration(doneTile, onEmitFx, onRepairComplete);
         this.lastEngineTaskFaceTile = null;
       }
     }
@@ -1059,6 +1136,7 @@ export class DevOpsEngineerSprite {
     this.wrenchProp.visible = false;
     this.laptopProp.visible = false;
     this.coffeeProp.visible = false;
+    this.carriedBoxProp.visible = false;
     this.sweatProp.visible = isStressed;
     this.dizzyStars.visible = isLockedOut;
     this.successBadge.visible = false;
@@ -1076,6 +1154,7 @@ export class DevOpsEngineerSprite {
     // 1. Priority 1: Burnout lockout
     if (isLockedOut) {
       this.tapCommand = null;
+      this.deliveryState = null;
       this.activePath = [];
       this.celebrationTimer = 0;
       this.applyLockoutPose(animDt);
@@ -1083,7 +1162,115 @@ export class DevOpsEngineerSprite {
       return;
     }
 
-    // 2. Priority 2: Engine active task (install / repair / clean logs / reboot / firewall / coffee)
+    // 2a. Priority 2a: Delivery installation choreography
+    // (walk to door -> pick up box with both arms -> carry across grid -> drop & wrench install)
+    if (engineer.activeTask !== null && deliveryInstall !== null) {
+      this.tapCommand = null;
+      this.celebrationTimer = 0;
+      this.wasRunningEngineTask = true;
+      this.lastEngineTaskFaceTile = deliveryInstall.destFaceTile;
+
+      if (
+        this.deliveryState === null ||
+        this.deliveryState.deliveryId !== deliveryInstall.deliveryId
+      ) {
+        this.deliveryState = {
+          deliveryId: deliveryInstall.deliveryId,
+          stage: 'to_door',
+          pickupTimer: 0,
+          destFaceTile: deliveryInstall.destFaceTile,
+        };
+        this.pathGoalKey = '';
+        this.activePath = [];
+      } else {
+        this.deliveryState.destFaceTile = deliveryInstall.destFaceTile;
+      }
+
+      const dState = this.deliveryState;
+      const speedBoost =
+        deliveryInstall.speedMultiplier >= 4
+          ? 2.25
+          : deliveryInstall.speedMultiplier >= 2
+            ? 1.45
+            : 1.05;
+      const moveDt = isPaused ? 0 : dt;
+
+      if (dState.stage === 'to_door') {
+        this.setPathTo(deliveryInstall.pickupStandTile, blockedTiles);
+        const reachedDoor = this.stepAlongPath(
+          SPRINT_TILES_PER_SEC * speedBoost,
+          moveDt,
+          true,
+          isStressed,
+          onEmitFx,
+          false,
+        );
+        if (reachedDoor) {
+          dState.stage = 'picking_up';
+          dState.pickupTimer = 0;
+          this.activePath = [];
+          this.pathGoalKey = '';
+        }
+      } else if (dState.stage === 'picking_up') {
+        this.faceTowardsTile(deliveryInstall.pickupFaceTile);
+        dState.pickupTimer += moveDt * speedBoost;
+        const bend = Math.sin(Math.min(1, dState.pickupTimer / 0.14) * Math.PI);
+        this.rig.scale.set(this.facing, 1);
+        this.rig.position.y = bend * 3.5;
+        this.rig.rotation = bend * 0.14;
+        this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
+        this.backArmPivot.position.y = BACK_ARM_BASE_Y;
+        this.frontArmPivot.rotation = -0.65;
+        this.frontForearmPivot.rotation = -0.35;
+        this.backArmPivot.rotation = -0.75;
+        this.backForearmPivot.rotation = -0.35;
+        this.setHeadphonesMode(true);
+        this.applyExpression(isStressed ? 'stressed' : 'focused', 0.6, 0.5, 0.3);
+
+        if (dState.pickupTimer >= 0.14) {
+          dState.stage = 'carrying';
+          this.pathGoalKey = '';
+          this.activePath = [];
+          onDeliveryStageChange?.(dState.deliveryId, 'picked_up');
+        }
+      } else if (dState.stage === 'carrying') {
+        this.setPathTo(deliveryInstall.destStandTile, blockedTiles);
+        const reachedDest = this.stepAlongPath(
+          SPRINT_TILES_PER_SEC * 0.92 * speedBoost,
+          moveDt,
+          true,
+          isStressed,
+          onEmitFx,
+          true,
+        );
+        if (reachedDest) {
+          dState.stage = 'installing';
+          this.activePath = [];
+          this.pathGoalKey = '';
+          onDeliveryStageChange?.(dState.deliveryId, 'placed_at_dest');
+        }
+      } else {
+        // Installing at destination: wrench animation with sparks until installTicks finishes!
+        this.faceTowardsTile(deliveryInstall.destFaceTile);
+        this.applyWorkingPose(
+          'wrench',
+          deliveryInstall.destFaceTile,
+          isStressed,
+          animDt,
+          onEmitFx,
+        );
+      }
+
+      this.syncScreenTransform();
+      return;
+    }
+
+    // Clear stale delivery state if no delivery task is active
+    if (this.deliveryState !== null) {
+      this.deliveryState = null;
+    }
+
+    // 2b. Priority 2b: Engine active task (repair / clean logs / reboot / firewall / coffee)
     if (engineer.activeTask !== null && taskTool !== null && taskStandTile) {
       this.tapCommand = null;
       this.celebrationTimer = 0;
@@ -1097,6 +1284,7 @@ export class DevOpsEngineerSprite {
         true,
         isStressed,
         onEmitFx,
+        false,
       );
 
       if (arrived) {
@@ -1120,6 +1308,7 @@ export class DevOpsEngineerSprite {
           true,
           isStressed,
           onEmitFx,
+          false,
         );
         if (reached) {
           cmd.arrived = true;
@@ -1169,6 +1358,7 @@ export class DevOpsEngineerSprite {
         false,
         isStressed,
         onEmitFx,
+        false,
       );
       if (arrived) {
         this.patrolPauseRemaining -= dt;
@@ -1205,8 +1395,14 @@ export class DevOpsEngineerSprite {
     isSprinting: boolean,
     isStressed: boolean,
     onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void,
+    carryingBox = false,
   ): boolean {
-    if (this.activePath.length === 0) return true;
+    if (this.activePath.length === 0) {
+      if (carryingBox) {
+        this.carriedBoxProp.visible = true;
+      }
+      return true;
+    }
 
     const next = this.activePath[0];
     const dgx = next.gx - this.gx;
@@ -1217,11 +1413,26 @@ export class DevOpsEngineerSprite {
       this.gx = next.gx;
       this.gy = next.gy;
       this.activePath.shift();
+      if (carryingBox) {
+        this.carriedBoxProp.visible = true;
+      }
       return this.activePath.length === 0;
     }
 
     if (dt <= 0) {
-      this.applyIdlePose(false, isStressed, 0, onEmitFx);
+      if (carryingBox) {
+        this.carriedBoxProp.visible = true;
+        this.rig.scale.set(this.facing, 1);
+        this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
+        this.backArmPivot.position.y = BACK_ARM_BASE_Y;
+        this.frontArmPivot.rotation = -0.68;
+        this.frontForearmPivot.rotation = -0.78;
+        this.backArmPivot.rotation = -0.82;
+        this.backForearmPivot.rotation = -0.74;
+        this.carriedBoxProp.position.y = 0;
+      } else {
+        this.applyIdlePose(false, isStressed, 0, onEmitFx);
+      }
       return false;
     }
 
@@ -1250,11 +1461,11 @@ export class DevOpsEngineerSprite {
     const stretchY = 1 - (1 - bounce) * (0.04 + sprintBlend * 0.04);
 
     this.rig.scale.set(this.facing * squashX, stretchY);
-    this.rig.rotation = 0.04 + sprintBlend * 0.11;
-    this.rig.position.y = -bounce * (2.4 + sprintBlend * 3.4);
+    this.rig.rotation = carryingBox ? 0.03 : 0.04 + sprintBlend * 0.11;
+    this.rig.position.y = -bounce * (carryingBox ? 2.6 : 2.4 + sprintBlend * 3.4);
 
     // Articulated leg hip + knee cycle (negative rotation swings limb forward in +x)
-    const legAmp = 0.42 + sprintBlend * 0.44;
+    const legAmp = carryingBox ? 0.58 : 0.42 + sprintBlend * 0.44;
     this.frontLegPivot.rotation = -swing * legAmp;
     this.backLegPivot.rotation = swing * legAmp;
 
@@ -1264,29 +1475,42 @@ export class DevOpsEngineerSprite {
     this.frontShinPivot.rotation = frontKneeLift * (0.45 + sprintBlend * 0.45);
     this.backShinPivot.rotation = backKneeLift * (0.45 + sprintBlend * 0.45);
 
-    // Counter-swinging arms with natural elbow bend
-    const armAmp = 0.36 + sprintBlend * 0.48;
     this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
     this.backArmPivot.position.y = BACK_ARM_BASE_Y;
-    this.frontArmPivot.rotation = swing * armAmp;
-    this.backArmPivot.rotation = -swing * armAmp;
-    this.frontForearmPivot.rotation =
-      -0.28 - Math.max(0, -swing) * 0.38 - sprintBlend * 0.42;
-    this.backForearmPivot.rotation =
-      -0.28 - Math.max(0, swing) * 0.38 - sprintBlend * 0.42;
+
+    if (carryingBox) {
+      // Both arms bent forward firmly cradling the hardware delivery box
+      this.carriedBoxProp.visible = true;
+      this.carriedBoxProp.position.y = -bounce * 1.4;
+      this.frontArmPivot.rotation = -0.68 + bounce * 0.04;
+      this.frontForearmPivot.rotation = -0.78;
+      this.backArmPivot.rotation = -0.82 + bounce * 0.04;
+      this.backForearmPivot.rotation = -0.74;
+    } else {
+      // Counter-swinging arms with natural elbow bend
+      const armAmp = 0.36 + sprintBlend * 0.48;
+      this.frontArmPivot.rotation = swing * armAmp;
+      this.backArmPivot.rotation = -swing * armAmp;
+      this.frontForearmPivot.rotation =
+        -0.28 - Math.max(0, -swing) * 0.38 - sprintBlend * 0.42;
+      this.backForearmPivot.rotation =
+        -0.28 - Math.max(0, swing) * 0.38 - sprintBlend * 0.42;
+    }
 
     // Stabilized head counter-lean & lively bounce
     this.torsoGroup.position.y = TORSO_BASE_Y;
     this.torsoGroup.rotation = swingCos * 0.03;
-    this.headGroup.rotation = -sprintBlend * 0.09 + swingCos * 0.025;
+    this.headGroup.rotation = carryingBox
+      ? -0.05 + swingCos * 0.02
+      : -sprintBlend * 0.09 + swingCos * 0.025;
     this.headGroup.position.y = HEAD_BASE_Y - bounce * 1.1;
 
-    // Wear headphones while actively patrolling/sprinting
+    // Wear headphones while actively patrolling/sprinting/carrying
     this.setHeadphonesMode(true);
     this.applyExpression(
-      isStressed ? 'stressed' : isSprinting ? 'focused' : 'neutral',
+      isStressed ? 'stressed' : isSprinting || carryingBox ? 'focused' : 'neutral',
       0.7,
-      0,
+      carryingBox ? 0.25 : 0,
       0.3,
     );
 
@@ -1294,7 +1518,7 @@ export class DevOpsEngineerSprite {
     this.updateBadgePendulum(-0.18 - sprintBlend * 0.25 + swing * 0.24, dt);
     this.shadow.scale.set(1 - bounce * 0.17, 1 - bounce * 0.12);
 
-    if (isSprinting && this.dustCooldown <= 0) {
+    if (isSprinting && !carryingBox && this.dustCooldown <= 0) {
       this.dustCooldown = 0.15;
       const worldPos = isoToScreen(this.gx, this.gy);
       onEmitFx('dust', worldPos.x - this.facing * 9, worldPos.y - 1);

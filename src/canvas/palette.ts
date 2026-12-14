@@ -106,6 +106,19 @@ export const PALETTE = {
   coffeeCup: 0xf8fafc,
   coffeeShade: 0xcbd5e1,
   coffeeLiquid: 0x451a03,
+
+  // Delivery courier uniform & cap (high-contrast warm amber/orange + navy)
+  courierVest: 0xf97316,
+  courierVestLight: 0xfb923c,
+  courierVestShade: 0xc2410c,
+  courierStripe: 0xfef08a,
+  courierCap: 0xea580c,
+  courierCapBrim: 0x9a3412,
+  courierShirt: 0x1e293b,
+  parcelTop: 0xfcd34d,
+  parcelLeft: 0xd97706,
+  parcelRight: 0xb45309,
+  parcelTape: 0xfef3c7,
 } as const;
 
 export const STROKE_CHUNKY = 2.5;

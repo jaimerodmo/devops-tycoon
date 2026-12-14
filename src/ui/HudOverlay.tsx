@@ -248,6 +248,73 @@ export function HudOverlay({
 
   const recentLogs = gameState.logs.slice(-14).reverse();
 
+  const doorDeliveries = gameState.pendingDeliveries.filter(
+    (d) => d.status === 'DELIVERED_AT_DOOR',
+  );
+  const engineerBusy =
+    gameState.engineer.activeTask !== null ||
+    gameState.engineer.lockoutRemainingTicks > 0;
+  const engineerBusyLabel =
+    gameState.engineer.lockoutRemainingTicks > 0
+      ? `Burnout (${gameState.engineer.lockoutRemainingTicks}t)`
+      : 'DevOps ocupado';
+
+  const getDeliveryDestinationLabel = (
+    delivery: GameState['pendingDeliveries'][number],
+  ): string => {
+    if (delivery.targetRackId !== null) {
+      const idx = gameState.racks.findIndex((r) => r.id === delivery.targetRackId);
+      return idx >= 0 ? `Rack R${idx + 1}` : 'Armario 5U';
+    }
+    const spec = HARDWARE_BY_ID[delivery.hardwareId];
+    if (spec.mountType === 'wall') return 'Pared A/C';
+    if (spec.mountType === 'power_zone') return 'Zona Energía';
+    if (spec.category === 'network') return 'Entrada Edge';
+    return 'Suelo CPD';
+  };
+
+  const renderItemPendingBadges = (hardwareId: string) => {
+    const itemDeliveries = gameState.pendingDeliveries.filter(
+      (d) => d.hardwareId === hardwareId,
+    );
+    if (itemDeliveries.length === 0) return null;
+    const readyAtDoor = itemDeliveries.find(
+      (d) => d.status === 'DELIVERED_AT_DOOR',
+    );
+    const installing = itemDeliveries.find((d) => d.status === 'INSTALLING');
+    const inTransit = itemDeliveries.filter((d) => d.status === 'IN_TRANSIT');
+
+    return (
+      <div className="hud-badge-row">
+        {inTransit.map((d) => (
+          <span key={d.id} className="hud-badge hud-badge-u">
+            📦 En reparto... {d.remainingTicks}t
+          </span>
+        ))}
+        {installing ? (
+          <span className="hud-badge hud-badge-installing">
+            🔧 Instalando... {installing.remainingInstallTicks}t
+          </span>
+        ) : null}
+        {readyAtDoor ? (
+          <button
+            type="button"
+            className="hud-btn hud-btn-door"
+            disabled={engineerBusy}
+            onClick={() =>
+              onDispatch({
+                type: 'START_INSTALL_DELIVERY',
+                deliveryId: readyAtDoor.id,
+              })
+            }
+          >
+            {engineerBusy ? engineerBusyLabel : 'Listo en puerta 🔧'}
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <div className="hud-root" aria-label="HUD de telemetría y controles">
       <div>
@@ -442,6 +509,33 @@ export function HudOverlay({
               }
             >
               Resolver
+            </button>
+          </div>
+        ) : null}
+
+        {gameState.status !== 'game_over' && doorDeliveries.length > 0 ? (
+          <div className="hud-door-alert" role="status" aria-live="polite">
+            <span className="hud-door-alert-text">
+              <span aria-hidden="true">📦</span>
+              <span>
+                {doorDeliveries.length === 1
+                  ? `1 caja en puerta (${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name})`
+                  : `${doorDeliveries.length} cajas esperando en puerta`}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="hud-btn hud-btn-door"
+              disabled={engineerBusy}
+              aria-label={`Enviar DevOps a instalar ${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name}`}
+              onClick={() =>
+                onDispatch({
+                  type: 'START_INSTALL_DELIVERY',
+                  deliveryId: doorDeliveries[0].id,
+                })
+              }
+            >
+              {engineerBusy ? engineerBusyLabel : 'Instalar 🔧'}
             </button>
           </div>
         ) : null}
@@ -682,6 +776,72 @@ export function HudOverlay({
 
             {openTab === 'shop' ? (
               <div className="hud-list">
+                {gameState.pendingDeliveries.length > 0 ? (
+                  <>
+                    <h3 className="hud-section-title">
+                      Pedidos y Puerta ({gameState.pendingDeliveries.length})
+                    </h3>
+                    {gameState.pendingDeliveries.map((del) => {
+                      const delSpec = HARDWARE_BY_ID[del.hardwareId];
+                      const isAtDoor = del.status === 'DELIVERED_AT_DOOR';
+                      const isInstalling = del.status === 'INSTALLING';
+                      return (
+                        <div
+                          key={del.id}
+                          className={`hud-card hud-card-delivery ${
+                            isAtDoor
+                              ? 'hud-card-delivery-door'
+                              : isInstalling
+                                ? 'hud-card-delivery-installing'
+                                : ''
+                          }`}
+                        >
+                          <div className="hud-card-meta">
+                            <span className="hud-card-title">
+                              {isInstalling ? '🔧' : '📦'} {delSpec.name}
+                            </span>
+                            <div className="hud-badge-row">
+                              <span className="hud-badge hud-badge-u">
+                                Hueco: {getDeliveryDestinationLabel(del)}
+                              </span>
+                              {isInstalling ? (
+                                <span className="hud-badge hud-badge-installing">
+                                  Instalando... {del.remainingInstallTicks}t
+                                </span>
+                              ) : isAtDoor ? (
+                                <span className="hud-badge hud-badge-door">
+                                  En puerta CPD
+                                </span>
+                              ) : (
+                                <span className="hud-badge">
+                                  En reparto... {del.remainingTicks}t
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {isAtDoor ? (
+                            <button
+                              type="button"
+                              className="hud-btn hud-btn-door"
+                              disabled={engineerBusy}
+                              onClick={() =>
+                                onDispatch({
+                                  type: 'START_INSTALL_DELIVERY',
+                                  deliveryId: del.id,
+                                })
+                              }
+                            >
+                              {engineerBusy
+                                ? engineerBusyLabel
+                                : 'Listo en puerta 🔧'}
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </>
+                ) : null}
+
                 <h3 className="hud-section-title">
                   Armarios (5U · 1U ToR + 4U Equipos)
                 </h3>
@@ -791,6 +951,7 @@ export function HudOverlay({
                             Sin bahía ToR libre: compra un Armario 5U
                           </span>
                         ) : null}
+                        {renderItemPendingBadges(item.id)}
                       </div>
                       {!isUnlocked ? (
                         <button
@@ -886,6 +1047,7 @@ export function HudOverlay({
                             2U
                           </span>
                         ) : null}
+                        {renderItemPendingBadges(item.id)}
                       </div>
                       {!isUnlocked ? (
                         <button
@@ -1026,6 +1188,7 @@ export function HudOverlay({
                             Sin 2U libres en bahías inf.: compra Armario 5U
                           </span>
                         ) : null}
+                        {renderItemPendingBadges(item.id)}
                       </div>
                       <button
                         type="button"
@@ -1087,6 +1250,7 @@ export function HudOverlay({
                             Límite de unidades murales alcanzado
                           </span>
                         ) : null}
+                        {renderItemPendingBadges(item.id)}
                       </div>
                       <button
                         type="button"

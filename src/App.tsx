@@ -291,6 +291,12 @@ export function App() {
     );
   }, []);
 
+  const handleStartInstallDelivery = useCallback((deliveryId: string) => {
+    setGameState((prev) =>
+      applyAction(prev, { type: 'START_INSTALL_DELIVERY', deliveryId }),
+    );
+  }, []);
+
   const handleCanvasSelectRack = useCallback((rackId: string | null) => {
     setSelectedRackId(rackId);
     if (rackId !== null) {
@@ -426,6 +432,7 @@ export function App() {
         onSelectHardware={handleCanvasSelectHardware}
         onSelectRack={handleCanvasSelectRack}
         onSmartMaintain={handleSmartMaintain}
+        onStartInstallDelivery={handleStartInstallDelivery}
       />
       <HudOverlay
         gameState={gameState}
