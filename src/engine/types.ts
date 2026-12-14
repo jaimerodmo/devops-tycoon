@@ -341,9 +341,16 @@ export interface ActionResult {
 }
 
 /**
+ * Current schema version for serialized GameState snapshots.
+ * Increment whenever breaking/additive save structure changes require migration defaults.
+ */
+export const CURRENT_SAVE_VERSION = 1;
+
+/**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
  */
 export interface GameState {
+  readonly saveVersion: number;
   readonly tick: number;
   readonly currentEra: EraId;
   readonly status: GameStatus;

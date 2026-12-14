@@ -1,0 +1,1085 @@
+import {
+  BURNOUT_CONFIG,
+  HARDWARE_BY_ID,
+  INCIDENTS_BY_ID,
+  RACK_CABINETS_BY_ID,
+  SLA_CONFIG,
+  TECH_BY_ID,
+  THERMAL_CONFIG,
+} from '../data/index.ts';
+import type {
+  BurnoutStateId,
+  EraId,
+  HardwareId,
+  IncidentId,
+  RackCabinetId,
+  SlaTierId,
+  TechId,
+  ThermalStateId,
+} from '../data/index.ts';
+import {
+  computeRoomResourceUsage,
+  getBurnoutBand,
+  getDerivedModifiers,
+  getThermalBand,
+  syncRacksUsage,
+} from './modifiers.ts';
+import { createInitialState } from './simulation.ts';
+import { CURRENT_SAVE_VERSION } from './types.ts';
+import type {
+  ActionResult,
+  ActiveIncident,
+  ActiveResearch,
+  EconomyState,
+  EngineerState,
+  EngineerTask,
+  EngineerTaskKind,
+  Era2ProgressState,
+  FeedbackTone,
+  GameAction,
+  GameOverReason,
+  GameState,
+  GameStatus,
+  HardwareInstance,
+  HardwareStatus,
+  LogEntry,
+  LogLevel,
+  MaintenanceFeedback,
+  PendingDelivery,
+  RackCabinetInstance,
+  RoomState,
+  SimulationSpeed,
+  SlaState,
+  TrafficBottleneck,
+  TrafficMetrics,
+  TrafficState,
+} from './types.ts';
+
+const VALID_ERAS = new Set<EraId>([1, 2, 3, 4]);
+const VALID_GAME_STATUSES = new Set<GameStatus>([
+  'running',
+  'paused',
+  'game_over',
+  'era_2_unlocked',
+]);
+const VALID_SPEEDS = new Set<SimulationSpeed>([0, 1, 2, 4]);
+const VALID_HARDWARE_STATUSES = new Set<HardwareStatus>([
+  'AWAITING_INSTALL',
+  'INSTALLING',
+  'ONLINE',
+  'DEGRADED',
+  'THERMAL_THROTTLED',
+  'THERMAL_SHUTDOWN',
+  'DISK_FULL',
+  'OFFLINE_BROKEN',
+  'NETWORK_ISOLATED',
+  'HUNG',
+  'REBOOTING',
+  'OFFLINE_MANUAL',
+]);
+const VALID_ENGINEER_TASK_KINDS = new Set<EngineerTaskKind>([
+  'install_hardware',
+  'resolve_incident',
+  'clean_logs',
+  'reboot_server',
+  'enable_rate_limit',
+  'micro_break',
+]);
+const VALID_BURNOUT_STATES = new Set<BurnoutStateId>([
+  'fresh',
+  'fatigued',
+  'critical',
+  'lockout',
+]);
+const VALID_THERMAL_STATES = new Set<ThermalStateId>([
+  'optimal',
+  'warm',
+  'throttling',
+  'shutdown',
+]);
+const VALID_SLA_TIERS = new Set<SlaTierId>([
+  'excellent',
+  'met',
+  'minor_breach',
+  'critical_breach',
+]);
+const VALID_TRAFFIC_BOTTLENECKS = new Set<TrafficBottleneck>([
+  'none',
+  'edge',
+  'compute',
+]);
+const VALID_LOG_LEVELS = new Set<LogLevel>(['INFO', 'WARN', 'ERR', 'ECON']);
+const VALID_FEEDBACK_TONES = new Set<FeedbackTone>([
+  'success',
+  'info',
+  'cooling',
+  'warning',
+]);
+const VALID_FEEDBACK_TARGETS = new Set<'hardware' | 'desk' | 'room'>([
+  'hardware',
+  'desk',
+  'room',
+]);
+const VALID_ACTION_TYPES = new Set<GameAction['type']>([
+  'BUY_RACK_CABINET',
+  'BUY_POWER_ZONE_UPGRADE',
+  'BUY_HARDWARE',
+  'BUY_SERVER',
+  'INSTALL_HARDWARE',
+  'SELL_HARDWARE',
+  'TOGGLE_HARDWARE_POWER',
+  'RESOLVE_INCIDENT',
+  'REBOOT_SERVER',
+  'CLEAN_LOGS',
+  'MAINTAIN_HARDWARE',
+  'DESK_QUICK_REST',
+  'SMART_MAINTAIN',
+  'TAKE_MICRO_BREAK',
+  'START_RESEARCH',
+  'ENABLE_RATE_LIMIT',
+  'SET_SPEED',
+  'PAUSE',
+  'RESUME',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readFiniteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function readNonNegNumber(value: unknown, fallback: number): number {
+  const num = readFiniteNumber(value, fallback);
+  return num >= 0 ? num : fallback;
+}
+
+function readClampedNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const num = readFiniteNumber(value, fallback);
+  return Math.max(min, Math.min(max, num));
+}
+
+function readNonNegInt(value: unknown, fallback: number): number {
+  const num = readFiniteNumber(value, fallback);
+  if (num < 0) return fallback;
+  return Math.floor(num);
+}
+
+function readPositiveInt(value: unknown, fallback: number): number {
+  const num = readFiniteNumber(value, fallback);
+  if (num < 1) return fallback;
+  return Math.floor(num);
+}
+
+function readBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function readString(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.length > 0 ? value : fallback;
+}
+
+function readNullableString(
+  value: unknown,
+  fallback: string | null,
+): string | null {
+  if (value === null) return null;
+  if (typeof value === 'string' && value.length > 0) return value;
+  return fallback;
+}
+
+function readNullableNonNegInt(
+  value: unknown,
+  fallback: number | null,
+): number | null {
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return Math.floor(value);
+  }
+  return fallback;
+}
+
+function readNullableFiniteNumber(
+  value: unknown,
+  fallback: number | null,
+): number | null {
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  return fallback;
+}
+
+function isHardwareId(value: unknown): value is HardwareId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(HARDWARE_BY_ID, value)
+  );
+}
+
+function isRackCabinetId(value: unknown): value is RackCabinetId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(RACK_CABINETS_BY_ID, value)
+  );
+}
+
+function isIncidentId(value: unknown): value is IncidentId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(INCIDENTS_BY_ID, value)
+  );
+}
+
+function isTechId(value: unknown): value is TechId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(TECH_BY_ID, value)
+  );
+}
+
+function deserializeRacks(
+  raw: unknown,
+  defaults: readonly RackCabinetInstance[],
+): readonly RackCabinetInstance[] {
+  if (!Array.isArray(raw)) {
+    return defaults;
+  }
+
+  const sanitized: RackCabinetInstance[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    if (!isRackCabinetId(entry.cabinetId)) continue;
+    const spec = RACK_CABINETS_BY_ID[entry.cabinetId];
+    const id = readString(entry.id, `rack_${i + 1}`);
+    const totalU = readPositiveInt(entry.totalU, spec.capacityU);
+    const torCapacityU = readNonNegInt(entry.torCapacityU, spec.torSlotU);
+    const payloadCapacityU = readNonNegInt(
+      entry.payloadCapacityU,
+      spec.payloadCapacityU,
+    );
+
+    sanitized.push({
+      id,
+      cabinetId: entry.cabinetId,
+      name: readString(
+        entry.name,
+        `Rack-${String(i + 1).padStart(2, '0')} (${spec.capacityU}U)`,
+      ),
+      totalU,
+      usedU: readNonNegInt(entry.usedU, 0),
+      freeU: readNonNegInt(entry.freeU, totalU),
+      torCapacityU,
+      torUsedU: readNonNegInt(entry.torUsedU, 0),
+      torFreeU: readNonNegInt(entry.torFreeU, torCapacityU),
+      torSwitchId: readNullableString(entry.torSwitchId, null),
+      hasOperationalTor: readBoolean(entry.hasOperationalTor, false),
+      payloadCapacityU,
+      payloadUsedU: readNonNegInt(entry.payloadUsedU, 0),
+      payloadFreeU: readNonNegInt(entry.payloadFreeU, payloadCapacityU),
+      installedHardwareIds: Array.isArray(entry.installedHardwareIds)
+        ? entry.installedHardwareIds.filter(
+            (hwId): hwId is string => typeof hwId === 'string' && hwId.length > 0,
+          )
+        : [],
+      purchasedAtTick: readNonNegInt(entry.purchasedAtTick, 0),
+    });
+  }
+
+  if (raw.length > 0 && sanitized.length === 0) {
+    return defaults;
+  }
+
+  return sanitized;
+}
+
+function deserializeHardware(
+  raw: unknown,
+  defaults: readonly HardwareInstance[],
+): readonly HardwareInstance[] {
+  if (!Array.isArray(raw)) {
+    return defaults;
+  }
+
+  const sanitized: HardwareInstance[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    if (!isHardwareId(entry.hardwareId)) continue;
+
+    const spec = HARDWARE_BY_ID[entry.hardwareId];
+    const status =
+      typeof entry.status === 'string' &&
+      VALID_HARDWARE_STATUSES.has(entry.status as HardwareStatus)
+        ? (entry.status as HardwareStatus)
+        : 'ONLINE';
+    const isCompute = spec.specs.kind === 'compute';
+    const defaultDiskRatio = isCompute ? spec.specs.baseDiskUsedRatio : 0;
+    const defaultDiskGb = isCompute ? spec.specs.diskGb * defaultDiskRatio : 0;
+
+    sanitized.push({
+      id: readString(entry.id, `hw_${i + 1}`),
+      hardwareId: entry.hardwareId,
+      category: spec.category,
+      rackId: readNullableString(entry.rackId, null),
+      hostname: readString(entry.hostname, `${entry.hardwareId}-${i + 1}`),
+      status,
+      purchasedAtTick: readNonNegInt(entry.purchasedAtTick, 0),
+      installedAtTick: readNullableNonNegInt(
+        entry.installedAtTick,
+        status === 'AWAITING_INSTALL' || status === 'INSTALLING' ? null : 0,
+      ),
+      uptimeTicks: readNonNegInt(entry.uptimeTicks, 0),
+      diskUsedGb: readNonNegNumber(entry.diskUsedGb, defaultDiskGb),
+      diskUsedRatio: readClampedNumber(
+        entry.diskUsedRatio,
+        defaultDiskRatio,
+        0,
+        1,
+      ),
+      ramUsedRatio: readClampedNumber(entry.ramUsedRatio, 0, 0, 1),
+      memoryLeakRatio: readClampedNumber(entry.memoryLeakRatio, 0, 0, 1),
+      cpuLoadRatio: readClampedNumber(entry.cpuLoadRatio, 0, 0, 1),
+      effectiveRps: readNonNegNumber(entry.effectiveRps, 0),
+      servedRps: readNonNegNumber(entry.servedRps, 0),
+      dropped503Rps: readNonNegNumber(entry.dropped503Rps, 0),
+      rebootRemainingTicks: readNonNegInt(entry.rebootRemainingTicks, 0),
+      diskWarningLogged: readBoolean(entry.diskWarningLogged, false),
+      ramWarningLogged: readBoolean(entry.ramWarningLogged, false),
+      maintenanceCooldownRemaining: readNonNegInt(
+        entry.maintenanceCooldownRemaining,
+        0,
+      ),
+      maintenanceBoostRemainingTicks: readNonNegInt(
+        entry.maintenanceBoostRemainingTicks,
+        0,
+      ),
+    });
+  }
+
+  if (raw.length > 0 && sanitized.length === 0) {
+    return defaults;
+  }
+
+  return sanitized;
+}
+
+function deserializePendingDeliveries(raw: unknown): readonly PendingDelivery[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const sanitized: PendingDelivery[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    if (!isHardwareId(entry.hardwareId)) continue;
+    const spec = HARDWARE_BY_ID[entry.hardwareId];
+
+    sanitized.push({
+      id: readString(entry.id, `deliv_${i + 1}`),
+      hardwareId: entry.hardwareId,
+      targetRackId: readNullableString(entry.targetRackId, null),
+      orderedAtTick: readNonNegInt(entry.orderedAtTick, 0),
+      totalDeliveryTicks: readPositiveInt(
+        entry.totalDeliveryTicks,
+        Math.max(1, spec.deliveryTicks),
+      ),
+      remainingTicks: readNonNegInt(entry.remainingTicks, spec.deliveryTicks),
+    });
+  }
+  return sanitized;
+}
+
+function deserializeActiveIncidents(raw: unknown): readonly ActiveIncident[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const sanitized: ActiveIncident[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    if (!isIncidentId(entry.incidentId)) continue;
+
+    sanitized.push({
+      id: readString(entry.id, `inc_${i + 1}`),
+      incidentId: entry.incidentId,
+      targetHardwareId: readNullableString(entry.targetHardwareId, null),
+      startedAtTick: readNonNegInt(entry.startedAtTick, 0),
+      remainingTicks: readNullableNonNegInt(entry.remainingTicks, null),
+      trafficMultiplier: readNullableFiniteNumber(entry.trafficMultiplier, null),
+      availabilitySum: readNonNegNumber(entry.availabilitySum, 0),
+      availabilitySamples: readNonNegInt(entry.availabilitySamples, 0),
+      watchdogTriggered: readBoolean(entry.watchdogTriggered, false),
+    });
+  }
+  return sanitized;
+}
+
+function deserializeIncidentCooldowns(
+  raw: unknown,
+  defaults: Readonly<Record<IncidentId, number>>,
+): Readonly<Record<IncidentId, number>> {
+  const src = isRecord(raw) ? raw : {};
+  const result = { ...defaults };
+  for (const incidentId of Object.keys(defaults) as IncidentId[]) {
+    result[incidentId] = readNonNegInt(src[incidentId], defaults[incidentId]);
+  }
+  return result;
+}
+
+function deserializeEngineerTask(raw: unknown): EngineerTask | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.kind !== 'string' ||
+    !VALID_ENGINEER_TASK_KINDS.has(raw.kind as EngineerTaskKind)
+  ) {
+    return null;
+  }
+
+  const baseDurationTicks = readPositiveInt(raw.baseDurationTicks, 1);
+  const totalTicks = readPositiveInt(raw.totalTicks, baseDurationTicks);
+  const remainingTicks = readNonNegInt(raw.remainingTicks, totalTicks);
+
+  return {
+    kind: raw.kind as EngineerTaskKind,
+    label: readString(raw.label, raw.kind),
+    targetHardwareId: readNullableString(raw.targetHardwareId, null),
+    targetIncidentId: readNullableString(raw.targetIncidentId, null),
+    startedAtTick: readNonNegInt(raw.startedAtTick, 0),
+    baseDurationTicks,
+    totalTicks,
+    remainingTicks,
+    hasRetried: readBoolean(raw.hasRetried, false),
+  };
+}
+
+function deserializeEngineer(
+  raw: unknown,
+  defaults: EngineerState,
+): EngineerState {
+  const src = isRecord(raw) ? raw : {};
+  const burnout = readClampedNumber(
+    src.burnout,
+    defaults.burnout,
+    BURNOUT_CONFIG.minBurnout,
+    BURNOUT_CONFIG.maxBurnout,
+  );
+  const lockoutRemainingTicks = readNonNegInt(
+    src.lockoutRemainingTicks,
+    defaults.lockoutRemainingTicks,
+  );
+  const derivedStateId = getBurnoutBand(burnout, lockoutRemainingTicks).id;
+  const stateId =
+    typeof src.stateId === 'string' &&
+    VALID_BURNOUT_STATES.has(src.stateId as BurnoutStateId)
+      ? (src.stateId as BurnoutStateId)
+      : derivedStateId;
+
+  return {
+    burnout,
+    stateId,
+    lastManualActionTick: readNullableNonNegInt(
+      src.lastManualActionTick,
+      defaults.lastManualActionTick,
+    ),
+    lockoutRemainingTicks,
+    microBreakCooldownRemaining: readNonNegInt(
+      src.microBreakCooldownRemaining,
+      defaults.microBreakCooldownRemaining,
+    ),
+    deskRestCooldownRemaining: readNonNegInt(
+      src.deskRestCooldownRemaining,
+      defaults.deskRestCooldownRemaining,
+    ),
+    activeTask: deserializeEngineerTask(src.activeTask),
+  };
+}
+
+function deserializeActiveResearch(raw: unknown): ActiveResearch | null {
+  if (!isRecord(raw)) return null;
+  if (!isTechId(raw.techId)) return null;
+  const node = TECH_BY_ID[raw.techId];
+  const totalTicks = readPositiveInt(raw.totalTicks, node.researchTicks);
+  return {
+    techId: raw.techId,
+    startedAtTick: readNonNegInt(raw.startedAtTick, 0),
+    totalTicks,
+    remainingTicks: readNonNegInt(raw.remainingTicks, totalTicks),
+  };
+}
+
+function deserializeRoom(
+  raw: unknown,
+  defaults: RoomState,
+  computedUsage: ReturnType<typeof computeRoomResourceUsage>,
+  derivedMaxPowerWatts: number,
+  derivedPowerZoneUnlocked: boolean,
+): RoomState {
+  const src = isRecord(raw) ? raw : {};
+  const temperatureC = Math.max(
+    THERMAL_CONFIG.ambientTempC,
+    readFiniteNumber(src.temperatureC, defaults.temperatureC),
+  );
+  const thermalShutdownActive = readBoolean(
+    src.thermalShutdownActive,
+    defaults.thermalShutdownActive,
+  );
+  const derivedThermalState = getThermalBand(
+    temperatureC,
+    thermalShutdownActive,
+  ).id;
+  const thermalState =
+    typeof src.thermalState === 'string' &&
+    VALID_THERMAL_STATES.has(src.thermalState as ThermalStateId)
+      ? (src.thermalState as ThermalStateId)
+      : derivedThermalState;
+  const currentPowerWatts = readNonNegNumber(
+    src.currentPowerWatts,
+    computedUsage.currentPowerWatts,
+  );
+
+  return {
+    maxRackUnits: readNonNegInt(src.maxRackUnits, computedUsage.maxRackUnits),
+    usedRackUnits: readNonNegInt(
+      src.usedRackUnits,
+      computedUsage.usedRackUnits,
+    ),
+    pendingRackUnits: readNonNegInt(
+      src.pendingRackUnits,
+      computedUsage.pendingRackUnits,
+    ),
+    maxPowerWatts: readPositiveInt(src.maxPowerWatts, derivedMaxPowerWatts),
+    currentPowerWatts,
+    totalPowerWatts: readNonNegNumber(src.totalPowerWatts, currentPowerWatts),
+    pendingPowerWatts: readNonNegNumber(
+      src.pendingPowerWatts,
+      computedUsage.pendingPowerWatts,
+    ),
+    powerLoadRatio: readNonNegNumber(
+      src.powerLoadRatio,
+      computedUsage.powerLoadRatio,
+    ),
+    powerOverloadActive: readBoolean(
+      src.powerOverloadActive,
+      computedUsage.powerOverloadActive,
+    ),
+    powerZoneUnlocked: readBoolean(
+      src.powerZoneUnlocked,
+      derivedPowerZoneUnlocked,
+    ),
+    temperatureC,
+    thermalState,
+    thermalShutdownActive,
+    heatOutputUnits: readNonNegNumber(
+      src.heatOutputUnits,
+      defaults.heatOutputUnits,
+    ),
+    coolingCapacityUnits: readNonNegNumber(
+      src.coolingCapacityUnits,
+      defaults.coolingCapacityUnits,
+    ),
+    emergencyVentRemainingTicks: readNonNegInt(
+      src.emergencyVentRemainingTicks,
+      defaults.emergencyVentRemainingTicks,
+    ),
+    tempWarningLogged: readBoolean(
+      src.tempWarningLogged,
+      defaults.tempWarningLogged,
+    ),
+  };
+}
+
+function deserializeTraffic(
+  raw: unknown,
+  defaults: TrafficState,
+): TrafficState {
+  const src = isRecord(raw) ? raw : {};
+  return {
+    baseRps: readNonNegNumber(src.baseRps, defaults.baseRps),
+    slaTrafficMultiplier: readClampedNumber(
+      src.slaTrafficMultiplier,
+      defaults.slaTrafficMultiplier,
+      SLA_CONFIG.minTrafficMultiplier,
+      SLA_CONFIG.maxTrafficMultiplier,
+    ),
+    incomingRps: readNonNegNumber(src.incomingRps, defaults.incomingRps),
+    perimeterCapacityRps: readNonNegNumber(
+      src.perimeterCapacityRps,
+      defaults.perimeterCapacityRps,
+    ),
+    switchCapacityRps: readNonNegNumber(
+      src.switchCapacityRps,
+      defaults.switchCapacityRps,
+    ),
+    routedRps: readNonNegNumber(src.routedRps, defaults.routedRps),
+    networkDroppedRps: readNonNegNumber(
+      src.networkDroppedRps,
+      defaults.networkDroppedRps,
+    ),
+    effectiveComputeRps: readNonNegNumber(
+      src.effectiveComputeRps,
+      defaults.effectiveComputeRps,
+    ),
+    servedRps: readNonNegNumber(src.servedRps, defaults.servedRps),
+    droppedRps: readNonNegNumber(src.droppedRps, defaults.droppedRps),
+    tickAvailability: readClampedNumber(
+      src.tickAvailability,
+      defaults.tickAvailability,
+      0,
+      1,
+    ),
+    rateLimitRemainingTicks: readNonNegInt(
+      src.rateLimitRemainingTicks,
+      defaults.rateLimitRemainingTicks,
+    ),
+    rateLimitUsedInCycle: readBoolean(
+      src.rateLimitUsedInCycle,
+      defaults.rateLimitUsedInCycle,
+    ),
+  };
+}
+
+function deserializeTrafficMetrics(
+  raw: unknown,
+  traffic: TrafficState,
+  defaults: TrafficMetrics,
+): TrafficMetrics {
+  const src = isRecord(raw) ? raw : {};
+  const bottleneck =
+    typeof src.bottleneck === 'string' &&
+    VALID_TRAFFIC_BOTTLENECKS.has(src.bottleneck as TrafficBottleneck)
+      ? (src.bottleneck as TrafficBottleneck)
+      : defaults.bottleneck;
+
+  return {
+    baseDemandRps: readNonNegNumber(src.baseDemandRps, traffic.baseRps),
+    reputationMultiplier: readNonNegNumber(
+      src.reputationMultiplier,
+      defaults.reputationMultiplier,
+    ),
+    incomingDemandRps: readNonNegNumber(
+      src.incomingDemandRps,
+      traffic.incomingRps,
+    ),
+    totalEdgeCapacityRps: readNonNegNumber(
+      src.totalEdgeCapacityRps,
+      traffic.perimeterCapacityRps,
+    ),
+    trafficEnteringCpdRps: readNonNegNumber(
+      src.trafficEnteringCpdRps,
+      traffic.routedRps,
+    ),
+    totalComputeCapacityRps: readNonNegNumber(
+      src.totalComputeCapacityRps,
+      traffic.effectiveComputeRps,
+    ),
+    servedRps: readNonNegNumber(src.servedRps, traffic.servedRps),
+    droppedRps: readNonNegNumber(src.droppedRps, traffic.droppedRps),
+    bottleneck,
+  };
+}
+
+function deserializeEconomy(
+  raw: unknown,
+  defaults: EconomyState,
+  computedEnergyCostPerTick: number,
+): EconomyState {
+  const src = isRecord(raw) ? raw : {};
+  const lastTickElectricity = readNonNegNumber(
+    src.lastTickElectricity,
+    defaults.lastTickElectricity,
+  );
+  return {
+    lastTickRevenue: readFiniteNumber(
+      src.lastTickRevenue,
+      defaults.lastTickRevenue,
+    ),
+    lastTickMaintenance: readNonNegNumber(
+      src.lastTickMaintenance,
+      defaults.lastTickMaintenance,
+    ),
+    lastTickElectricity,
+    energyCostPerTick: readNonNegNumber(
+      src.energyCostPerTick,
+      lastTickElectricity > 0 ? lastTickElectricity : computedEnergyCostPerTick,
+    ),
+    lastTickOpex: readNonNegNumber(src.lastTickOpex, defaults.lastTickOpex),
+    lastTickNetIncome: readFiniteNumber(
+      src.lastTickNetIncome,
+      defaults.lastTickNetIncome,
+    ),
+    cycleRevenue: readFiniteNumber(src.cycleRevenue, defaults.cycleRevenue),
+    billingCycleCount: readNonNegInt(
+      src.billingCycleCount,
+      defaults.billingCycleCount,
+    ),
+    overdraftTicks: readNonNegInt(src.overdraftTicks, defaults.overdraftTicks),
+    totalRevenueEarned: readFiniteNumber(
+      src.totalRevenueEarned,
+      defaults.totalRevenueEarned,
+    ),
+    totalOpexSpent: readNonNegNumber(
+      src.totalOpexSpent,
+      defaults.totalOpexSpent,
+    ),
+    totalCapexSpent: readNonNegNumber(
+      src.totalCapexSpent,
+      defaults.totalCapexSpent,
+    ),
+  };
+}
+
+function deserializeSla(raw: unknown, defaults: SlaState): SlaState {
+  const src = isRecord(raw) ? raw : {};
+  const lastCycleTier =
+    src.lastCycleTier === null
+      ? null
+      : typeof src.lastCycleTier === 'string' &&
+          VALID_SLA_TIERS.has(src.lastCycleTier as SlaTierId)
+        ? (src.lastCycleTier as SlaTierId)
+        : defaults.lastCycleTier;
+
+  const availabilityHistory = Array.isArray(src.availabilityHistory)
+    ? src.availabilityHistory
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+        .map((v) => Math.max(0, Math.min(1, v)))
+    : defaults.availabilityHistory;
+
+  return {
+    rollingSla: readClampedNumber(src.rollingSla, defaults.rollingSla, 0, 1),
+    globalUptime: readClampedNumber(
+      src.globalUptime,
+      defaults.globalUptime,
+      0,
+      1,
+    ),
+    reputation: readClampedNumber(
+      src.reputation,
+      defaults.reputation,
+      SLA_CONFIG.minReputation,
+      SLA_CONFIG.maxReputation,
+    ),
+    trafficMultiplier: readClampedNumber(
+      src.trafficMultiplier,
+      defaults.trafficMultiplier,
+      SLA_CONFIG.minTrafficMultiplier,
+      SLA_CONFIG.maxTrafficMultiplier,
+    ),
+    lastCycleTier,
+    availabilityHistory,
+    totalAvailabilitySum: readNonNegNumber(
+      src.totalAvailabilitySum,
+      defaults.totalAvailabilitySum,
+    ),
+    totalTicksSimulated: readNonNegInt(
+      src.totalTicksSimulated,
+      defaults.totalTicksSimulated,
+    ),
+  };
+}
+
+function deserializeEra2Progress(
+  raw: unknown,
+  defaults: Era2ProgressState,
+): Era2ProgressState {
+  const src = isRecord(raw) ? raw : {};
+  const servedRpsHistory = Array.isArray(src.servedRpsHistory)
+    ? src.servedRpsHistory
+        .filter(
+          (v): v is number =>
+            typeof v === 'number' && Number.isFinite(v) && v >= 0,
+        )
+    : defaults.servedRpsHistory;
+
+  return {
+    rollingServedRps: readNonNegNumber(
+      src.rollingServedRps,
+      defaults.rollingServedRps,
+    ),
+    servedRpsHistory,
+    sustainedRpsTicks: readNonNegInt(
+      src.sustainedRpsTicks,
+      defaults.sustainedRpsTicks,
+    ),
+    sustainedRpsMet: readBoolean(src.sustainedRpsMet, defaults.sustainedRpsMet),
+    slaMet: readBoolean(src.slaMet, defaults.slaMet),
+    reputationMet: readBoolean(src.reputationMet, defaults.reputationMet),
+    budgetMet: readBoolean(src.budgetMet, defaults.budgetMet),
+    capstonePrereqsMet: readBoolean(
+      src.capstonePrereqsMet,
+      defaults.capstonePrereqsMet,
+    ),
+    capstoneCompleted: readBoolean(
+      src.capstoneCompleted,
+      defaults.capstoneCompleted,
+    ),
+  };
+}
+
+function deserializeLogs(
+  raw: unknown,
+  defaults: readonly LogEntry[],
+  maxLogEntries: number,
+): readonly LogEntry[] {
+  if (!Array.isArray(raw)) {
+    return defaults;
+  }
+
+  const sanitized: LogEntry[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    const level =
+      typeof entry.level === 'string' &&
+      VALID_LOG_LEVELS.has(entry.level as LogLevel)
+        ? (entry.level as LogLevel)
+        : 'INFO';
+    const message = readString(entry.message, '');
+    if (message.length === 0) continue;
+
+    sanitized.push({
+      id: readPositiveInt(entry.id, i + 1),
+      tick: readNonNegInt(entry.tick, 0),
+      level,
+      source: readString(entry.source, 'system'),
+      message,
+    });
+  }
+
+  if (sanitized.length > maxLogEntries) {
+    return sanitized.slice(sanitized.length - maxLogEntries);
+  }
+  return sanitized;
+}
+
+function deserializeFeedback(raw: unknown): readonly MaintenanceFeedback[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const sanitized: MaintenanceFeedback[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    const targetKind =
+      typeof entry.targetKind === 'string' &&
+      VALID_FEEDBACK_TARGETS.has(entry.targetKind as 'hardware' | 'desk' | 'room')
+        ? (entry.targetKind as 'hardware' | 'desk' | 'room')
+        : 'room';
+    const tone =
+      typeof entry.tone === 'string' &&
+      VALID_FEEDBACK_TONES.has(entry.tone as FeedbackTone)
+        ? (entry.tone as FeedbackTone)
+        : 'info';
+    const text = readString(entry.text, '');
+    if (text.length === 0) continue;
+
+    sanitized.push({
+      id: readPositiveInt(entry.id, i + 1),
+      tick: readNonNegInt(entry.tick, 0),
+      targetKind,
+      targetHardwareId: readNullableString(entry.targetHardwareId, null),
+      text,
+      tone,
+    });
+  }
+  return sanitized;
+}
+
+function deserializeLastActionResult(raw: unknown): ActionResult | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.actionType !== 'string' ||
+    !VALID_ACTION_TYPES.has(raw.actionType as GameAction['type'])
+  ) {
+    return null;
+  }
+
+  const base: ActionResult = {
+    accepted: readBoolean(raw.accepted, false),
+    actionType: raw.actionType as GameAction['type'],
+    tick: readNonNegInt(raw.tick, 0),
+    ...(typeof raw.reason === 'string' ? { reason: raw.reason } : {}),
+  };
+  return base;
+}
+
+/**
+ * Serializes a GameState into a stable, versioned JSON string.
+ * Pure TypeScript — zero browser or persistence SDK dependencies.
+ */
+export function serializeGameState(state: GameState): string {
+  return JSON.stringify({
+    ...state,
+    saveVersion: CURRENT_SAVE_VERSION,
+  });
+}
+
+/**
+ * Safely validates and hydrates a serialized GameState (JSON string or parsed object).
+ * Applies safe defaults from createInitialState() for any missing, legacy, or corrupted fields
+ * so future schema additions never trigger a runtime crash or blank screen.
+ */
+export function deserializeGameState(raw: unknown): GameState {
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      return createInitialState();
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return createInitialState();
+    }
+  }
+
+  if (!isRecord(parsed)) {
+    return createInitialState();
+  }
+
+  const defaults = createInitialState();
+
+  const tick = readNonNegInt(parsed.tick, defaults.tick);
+  const currentEra =
+    typeof parsed.currentEra === 'number' &&
+    VALID_ERAS.has(parsed.currentEra as EraId)
+      ? (parsed.currentEra as EraId)
+      : defaults.currentEra;
+  const status =
+    typeof parsed.status === 'string' &&
+    VALID_GAME_STATUSES.has(parsed.status as GameStatus)
+      ? (parsed.status as GameStatus)
+      : defaults.status;
+  const gameOverReason: GameOverReason | null =
+    parsed.gameOverReason === 'bankruptcy' ? 'bankruptcy' : null;
+  const speed =
+    typeof parsed.speed === 'number' &&
+    VALID_SPEEDS.has(parsed.speed as SimulationSpeed)
+      ? (parsed.speed as SimulationSpeed)
+      : defaults.speed;
+  const money = readFiniteNumber(parsed.money, defaults.money);
+  const rngState = readFiniteNumber(parsed.rngState, defaults.rngState) | 0;
+  const maxLogEntries = readPositiveInt(
+    parsed.maxLogEntries,
+    defaults.maxLogEntries,
+  );
+  const nextEntitySeq = readPositiveInt(
+    parsed.nextEntitySeq,
+    defaults.nextEntitySeq,
+  );
+  const nextLogId = readPositiveInt(parsed.nextLogId, defaults.nextLogId);
+  const nextFeedbackId = readPositiveInt(
+    parsed.nextFeedbackId,
+    defaults.nextFeedbackId,
+  );
+
+  const rawRacks = deserializeRacks(parsed.racks, defaults.racks);
+  const hardware = deserializeHardware(parsed.hardware, defaults.hardware);
+  const pendingDeliveries = deserializePendingDeliveries(
+    parsed.pendingDeliveries,
+  );
+  const activeIncidents = deserializeActiveIncidents(parsed.activeIncidents);
+  const incidentCooldowns = deserializeIncidentCooldowns(
+    parsed.incidentCooldowns,
+    defaults.incidentCooldowns,
+  );
+
+  const rawResearch = isRecord(parsed.research) ? parsed.research : {};
+  const completedTechIds: TechId[] = Array.isArray(rawResearch.completedTechIds)
+    ? Array.from(
+        new Set(rawResearch.completedTechIds.filter((t): t is TechId => isTechId(t))),
+      )
+    : [...defaults.research.completedTechIds];
+  const activeResearch = deserializeActiveResearch(rawResearch.activeResearch);
+
+  const racks = syncRacksUsage(rawRacks, hardware, pendingDeliveries);
+  const modifiers = getDerivedModifiers(completedTechIds);
+  const computedUsage = computeRoomResourceUsage(
+    hardware,
+    pendingDeliveries,
+    modifiers,
+    activeIncidents,
+    racks,
+  );
+
+  const engineer = deserializeEngineer(parsed.engineer, defaults.engineer);
+  const room = deserializeRoom(
+    parsed.room,
+    defaults.room,
+    computedUsage,
+    modifiers.maxPowerWatts,
+    modifiers.powerZoneUnlocked,
+  );
+  const traffic = deserializeTraffic(parsed.traffic, defaults.traffic);
+  const trafficMetrics = deserializeTrafficMetrics(
+    parsed.trafficMetrics,
+    traffic,
+    defaults.trafficMetrics,
+  );
+  const economy = deserializeEconomy(
+    parsed.economy,
+    defaults.economy,
+    computedUsage.energyCostPerTick,
+  );
+  const sla = deserializeSla(parsed.sla, defaults.sla);
+  const era2Progress = deserializeEra2Progress(
+    parsed.era2Progress,
+    defaults.era2Progress,
+  );
+  const logs = deserializeLogs(parsed.logs, defaults.logs, maxLogEntries);
+  const recentFeedback = deserializeFeedback(parsed.recentFeedback);
+  const lastActionResult = deserializeLastActionResult(parsed.lastActionResult);
+
+  return {
+    saveVersion: CURRENT_SAVE_VERSION,
+    tick,
+    currentEra,
+    status,
+    gameOverReason,
+    speed,
+    money,
+    totalPowerWatts: readNonNegNumber(
+      parsed.totalPowerWatts,
+      room.currentPowerWatts,
+    ),
+    maxPowerWatts: readPositiveInt(parsed.maxPowerWatts, room.maxPowerWatts),
+    energyCostPerTick: readNonNegNumber(
+      parsed.energyCostPerTick,
+      economy.energyCostPerTick,
+    ),
+    rngState,
+    nextEntitySeq,
+    nextLogId,
+    maxLogEntries,
+    nextFeedbackId,
+    racks,
+    hardware,
+    pendingDeliveries,
+    activeIncidents,
+    incidentCooldowns,
+    engineer,
+    room,
+    traffic,
+    trafficMetrics,
+    economy,
+    sla,
+    research: {
+      completedTechIds,
+      activeResearch,
+    },
+    era2Progress,
+    logs,
+    recentFeedback,
+    lastActionResult,
+  };
+}

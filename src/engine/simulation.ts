@@ -37,6 +37,7 @@ import {
   distributeEdgeTraffic,
   simulateTrafficAndComputeStep,
 } from './traffic.ts';
+import { CURRENT_SAVE_VERSION } from './types.ts';
 import type {
   EngineInitConfig,
   Era2ProgressState,
@@ -255,6 +256,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
   );
 
   return {
+    saveVersion: CURRENT_SAVE_VERSION,
     tick: 0,
     currentEra: 1,
     status: 'running',
@@ -804,6 +806,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
 
   return {
     ...state,
+    saveVersion: CURRENT_SAVE_VERSION,
     tick: nextTick,
     currentEra,
     status,
