@@ -23,16 +23,26 @@ import type {
 
 export interface ThermalStepResult {
   readonly room: RoomState;
+  readonly hardware: readonly HardwareInstance[];
   readonly thermalBand: ThermalBand;
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
 }
 
 /**
+ * Computes effective filter efficiency multiplier in [minFilterCoolingEfficiency, 1.0]
+ * from a cooling unit's filterHealth (0..100).
+ */
+export function computeCoolingFilterEfficiency(filterHealth: number): number {
+  const clampedHealth = Math.max(0, Math.min(100, filterHealth));
+  const minEff = THERMAL_CONFIG.minFilterCoolingEfficiency;
+  return minEff + (1 - minEff) * (clampedHealth / 100);
+}
+
+/**
  * Executes Step 3: deterministic room thermodynamics (Newton's law ambient equilibrium),
- * active A/C and emergency ventilation cooling, and thermal shutdown hysteresis.
- * Compute heat scales directly with live consumed Watts so energy-efficient 2U servers
- * generate less heat per RPS than 1U servers.
+ * IT-watt-coupled heat generation (compute, ToR, Edge, UPS, cabinets + Eco Mode),
+ * Cold Aisle Containment (+35%), A/C filter wear & Turbo Mode, and thermal shutdown hysteresis.
  */
 export function simulateThermalStep(params: {
   readonly tick: number;
@@ -41,6 +51,7 @@ export function simulateThermalStep(params: {
   readonly hardware: readonly HardwareInstance[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly modifiers: DerivedModifiers;
+  readonly hasColdAisleContainment?: boolean;
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
   readonly maxLogEntries: number;
@@ -49,7 +60,6 @@ export function simulateThermalStep(params: {
     tick,
     room,
     racks = [],
-    hardware,
     activeIncidents,
     modifiers,
     maxLogEntries,
@@ -58,14 +68,27 @@ export function simulateThermalStep(params: {
   let logs = params.logs;
   let nextLogId = params.nextLogId;
 
+  const coldAisleActive = Boolean(
+    params.hasColdAisleContainment ||
+      room.hasColdAisleContainment ||
+      modifiers.coldAisleContainmentUnlocked,
+  );
+  const containmentMultiplier = coldAisleActive
+    ? THERMAL_CONFIG.coldAisleContainmentMultiplier
+    : 1.0;
+
   let heatOutputUnits = 0;
   let activeCoolingUnits = 0;
 
-  for (const rack of racks) {
-    heatOutputUnits += RACK_CABINETS_BY_ID[rack.cabinetId].heatOutputUnits;
+  if (!room.isBreakerTripped) {
+    for (const rack of racks) {
+      heatOutputUnits +=
+        RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts *
+        THERMAL_CONFIG.itWattsToHeatFactor;
+    }
   }
 
-  for (const unit of hardware) {
+  const nextHardware = params.hardware.map((unit) => {
     if (
       unit.status === 'AWAITING_INSTALL' ||
       unit.status === 'INSTALLING' ||
@@ -74,7 +97,7 @@ export function simulateThermalStep(params: {
       unit.status === 'REBOOTING' ||
       unit.status === 'POWER_OUTAGE'
     ) {
-      continue;
+      return unit;
     }
 
     const spec = HARDWARE_BY_ID[unit.hardwareId];
@@ -85,15 +108,56 @@ export function simulateThermalStep(params: {
           unit.maintenanceBoostRemainingTicks > 0
             ? 1 + MAINTENANCE_CONFIG.coolingBonusRatio
             : 1.0;
+        const turboMultiplier = unit.turboMode
+          ? THERMAL_CONFIG.acTurboCoolingMultiplier
+          : 1.0;
+        const filterFactor = computeCoolingFilterEfficiency(unit.filterHealth);
         activeCoolingUnits +=
           spec.coolingCapacityUnits *
           modifiers.coolingCapacityMultiplier *
+          containmentMultiplier *
+          filterFactor *
+          turboMultiplier *
           boostMultiplier;
+
+        const nextFilterHealth = Math.max(
+          0,
+          unit.filterHealth - THERMAL_CONFIG.filterDegradationPerTick,
+        );
+        if (nextFilterHealth !== unit.filterHealth) {
+          return {
+            ...unit,
+            filterHealth: nextFilterHealth,
+          };
+        }
       }
-      continue;
+      return unit;
+    }
+
+    if (room.isBreakerTripped) {
+      return unit;
     }
 
     if (spec.category === 'compute') {
+      const hostRack =
+        unit.rackId !== null
+          ? racks.find((r) => r.id === unit.rackId)
+          : undefined;
+      const ecoActive = room.ecoModeActive || (hostRack?.ecoModeActive ?? false);
+
+      if (unit.status === 'THERMAL_SHUTDOWN') {
+        // Standby residual heat during thermal shutdown so room cools smoothly across hysteresis band.
+        heatOutputUnits +=
+          spec.idlePowerDrawWatts * THERMAL_CONFIG.itWattsToHeatFactor;
+        return unit;
+      }
+
+      const liveWatts = getHardwarePowerWatts(
+        unit,
+        modifiers,
+        activeIncidents,
+        ecoActive,
+      );
       const unitIncidents = activeIncidents.filter(
         (inc) => inc.targetHardwareId === unit.id,
       );
@@ -105,36 +169,26 @@ export function simulateThermalStep(params: {
             INCIDENTS_BY_ID[inc.incidentId].effects.heatOutputMultiplier,
           );
         }
-        heatOutputUnits += spec.heatOutputUnits * incidentHeatMultiplier;
-      } else if (unit.status === 'THERMAL_SHUTDOWN') {
-        // Emergency thermal shutdown drops compute load to idle heat so room can cool down.
         heatOutputUnits +=
-          spec.heatOutputUnits * THERMAL_CONFIG.computeIdleHeatRatio;
+          liveWatts *
+          incidentHeatMultiplier *
+          THERMAL_CONFIG.itWattsToHeatFactor;
       } else {
-        // Link heat output directly to live consumed Watts relative to rated peak power
-        const hostRack =
-          unit.rackId !== null
-            ? racks.find((r) => r.id === unit.rackId)
-            : undefined;
-        const ecoActive = room.ecoModeActive || (hostRack?.ecoModeActive ?? false);
-        const liveWatts = getHardwarePowerWatts(
-          unit,
-          modifiers,
-          activeIncidents,
-          ecoActive,
-        );
-        const powerRatio =
-          spec.powerDrawWatts > 0
-            ? liveWatts / spec.powerDrawWatts
-            : THERMAL_CONFIG.computeIdleHeatRatio +
-              THERMAL_CONFIG.computeLoadHeatRatio * unit.cpuLoadRatio;
-        heatOutputUnits += spec.heatOutputUnits * powerRatio;
+        heatOutputUnits += liveWatts * THERMAL_CONFIG.itWattsToHeatFactor;
       }
-    } else if (!room.isBreakerTripped) {
-      // Non-compute active hardware (switch, UPS)
-      heatOutputUnits += spec.heatOutputUnits;
+    } else {
+      // Non-compute active IT hardware (ToR switches, Edge FW, Rack/Floor UPS)
+      const liveWatts = getHardwarePowerWatts(
+        unit,
+        modifiers,
+        activeIncidents,
+        false,
+      );
+      heatOutputUnits += liveWatts * THERMAL_CONFIG.itWattsToHeatFactor;
     }
-  }
+
+    return unit;
+  });
 
   // Emergency ventilation provides sustained extra cooling matching emergencyVentTempDropC equilibrium shift
   const ventActive = room.emergencyVentRemainingTicks > 0;
@@ -227,12 +281,14 @@ export function simulateThermalStep(params: {
       thermalShutdownActive: nextShutdownActive,
       heatOutputUnits,
       coolingCapacityUnits: totalCoolingUnits,
+      hasColdAisleContainment: coldAisleActive,
       emergencyVentRemainingTicks: Math.max(
         0,
         room.emergencyVentRemainingTicks - 1,
       ),
       tempWarningLogged,
     },
+    hardware: nextHardware,
     thermalBand,
     logs,
     nextLogId,

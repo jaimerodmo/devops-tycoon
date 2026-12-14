@@ -197,37 +197,41 @@ con $M_{\text{sla}}(0) = 1.00$ (`initialTrafficMultiplier`), suelo $M_{\text{sla
 
 ## 4. Termodinámica, Mantenimiento y Recursos de Servidor
 
-### 4.1 Modelo Térmico con Equilibrio de Newton (`THERMAL_CONFIG`)
+### 4.1 Modelo Térmico Acoplado a Vatios IT y Equilibrio de Newton (`THERMAL_CONFIG`)
 
-El calor total generado en la sala por tick es:
+El calor total generado en la sala por tick escala **directamente con los vatios IT activos** (servidores, switches ToR, Firewall Edge, SAIs y ventilación de armarios) mediante `itWattsToHeatFactor = 0.018` (`18.0 heatUnits / kW` IT):
 
-$$Q_{\text{gen}} = \sum_{i \in \text{compute}} H_i \cdot \bigl(0.40 + 0.60 \cdot \text{cpuLoad}_i\bigr) + \sum_{j \in \text{non-compute}} H_j$$
+$$Q_{\text{gen}} = P_{\text{IT, activo}}(t) \cdot 0.018$$
 
-donde $\text{cpuLoad}_i \in [0, 1]$ es el ratio `servedRps_i / effectiveRps_i` del servidor $i$ (si está en `OFFLINE_BROKEN`, aporta `0`; si está en `DISK_FULL` o `NETWORK_ISOLATED`, aporta calor idle `0.40 * H_i`; si está en `HUNG`, aporta `0.85 * H_i`).
+Al vincular el calor a los vatios reales consumidos, tanto la carga dinámica (`40%` en *Idle* → `100%` en pico) como el **Modo Eco (`-30% W`)** reducen proporcionalmente la generación térmica.
 
-Para evitar derivas lineales no físicas y hacer que todas las franjas térmicas del GDD sean regímenes de equilibrio alcanzables, la variación de temperatura incorpora disipación ambiental proporcional a $(T - T_{\text{amb}})$ según la ley de enfriamiento de Newton:
+Cada unidad de climatización $k$ aporta capacidad efectiva modulada por la tecnología global **Contención de Pasillo Frío** (`hasColdAisleContainment`, `+35%`), su salud de filtros (`filterHealth` $\in [0, 100\%]$ → eficiencia en $[50\%, 100\%]$) y el **Modo Turbo** (`TOGGLE_AC_TURBO`, `+40%` frío a cambio de `+60%` consumo eléctrico):
 
-$$\Delta T = \Bigl(Q_{\text{gen}} - Q_{\text{passive}} - Q_{\text{active}} - k_{\text{env}} \cdot (T_t - T_{\text{amb}})\Bigr) \cdot \alpha_{\text{inertia}}$$
+$$Q_{\text{cool}, k} = C_{\text{nom}, k} \cdot M_{\text{tech}} \cdot (1.35\text{ si Contención}) \cdot \Bigl(0.50 + 0.50 \cdot \frac{\text{filterHealth}_k}{100}\Bigr) \cdot (1.40\text{ si Turbo}) \cdot (1.35\text{ si Boost})$$
+
+$$\Delta T = \Bigl(Q_{\text{gen}} - Q_{\text{passive}} - \sum_k Q_{\text{cool}, k} - k_{\text{env}} \cdot (T_t - T_{\text{amb}})\Bigr) \cdot \alpha_{\text{inertia}}$$
 
 $$T_{t+1} = \max\Bigl(T_{\text{amb}},\; T_t + \Delta T\Bigr)$$
 
-con $T_{\text{amb}} = 22.0^\circ\text{C}$, $Q_{\text{passive}} = 4.5$, $k_{\text{env}} = 0.35\text{ heatUnits}/^\circ\text{C}$ y $\alpha_{\text{inertia}} = 0.08$ (constante de tiempo térmica $\tau = \frac{1}{k_{\text{env}} \cdot \alpha_{\text{inertia}}} \approx 35.7\text{ ticks}$, comparable a los `34 ticks` de entrega e instalación de un A/C).
+con $T_{\text{amb}} = 22.0^\circ\text{C}$, $Q_{\text{passive}} = 4.5$, $k_{\text{env}} = 0.25\text{ heatUnits}/^\circ\text{C}$ y $\alpha_{\text{inertia}} = 0.06$.
 
-La temperatura de equilibrio en estado estacionario es:
+#### Escalado Vertical de Climatización (2 huecos murales en sala)
 
-$$T_{\text{eq}} = T_{\text{amb}} + \frac{\max\bigl(0,\; Q_{\text{gen}} - Q_{\text{passive}} - Q_{\text{active}}\bigr)}{k_{\text{env}}}$$
+| Unidad (`HardwareId`) | Capacidad (`heatUnits`) | Escala vs Split | Consumo (`W`) | Ratio Eléctrico (`W/frío`) | Requisito I+D |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`hw_cooling_ac_basic`** (Split Básico) | `18.0` (`1,000 W` IT) | `1.0x` | `180 – 450 W` | `25.0 W/u` | Inicial |
+| **`hw_cooling_crac`** (Unidad CRAC Precisión) | `50.0` (`2,778 W` IT) | **`2.78x`** | `380 – 950 W` | **`19.0 W/u`** (`-24%`) | `tech_crac_precision_cooling` |
+| **`hw_cooling_chiller`** (Chiller Industrial) | `108.0` (`6,000 W` IT) | **`6.00x`** | `600 – 1,600 W` | **`14.8 W/u`** (`-41%`) | `tech_chiller_industrial_cooling` |
 
-#### Regímenes Térmicos por Configuración de Sala (a 100% carga)
+#### Regímenes Térmicos Calibrados (a 100% carga, filtros 100%)
 
-| Configuración Física | $Q_{\text{gen}}$ | Enfriamiento ($Q_{\text{passive}} + Q_{\text{active}}$) | $T_{\text{eq}}$ | Estado Resultante |
-| :--- | :---: | :---: | :---: | :--- |
-| **Inicio:** 1 Torre + 1 Switch Básico | `4.1` | `4.5` | `22.0 °C` | **Óptimo** (`1.00x` RPS, `1.0x` desgaste) |
-| 2 Torres + 1 Switch Básico (sin A/C) | `7.6` | `4.5` | `30.9 °C` | **Caliente** (`0.85x` RPS, `1.5x` desgaste) |
-| 1 Torre + 1 Rack 1U + 1 Switch (sin A/C) | `9.6` | `4.5` | `36.6 °C` | **Thermal Throttling** (`0.55x` RPS, `3.0x` desgaste) |
-| 1 Torre + 2 Rack 1U + 1 Switch (sin A/C) | `15.1` | `4.5` | `52.3 °C` | **Apagado Térmico** (`>= 45 °C`, `0.00x` RPS) |
-| 3 Rack 1U + 1 Switch Gig + 1× A/C | `18.0` | `18.5` | `22.0 °C` | **Óptimo** |
-| 2 Rack 1U + 2 Rack 2U Ent + SwGig + UPS + 2× A/C | `31.5` | `32.5` | `22.0 °C` | **Óptimo** |
-| 3 Rack 1U + 2 Rack 2U Ent + SwGig + UPS + 2× A/C (sin Hot/Cold) | `37.0` | `32.5` | `34.9 °C` | **Caliente** (se normaliza a `22.0 °C` con `tech_hot_cold_aisle`, que sube enfriamiento a `39.5`) |
+| Configuración Física | Vatios IT (`W`) | $Q_{\text{gen}}$ | Enfriamiento ($Q_{\text{passive}} + Q_{\text{active}}$) | $T_{\text{eq}}$ | Estado Resultante |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Inicio:** 1 Rack 5U + 1× 1U + ToR + Edge | `270 W` (`192 W` en `t=0`) | `4.86` (`3.46` en `t=0`) | `4.5` | `23.4 °C` (`22.0 °C` en `t=0`) | **Óptimo** (`1.00x` RPS, `1.0x` desgaste) |
+| **1 Rack lleno 1U** (`4× 1U + ToR GbE + Edge`) sin A/C | `780 W` | `14.04` | `4.5` | `60.2 °C` | **Apagado Térmico** (`>= 45 °C`) |
+| **1 Rack lleno 1U + 1× A/C Split Básico** | `780 W` | `14.04` | `22.5` (`4.5 + 18.0`) | **`22.0 °C`** | **Óptimo (`21–23 °C`)** |
+| **3 Racks estándar Era 1 + 2× A/C Split Básico** | `2,240 W` | `40.32` | `40.5` (`4.5 + 36.0`) | **`22.0 °C`** | **Óptimo** (cómodo `< 28 °C`) |
+| **4 Racks Era 1 + 2× Split + Contención (+35%)** | `2,970 W` | `53.46` | `53.1` (`4.5 + 48.6`) | **`23.4 °C`** | **Óptimo** (sin Contención: `73.8 °C`) |
 
 | Franja `roomTempC` | Estado | $F_{\text{thermal}}$ | Multiplicador Desgaste ($M_{\text{wear}}$) | Histéresis / Efecto |
 | :--- | :--- | :---: | :---: | :--- |

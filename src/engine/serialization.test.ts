@@ -290,4 +290,67 @@ describe('GameState serialization & safe deserialization', () => {
     assertAllFinite(steppedMigrated);
     expect(steppedMigrated.tick).toBe(migrated.tick + 1);
   });
+
+  it('hydrates legacy saves missing hasColdAisleContainment, filterHealth, and turboMode with safe defaults and round-trips thermal state', () => {
+    let state = createInitialState({ seed: 99, initialBudget: 20000 });
+    const tor = state.hardware.find((h) => h.hardwareId === 'hw_switch_basic')!;
+    state = {
+      ...state,
+      hasColdAisleContainment: true,
+      room: { ...state.room, hasColdAisleContainment: true },
+      research: {
+        ...state.research,
+        completedTechIds: [
+          'tech_basic_monitoring',
+          'tech_crac_precision_cooling',
+          'tech_cold_aisle_containment',
+        ],
+      },
+      hardware: [
+        ...state.hardware,
+        {
+          ...tor,
+          id: 'hw_ac_legacy_test',
+          hardwareId: 'hw_cooling_crac',
+          category: 'cooling',
+          rackId: null,
+          hostname: 'crac-01',
+          filterHealth: 72.5,
+          turboMode: true,
+        },
+      ],
+    };
+
+    // Round-trip preserves new thermal fields
+    const roundTripped = deserializeGameState(serializeGameState(state));
+    expect(roundTripped.hasColdAisleContainment).toBe(true);
+    expect(roundTripped.room.hasColdAisleContainment).toBe(true);
+    const rtAc = roundTripped.hardware.find((h) => h.id === 'hw_ac_legacy_test')!;
+    expect(rtAc.filterHealth).toBeCloseTo(72.5, 6);
+    expect(rtAc.turboMode).toBe(true);
+
+    // Strip new thermal fields to simulate pre-thermal-rescaling Supabase snapshot
+    const legacy = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+    delete legacy.hasColdAisleContainment;
+    const legacyRoom = legacy.room as Record<string, unknown>;
+    delete legacyRoom.hasColdAisleContainment;
+    const legacyResearch = legacy.research as Record<string, unknown>;
+    legacyResearch.completedTechIds = [];
+    const legacyHardware = legacy.hardware as Array<Record<string, unknown>>;
+    for (const hw of legacyHardware) {
+      delete hw.filterHealth;
+      delete hw.turboMode;
+    }
+
+    const hydrated = deserializeGameState(legacy);
+    assertAllFinite(hydrated);
+    expect(hydrated.hasColdAisleContainment).toBe(false);
+    expect(hydrated.room.hasColdAisleContainment).toBe(false);
+    const hydratedAc = hydrated.hardware.find((h) => h.id === 'hw_ac_legacy_test')!;
+    expect(hydratedAc.filterHealth).toBe(100);
+    expect(hydratedAc.turboMode).toBe(false);
+
+    const stepped = stepTick(hydrated);
+    assertAllFinite(stepped);
+  });
 });

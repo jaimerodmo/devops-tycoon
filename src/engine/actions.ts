@@ -23,6 +23,7 @@ import {
   createRackCabinetInstance,
   deriveHardwareStatus,
   findRackForHardware,
+  formatHostname,
   getBurnoutBand,
   getDerivedModifiers,
   getThermalBand,
@@ -449,15 +450,20 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       if (item.specs.kind === 'cooling') {
+        const maxCoolingSlots = Math.min(
+          item.specs.maxUnitsInRoom,
+          THERMAL_CONFIG.coolingRoomMaxSlots,
+        );
         const existingCooling =
-          state.hardware.filter((u) => u.hardwareId === item.id).length +
-          state.pendingDeliveries.filter((d) => d.hardwareId === item.id)
-            .length;
-        if (existingCooling >= item.specs.maxUnitsInRoom) {
+          state.hardware.filter((u) => u.category === 'cooling').length +
+          state.pendingDeliveries.filter(
+            (d) => HARDWARE_BY_ID[d.hardwareId].category === 'cooling',
+          ).length;
+        if (existingCooling >= maxCoolingSlots) {
           return rejectAction(
             state,
             action,
-            `Cooling room capacity reached (max ${item.specs.maxUnitsInRoom})`,
+            `Cooling room capacity reached (max ${maxCoolingSlots})`,
           );
         }
       }
@@ -1081,6 +1087,212 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'TOGGLE_AC_TURBO': {
+      const target = state.hardware.find((u) => u.id === action.instanceId);
+      if (!target) {
+        return rejectAction(state, action, 'Hardware instance not found');
+      }
+      if (target.category !== 'cooling') {
+        return rejectAction(
+          state,
+          action,
+          `${target.hostname} is not a cooling unit`,
+        );
+      }
+      if (
+        target.status === 'AWAITING_INSTALL' ||
+        target.status === 'INSTALLING'
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Cannot toggle Turbo Mode while ${target.hostname} is ${target.status}`,
+        );
+      }
+
+      const nextTurbo =
+        action.enabled !== undefined ? action.enabled : !target.turboMode;
+      const hardware = state.hardware.map((u) =>
+        u.id === target.id ? { ...u, turboMode: nextTurbo } : u,
+      );
+      const usage = computeRoomResourceUsage(
+        hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        state.racks,
+        buildUsageOptions(state.room, state.tick),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        target.hostname,
+        `Modo Turbo ${
+          nextTurbo ? 'ACTIVADO (+40% frío / +60% W)' : 'DESACTIVADO'
+        }`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'hardware',
+        target.id,
+        nextTurbo ? 'Turbo ON (+40% Frío)' : 'Turbo OFF',
+        nextTurbo ? 'cooling' : 'info',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          hardware,
+          room: applyUsageToRoom(state.room, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'UPGRADE_COOLING_UNIT': {
+      const target = state.hardware.find((u) => u.id === action.instanceId);
+      if (!target) {
+        return rejectAction(state, action, 'Cooling unit not found');
+      }
+      if (target.category !== 'cooling') {
+        return rejectAction(
+          state,
+          action,
+          `${target.hostname} is not a cooling unit`,
+        );
+      }
+      if (
+        target.status === 'AWAITING_INSTALL' ||
+        target.status === 'INSTALLING'
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Cannot upgrade ${target.hostname} while ${target.status}`,
+        );
+      }
+
+      const targetItem = HARDWARE_BY_ID[action.targetHardwareId];
+      if (!targetItem || targetItem.specs.kind !== 'cooling') {
+        return rejectAction(
+          state,
+          action,
+          `Invalid cooling upgrade target: ${action.targetHardwareId}`,
+        );
+      }
+      if (
+        targetItem.requiredTechId !== null &&
+        !state.research.completedTechIds.includes(targetItem.requiredTechId)
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Requires tech ${targetItem.requiredTechId}`,
+        );
+      }
+
+      const currentItem = HARDWARE_BY_ID[target.hardwareId];
+      if (targetItem.coolingCapacityUnits <= currentItem.coolingCapacityUnits) {
+        return rejectAction(
+          state,
+          action,
+          `${targetItem.name} is not a higher cooling tier than ${currentItem.name}`,
+        );
+      }
+
+      const salvageCredit = Math.round(
+        currentItem.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
+      );
+      const upgradeCost = Math.max(0, targetItem.purchaseCost - salvageCredit);
+      if (state.money < upgradeCost) {
+        return rejectAction(
+          state,
+          action,
+          `Insufficient funds ($${state.money.toFixed(0)} < $${upgradeCost})`,
+        );
+      }
+
+      const newHostname = formatHostname(targetItem.id, state.nextEntitySeq);
+      const hardware = state.hardware.map((u) =>
+        u.id === target.id
+          ? {
+              ...u,
+              hardwareId: targetItem.id,
+              hostname: newHostname,
+              filterHealth: 100,
+              maintenanceCooldownRemaining: 0,
+              maintenanceBoostRemainingTicks: 0,
+            }
+          : u,
+      );
+
+      const usage = computeRoomResourceUsage(
+        hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        state.racks,
+        buildUsageOptions(state.room, state.tick),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        newHostname,
+        `Upgraded ${currentItem.name} -> ${targetItem.name} in wall slot (-$${upgradeCost} net after $${salvageCredit} salvage)`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'hardware',
+        target.id,
+        `Mejora ${targetItem.name}`,
+        'cooling',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - upgradeCost,
+          nextEntitySeq: state.nextEntitySeq + 1,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          hardware,
+          room: applyUsageToRoom(state.room, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+            totalCapexSpent: state.economy.totalCapexSpent + upgradeCost,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
         },
         action,
       );
@@ -2005,6 +2217,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           u.id === target.id
             ? {
                 ...u,
+                filterHealth: 100,
                 maintenanceCooldownRemaining:
                   MAINTENANCE_CONFIG.coolingCooldownTicks,
                 maintenanceBoostRemainingTicks:

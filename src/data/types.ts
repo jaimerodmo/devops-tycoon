@@ -15,6 +15,8 @@ export type HardwareId =
   | 'hw_switch_basic'
   | 'hw_switch_gigabit'
   | 'hw_cooling_ac_basic'
+  | 'hw_cooling_crac'
+  | 'hw_cooling_chiller'
   | 'hw_ups_basic'
   | 'hw_ups_floor';
 
@@ -36,6 +38,9 @@ export type TechId =
   | 'tech_watchdog_daemon'
   | 'tech_enterprise_hardware'
   | 'tech_hot_cold_aisle'
+  | 'tech_crac_precision_cooling'
+  | 'tech_cold_aisle_containment'
+  | 'tech_chiller_industrial_cooling'
   | 'tech_hypervisor_type1';
 
 export type TechBranch = 'infra' | 'ops' | 'sre' | 'capstone';
@@ -409,6 +414,13 @@ export interface ThermalConfig {
   readonly passiveCoolingUnits: number;
   readonly ambientDissipationPerDegree: number;
   readonly thermalInertia: number;
+  readonly itWattsToHeatFactor: number;
+  readonly coldAisleContainmentMultiplier: number;
+  readonly filterDegradationPerTick: number;
+  readonly minFilterCoolingEfficiency: number;
+  readonly acTurboCoolingMultiplier: number;
+  readonly acTurboPowerMultiplier: number;
+  readonly coolingRoomMaxSlots: number;
   readonly computeIdleHeatRatio: number;
   readonly computeLoadHeatRatio: number;
   readonly shutdownRecoveryTempC: number;

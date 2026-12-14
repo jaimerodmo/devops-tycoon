@@ -64,6 +64,7 @@ export function getDerivedModifiers(
 
   let maxPowerWatts = SIMULATION_CONFIG.initialMaxPowerWatts;
   let powerZoneUnlocked = false;
+  let coldAisleContainmentUnlocked = false;
   let psuFailureMultiplier = 1.0;
   let serverCpuOverheadRatio = 0;
   let autoLogRotateThresholdRatio: number | null = null;
@@ -91,6 +92,10 @@ export function getDerivedModifiers(
         case 'room.powerZoneUnlocked':
           powerZoneUnlocked =
             applyModifierOp(powerZoneUnlocked ? 1 : 0, modifier) >= 1;
+          break;
+        case 'room.hasColdAisleContainment':
+          coldAisleContainmentUnlocked =
+            applyModifierOp(coldAisleContainmentUnlocked ? 1 : 0, modifier) >= 1;
           break;
         case 'power.psuFailureMultiplier':
           psuFailureMultiplier = applyModifierOp(psuFailureMultiplier, modifier);
@@ -174,6 +179,7 @@ export function getDerivedModifiers(
   return {
     maxPowerWatts,
     powerZoneUnlocked,
+    coldAisleContainmentUnlocked,
     psuFailureMultiplier: Math.max(0.1, Math.min(1, psuFailureMultiplier)),
     serverCpuOverheadRatio: Math.max(0, Math.min(0.95, serverCpuOverheadRatio)),
     autoLogRotateThresholdRatio,
@@ -310,7 +316,10 @@ export function getHardwarePowerWatts(
 
   const spec = HARDWARE_BY_ID[instance.hardwareId];
   let powerMultiplier =
-    spec.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
+    spec.category === 'cooling'
+      ? modifiers.coolingPowerDrawMultiplier *
+        (instance.turboMode ? THERMAL_CONFIG.acTurboPowerMultiplier : 1.0)
+      : 1.0;
 
   let hasUnitIncident = false;
   for (const incident of activeIncidents) {
@@ -605,7 +614,10 @@ export function computeRoomResourceUsage(
       );
       itAndCoolingWatts += liveWatts;
       const ratedMult =
-        item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
+        item.category === 'cooling'
+          ? modifiers.coolingPowerDrawMultiplier *
+            (unit.turboMode ? THERMAL_CONFIG.acTurboPowerMultiplier : 1.0)
+          : 1.0;
       const ratedEcoMult = ecoActive ? POWER_CONFIG.ecoModePowerMultiplier : 1.0;
       if (
         unit.status !== 'AWAITING_INSTALL' &&
@@ -723,6 +735,10 @@ export function formatHostname(hardwareId: HardwareId, seq: number): string {
       return `tor-gbe-${padded}`;
     case 'hw_cooling_ac_basic':
       return `ac-split-${padded}`;
+    case 'hw_cooling_crac':
+      return `crac-${padded}`;
+    case 'hw_cooling_chiller':
+      return `chiller-${padded}`;
     case 'hw_ups_basic':
       return `ups-rack-${padded}`;
     case 'hw_ups_floor':
@@ -744,11 +760,13 @@ export function createHardwareInstance(
   const item = HARDWARE_BY_ID[hardwareId];
   const isCompute = item.specs.kind === 'compute';
   const isPower = item.specs.kind === 'power';
+  const isCooling = item.specs.kind === 'cooling';
   const baseDiskRatio = isCompute ? item.specs.baseDiskUsedRatio : 0;
   const diskUsedGb = isCompute ? item.specs.diskGb * baseDiskRatio : 0;
   const baseRamRatio = isCompute ? COMPUTE_RESOURCE_CONFIG.baseRamRatio : 0;
   const batteryWh = isPower ? item.specs.batteryCapacityWh : 0;
   const batteryChargeRatio = isPower ? 1.0 : 0;
+  const filterHealth = isCooling ? 100 : 0;
 
   return {
     id: `hw_${seq}`,
@@ -775,6 +793,8 @@ export function createHardwareInstance(
     maintenanceBoostRemainingTicks: 0,
     batteryWh,
     batteryChargeRatio,
+    filterHealth,
+    turboMode: false,
   };
 }
 

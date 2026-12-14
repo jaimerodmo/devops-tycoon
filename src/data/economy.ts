@@ -253,14 +253,22 @@ export const ERA1_TRAFFIC_CONFIG: TrafficCurveConfig = {
 
 /**
  * Deterministic room thermal model with Newton's law ambient dissipation
- * (ambientDissipationPerDegree = 0.35 heatUnits/°C) ensuring realistic equilibrium
- * temperatures across all four thermal states.
+ * (itWattsToHeatFactor = 0.018 heatUnits/W, ambientDissipationPerDegree = 0.25 heatUnits/°C)
+ * coupling active IT wattage directly to heat generation and supporting filter degradation,
+ * Cold Aisle Containment (+35%), and per-unit A/C Turbo Mode (+40% cooling / +60% power).
  */
 export const THERMAL_CONFIG: ThermalConfig = {
   ambientTempC: 22.0,
   passiveCoolingUnits: 4.5,
-  ambientDissipationPerDegree: 0.35,
-  thermalInertia: 0.08,
+  ambientDissipationPerDegree: 0.25,
+  thermalInertia: 0.06,
+  itWattsToHeatFactor: 0.018,
+  coldAisleContainmentMultiplier: 1.35,
+  filterDegradationPerTick: 0.15,
+  minFilterCoolingEfficiency: 0.5,
+  acTurboCoolingMultiplier: 1.4,
+  acTurboPowerMultiplier: 1.6,
+  coolingRoomMaxSlots: 2,
   computeIdleHeatRatio: 0.4,
   computeLoadHeatRatio: 0.6,
   shutdownRecoveryTempC: 38.0,

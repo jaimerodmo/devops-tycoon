@@ -104,6 +104,8 @@ export interface HardwareInstance {
   readonly maintenanceBoostRemainingTicks: number;
   readonly batteryWh: number;
   readonly batteryChargeRatio: number;
+  readonly filterHealth: number;
+  readonly turboMode: boolean;
 }
 
 /**
@@ -223,6 +225,7 @@ export interface RoomState {
   readonly thermalShutdownActive: boolean;
   readonly heatOutputUnits: number;
   readonly coolingCapacityUnits: number;
+  readonly hasColdAisleContainment: boolean;
   readonly emergencyVentRemainingTicks: number;
   readonly tempWarningLogged: boolean;
 }
@@ -384,7 +387,7 @@ export interface ActionResult {
  * Current schema version for serialized GameState snapshots.
  * Increment whenever breaking/additive save structure changes require migration defaults.
  */
-export const CURRENT_SAVE_VERSION = 2;
+export const CURRENT_SAVE_VERSION = 3;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
@@ -418,6 +421,7 @@ export interface GameState {
   readonly sla: SlaState;
   readonly research: ResearchState;
   readonly era2Progress: Era2ProgressState;
+  readonly hasColdAisleContainment: boolean;
   readonly logs: readonly LogEntry[];
   readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly lastActionResult: ActionResult | null;
@@ -438,6 +442,7 @@ export interface EngineInitConfig {
 export interface DerivedModifiers {
   readonly maxPowerWatts: number;
   readonly powerZoneUnlocked: boolean;
+  readonly coldAisleContainmentUnlocked: boolean;
   readonly psuFailureMultiplier: number;
   readonly serverCpuOverheadRatio: number;
   readonly autoLogRotateThresholdRatio: number | null;
@@ -474,6 +479,16 @@ export type GameAction =
   | { readonly type: 'CANCEL_DELIVERY'; readonly deliveryId: string }
   | { readonly type: 'SELL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'TOGGLE_HARDWARE_POWER'; readonly instanceId: string }
+  | {
+      readonly type: 'TOGGLE_AC_TURBO';
+      readonly instanceId: string;
+      readonly enabled?: boolean;
+    }
+  | {
+      readonly type: 'UPGRADE_COOLING_UNIT';
+      readonly instanceId: string;
+      readonly targetHardwareId: HardwareId;
+    }
   | {
       readonly type: 'TOGGLE_ECO_MODE';
       readonly rackId?: string;
