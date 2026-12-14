@@ -101,15 +101,27 @@ export interface HardwareInstance {
 }
 
 /**
- * A hardware order currently in transit before physical arrival.
+ * 4-phase lifecycle status for a hardware delivery before it is mounted as HardwareInstance.
+ */
+export type DeliveryStatus =
+  | 'IN_TRANSIT'
+  | 'DELIVERED_AT_DOOR'
+  | 'INSTALLING'
+  | 'INSTALLED';
+
+/**
+ * A hardware order progressing through delivery & physical installation.
  */
 export interface PendingDelivery {
   readonly id: string;
   readonly hardwareId: HardwareId;
+  readonly status: DeliveryStatus;
   readonly targetRackId: string | null;
   readonly orderedAtTick: number;
   readonly totalDeliveryTicks: number;
   readonly remainingTicks: number;
+  readonly totalInstallTicks: number;
+  readonly remainingInstallTicks: number;
 }
 
 /**
@@ -145,6 +157,7 @@ export interface EngineerTask {
   readonly kind: EngineerTaskKind;
   readonly label: string;
   readonly targetHardwareId: string | null;
+  readonly targetDeliveryId?: string | null;
   readonly targetIncidentId: string | null;
   readonly startedAtTick: number;
   readonly baseDurationTicks: number;
@@ -430,6 +443,8 @@ export type GameAction =
       readonly rackId?: string;
     }
   | { readonly type: 'INSTALL_HARDWARE'; readonly instanceId: string }
+  | { readonly type: 'START_INSTALL_DELIVERY'; readonly deliveryId: string }
+  | { readonly type: 'CANCEL_DELIVERY'; readonly deliveryId: string }
   | { readonly type: 'SELL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'TOGGLE_HARDWARE_POWER'; readonly instanceId: string }
   | { readonly type: 'RESOLVE_INCIDENT'; readonly incidentInstanceId: string }

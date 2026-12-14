@@ -18,6 +18,7 @@ import {
   appendFeedback,
   appendLog,
   computeRoomResourceUsage,
+  createHardwareInstance,
   createRackCabinetInstance,
   deriveHardwareStatus,
   findRackForHardware,
@@ -36,6 +37,7 @@ import type {
   HardwareInstance,
   LogEntry,
   MaintenanceFeedback,
+  PendingDelivery,
   Rng,
   RoomState,
   TrafficState,
@@ -569,15 +571,18 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       const deliveryId = `del_${state.nextEntitySeq}`;
-      const pendingDeliveries = [
+      const pendingDeliveries: readonly PendingDelivery[] = [
         ...state.pendingDeliveries,
         {
           id: deliveryId,
           hardwareId: item.id,
+          status: 'IN_TRANSIT',
           targetRackId,
           orderedAtTick: state.tick,
           totalDeliveryTicks: item.deliveryTicks,
           remainingTicks: item.deliveryTicks,
+          totalInstallTicks: item.installTicks,
+          remainingInstallTicks: item.installTicks,
         },
       ];
 
@@ -738,6 +743,227 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           engineer: {
             ...burnoutRes.engineer,
             activeTask: task,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'START_INSTALL_DELIVERY': {
+      const busyReason = isEngineerAvailable(state.engineer);
+      if (busyReason !== null) {
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'WARN',
+          'engineer',
+          busyReason,
+        );
+        return rejectAction(
+          { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
+          action,
+          busyReason,
+        );
+      }
+
+      const target = state.pendingDeliveries.find(
+        (d) => d.id === action.deliveryId,
+      );
+      if (!target) {
+        return rejectAction(state, action, 'Delivery not found');
+      }
+      if (target.status === 'IN_TRANSIT') {
+        return rejectAction(state, action, 'Delivery is still in transit');
+      }
+      if (target.status === 'INSTALLING') {
+        return rejectAction(
+          state,
+          action,
+          'Delivery is already being installed',
+        );
+      }
+      if (target.status !== 'DELIVERED_AT_DOOR') {
+        return rejectAction(
+          state,
+          action,
+          'Delivery is not awaiting installation at the CPD door',
+        );
+      }
+
+      const item = HARDWARE_BY_ID[target.hardwareId];
+      const usage = computeRoomResourceUsage(
+        state.hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        state.racks,
+      );
+      const itemWatts =
+        item.powerDrawWatts *
+        (item.category === 'cooling'
+          ? modifiers.coolingPowerDrawMultiplier
+          : 1.0);
+      if (usage.ratedPowerWatts + itemWatts > modifiers.maxPowerWatts) {
+        return rejectAction(
+          state,
+          action,
+          `Cannot power on ${item.name}: exceeds ${modifiers.maxPowerWatts}W circuit`,
+        );
+      }
+
+      const burnoutRes = applyManualBurnoutCost(
+        state.engineer,
+        state.tick,
+        item.installBurnoutCost,
+      );
+      if (burnoutRes.collapsed) {
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'ERR',
+          'engineer',
+          `Burnout collapse during installation! Locked out for ${BURNOUT_CONFIG.lockoutDurationTicks} ticks`,
+        );
+        return acceptAction(
+          {
+            ...state,
+            engineer: burnoutRes.engineer,
+            logs: logRes.logs,
+            nextLogId: logRes.nextLogId,
+          },
+          action,
+        );
+      }
+
+      const scaledTicks = Math.max(
+        1,
+        Math.ceil(item.installTicks * burnoutRes.durationMultiplier),
+      );
+      const task: EngineerTask = {
+        kind: 'install_hardware',
+        label: `Install ${item.name}`,
+        targetHardwareId: null,
+        targetDeliveryId: target.id,
+        targetIncidentId: null,
+        startedAtTick: state.tick,
+        baseDurationTicks: item.installTicks,
+        totalTicks: scaledTicks,
+        remainingTicks: scaledTicks,
+        hasRetried: false,
+      };
+
+      const pendingDeliveries = state.pendingDeliveries.map((d) =>
+        d.id === target.id
+          ? {
+              ...d,
+              status: 'INSTALLING' as const,
+              totalInstallTicks: scaledTicks,
+              remainingInstallTicks: scaledTicks,
+            }
+          : d,
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'logistics',
+        `Installing ${item.name} (${scaledTicks}t)`,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          pendingDeliveries,
+          engineer: {
+            ...burnoutRes.engineer,
+            activeTask: task,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'CANCEL_DELIVERY': {
+      const target = state.pendingDeliveries.find(
+        (d) => d.id === action.deliveryId,
+      );
+      if (!target) {
+        return rejectAction(state, action, 'Delivery not found');
+      }
+      if (
+        target.status === 'INSTALLING' ||
+        state.engineer.activeTask?.targetDeliveryId === target.id
+      ) {
+        return rejectAction(
+          state,
+          action,
+          'Cannot cancel delivery while installation is in progress',
+        );
+      }
+      if (target.status === 'INSTALLED') {
+        return rejectAction(state, action, 'Delivery is already installed');
+      }
+
+      const item = HARDWARE_BY_ID[target.hardwareId];
+      const pendingDeliveries = state.pendingDeliveries.filter(
+        (d) => d.id !== target.id,
+      );
+      const racks = syncRacksUsage(
+        state.racks,
+        state.hardware,
+        pendingDeliveries,
+      );
+      const usage = computeRoomResourceUsage(
+        state.hardware,
+        pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        racks,
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'shop',
+        `Cancelled ${item.name} order (+$${item.purchaseCost} refunded)`,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money + item.purchaseCost,
+          totalPowerWatts: usage.currentPowerWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          racks,
+          pendingDeliveries,
+          room: {
+            ...state.room,
+            usedRackUnits: usage.usedRackUnits,
+            pendingRackUnits: usage.pendingRackUnits,
+            currentPowerWatts: usage.currentPowerWatts,
+            totalPowerWatts: usage.currentPowerWatts,
+            pendingPowerWatts: usage.pendingPowerWatts,
+            powerLoadRatio: usage.powerLoadRatio,
+            powerOverloadActive: usage.powerOverloadActive,
+          },
+          economy: {
+            ...state.economy,
+            totalCapexSpent: Math.max(
+              0,
+              state.economy.totalCapexSpent - item.purchaseCost,
+            ),
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -1849,6 +2075,8 @@ export function applyAction(state: GameState, action: GameAction): GameState {
 export interface EngineerStepResult {
   readonly engineer: EngineerState;
   readonly hardware: readonly HardwareInstance[];
+  readonly pendingDeliveries: readonly PendingDelivery[];
+  readonly nextEntitySeq: number;
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
   readonly room: RoomState;
@@ -1868,6 +2096,8 @@ export function advanceEngineerStep(params: {
   readonly tick: number;
   readonly engineer: EngineerState;
   readonly hardware: readonly HardwareInstance[];
+  readonly pendingDeliveries: readonly PendingDelivery[];
+  readonly nextEntitySeq: number;
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
   readonly room: RoomState;
@@ -1897,6 +2127,8 @@ export function advanceEngineerStep(params: {
         }
       : unit,
   );
+  let pendingDeliveries = [...params.pendingDeliveries];
+  let nextEntitySeq = params.nextEntitySeq;
   let activeIncidents = [...params.activeIncidents];
   const incidentCooldowns: Record<IncidentId, number> = {
     ...params.incidentCooldowns,
@@ -1960,6 +2192,8 @@ export function advanceEngineerStep(params: {
     return {
       engineer,
       hardware,
+      pendingDeliveries,
+      nextEntitySeq,
       activeIncidents,
       incidentCooldowns,
       room,
@@ -1984,6 +2218,13 @@ export function advanceEngineerStep(params: {
           remainingTicks: nextRemaining,
         },
       };
+      if (task.targetDeliveryId) {
+        pendingDeliveries = pendingDeliveries.map((d) =>
+          d.id === task.targetDeliveryId
+            ? { ...d, remainingInstallTicks: nextRemaining }
+            : d,
+        );
+      }
     } else {
       // Check human mistake chance on physical/repair tasks (at most 1 retry per task)
       const currentBand = getBurnoutBand(engineer.burnout, 0);
@@ -2003,6 +2244,13 @@ export function advanceEngineerStep(params: {
             hasRetried: true,
           },
         };
+        if (task.targetDeliveryId) {
+          pendingDeliveries = pendingDeliveries.map((d) =>
+            d.id === task.targetDeliveryId
+              ? { ...d, remainingInstallTicks: retryTicks }
+              : d,
+          );
+        }
         const logRes = appendLog(
           logs,
           nextLogId,
@@ -2025,48 +2273,100 @@ export function advanceEngineerStep(params: {
 
         switch (task.kind) {
           case 'install_hardware': {
-            hardware = hardware.map((u) => {
-              if (u.id !== task.targetHardwareId) return u;
-              const installed: HardwareInstance = {
-                ...u,
-                installedAtTick: tick,
-                status: 'ONLINE',
-              };
-              return {
-                ...installed,
-                status: deriveHardwareStatus(
-                  installed,
-                  activeIncidents,
-                  room.thermalShutdownActive,
-                  isThrottling,
-                ),
-              };
-            });
-            const installedUnit = hardware.find(
-              (u) => u.id === task.targetHardwareId,
-            );
-            const logRes = appendLog(
-              logs,
-              nextLogId,
-              maxLogEntries,
-              tick,
-              'INFO',
-              installedUnit?.hostname ?? 'hardware',
-              'Installation complete — unit online',
-            );
-            logs = logRes.logs;
-            nextLogId = logRes.nextLogId;
-            const fbRes = appendFeedback(
-              recentFeedback,
-              nextFeedbackId,
-              tick,
-              'hardware',
-              task.targetHardwareId,
-              'Instalado · Online',
-              'success',
-            );
-            recentFeedback = fbRes.recentFeedback;
-            nextFeedbackId = fbRes.nextFeedbackId;
+            if (task.targetDeliveryId) {
+              const delivery = pendingDeliveries.find(
+                (d) => d.id === task.targetDeliveryId,
+              );
+              if (delivery) {
+                const mountedBase = createHardwareInstance(
+                  delivery.hardwareId,
+                  nextEntitySeq++,
+                  delivery.orderedAtTick,
+                  tick,
+                  'ONLINE',
+                  delivery.targetRackId,
+                );
+                const mountedUnit: HardwareInstance = {
+                  ...mountedBase,
+                  status: deriveHardwareStatus(
+                    mountedBase,
+                    activeIncidents,
+                    room.thermalShutdownActive,
+                    isThrottling,
+                  ),
+                };
+                hardware.push(mountedUnit);
+                pendingDeliveries = pendingDeliveries.filter(
+                  (d) => d.id !== delivery.id,
+                );
+
+                const logRes = appendLog(
+                  logs,
+                  nextLogId,
+                  maxLogEntries,
+                  tick,
+                  'INFO',
+                  mountedUnit.hostname,
+                  'Installation complete — unit online',
+                );
+                logs = logRes.logs;
+                nextLogId = logRes.nextLogId;
+                const fbRes = appendFeedback(
+                  recentFeedback,
+                  nextFeedbackId,
+                  tick,
+                  'hardware',
+                  mountedUnit.id,
+                  'Instalado · Online',
+                  'success',
+                );
+                recentFeedback = fbRes.recentFeedback;
+                nextFeedbackId = fbRes.nextFeedbackId;
+              }
+            } else {
+              hardware = hardware.map((u) => {
+                if (u.id !== task.targetHardwareId) return u;
+                const installed: HardwareInstance = {
+                  ...u,
+                  installedAtTick: tick,
+                  status: 'ONLINE',
+                };
+                return {
+                  ...installed,
+                  status: deriveHardwareStatus(
+                    installed,
+                    activeIncidents,
+                    room.thermalShutdownActive,
+                    isThrottling,
+                  ),
+                };
+              });
+              const installedUnit = hardware.find(
+                (u) => u.id === task.targetHardwareId,
+              );
+              const logRes = appendLog(
+                logs,
+                nextLogId,
+                maxLogEntries,
+                tick,
+                'INFO',
+                installedUnit?.hostname ?? 'hardware',
+                'Installation complete — unit online',
+              );
+              logs = logRes.logs;
+              nextLogId = logRes.nextLogId;
+              const fbRes = appendFeedback(
+                recentFeedback,
+                nextFeedbackId,
+                tick,
+                'hardware',
+                task.targetHardwareId,
+                'Instalado · Online',
+                'success',
+              );
+              recentFeedback = fbRes.recentFeedback;
+              nextFeedbackId = fbRes.nextFeedbackId;
+            }
             break;
           }
 
@@ -2470,6 +2770,8 @@ export function advanceEngineerStep(params: {
   return {
     engineer,
     hardware,
+    pendingDeliveries,
+    nextEntitySeq,
     activeIncidents,
     incidentCooldowns,
     room,

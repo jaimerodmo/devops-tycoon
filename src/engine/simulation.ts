@@ -417,40 +417,38 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   // =========================================================================
   // STEP 1: Pending hardware deliveries & engineer manual task progression
   // =========================================================================
-  const pendingDeliveries: PendingDelivery[] = [];
+  let pendingDeliveries: PendingDelivery[] = [];
   for (const delivery of state.pendingDeliveries) {
-    const remainingTicks = delivery.remainingTicks - 1;
-    if (remainingTicks <= 0) {
-      const newUnit = createHardwareInstance(
-        delivery.hardwareId,
-        nextEntitySeq++,
-        delivery.orderedAtTick,
-        null,
-        'AWAITING_INSTALL',
-        delivery.targetRackId,
-      );
-      hardware.push(newUnit);
-      const item = HARDWARE_BY_ID[delivery.hardwareId];
-      const logRes = appendLog(
-        logs,
-        nextLogId,
-        maxLogEntries,
-        nextTick,
-        'INFO',
-        'logistics',
-        `Delivered ${item.name} (${newUnit.hostname}) — ready to install`,
-      );
-      logs = logRes.logs;
-      nextLogId = logRes.nextLogId;
+    if (delivery.status === 'IN_TRANSIT') {
+      const remainingTicks = delivery.remainingTicks - 1;
+      if (remainingTicks <= 0) {
+        pendingDeliveries.push({
+          ...delivery,
+          status: 'DELIVERED_AT_DOOR',
+          remainingTicks: 0,
+        });
+        const item = HARDWARE_BY_ID[delivery.hardwareId];
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          nextTick,
+          'INFO',
+          'logistics',
+          `Delivered ${item.name} — waiting at CPD door (ready to install)`,
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+      } else {
+        pendingDeliveries.push({
+          ...delivery,
+          remainingTicks,
+        });
+      }
     } else {
-      pendingDeliveries.push({
-        ...delivery,
-        remainingTicks,
-      });
+      pendingDeliveries.push(delivery);
     }
   }
-
-  const racks = syncRacksUsage(state.racks, hardware, pendingDeliveries);
 
   // Advance engineer tasks (installations, incident fixes, reboots, log purges, micro-breaks)
   const wasLockedOut = engineer.lockoutRemainingTicks > 0;
@@ -458,6 +456,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     tick: nextTick,
     engineer,
     hardware,
+    pendingDeliveries,
+    nextEntitySeq,
     activeIncidents,
     incidentCooldowns,
     room,
@@ -471,6 +471,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   });
   engineer = engineerRes.engineer;
   hardware = [...engineerRes.hardware];
+  pendingDeliveries = [...engineerRes.pendingDeliveries];
+  nextEntitySeq = engineerRes.nextEntitySeq;
   activeIncidents = [...engineerRes.activeIncidents];
   incidentCooldowns = engineerRes.incidentCooldowns;
   room = engineerRes.room;
@@ -479,6 +481,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   nextLogId = engineerRes.nextLogId;
   recentFeedback = engineerRes.recentFeedback;
   nextFeedbackId = engineerRes.nextFeedbackId;
+
+  const racks = syncRacksUsage(state.racks, hardware, pendingDeliveries);
 
   // Advance active research (paused during burnout lockout per BURNOUT_CONFIG)
   const researchPausedByLockout =

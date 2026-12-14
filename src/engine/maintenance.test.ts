@@ -69,16 +69,21 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
     for (let i = 0; i < acDeliveryTicks; i++) {
       state = stepTick(state);
     }
-    const ac = state.hardware.find((h) => h.category === 'cooling')!;
-    // Priority 1.5: tapping AWAITING_INSTALL unit installs it
+    const acDelivery = state.pendingDeliveries.find(
+      (d) =>
+        d.hardwareId === 'hw_cooling_ac_basic' &&
+        d.status === 'DELIVERED_AT_DOOR',
+    )!;
+    expect(acDelivery).toBeDefined();
     state = applyAction(state, {
-      type: 'SMART_MAINTAIN',
-      target: { kind: 'hardware', instanceId: ac.id },
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: acDelivery.id,
     });
-    expect(state.lastActionResult?.actionType).toBe('INSTALL_HARDWARE');
+    expect(state.lastActionResult?.actionType).toBe('START_INSTALL_DELIVERY');
     for (let i = 0; i < HARDWARE_BY_ID.hw_cooling_ac_basic.installTicks; i++) {
       state = stepTick(state);
     }
+    const ac = state.hardware.find((h) => h.category === 'cooling')!;
 
     // Trigger room overheating incident and tap A/C
     state = {
@@ -222,14 +227,19 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
     for (let i = 0; i < HARDWARE_BY_ID.hw_cooling_ac_basic.deliveryTicks; i++) {
       state = stepTick(state);
     }
-    const ac = state.hardware.find((h) => h.category === 'cooling')!;
+    const acDelivery = state.pendingDeliveries.find(
+      (d) =>
+        d.hardwareId === 'hw_cooling_ac_basic' &&
+        d.status === 'DELIVERED_AT_DOOR',
+    )!;
     state = applyAction(state, {
-      type: 'INSTALL_HARDWARE',
-      instanceId: ac.id,
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: acDelivery.id,
     });
     for (let i = 0; i < HARDWARE_BY_ID.hw_cooling_ac_basic.installTicks; i++) {
       state = stepTick(state);
     }
+    const ac = state.hardware.find((h) => h.category === 'cooling')!;
 
     // Heat the room to 40°C and tap A/C
     state = {
@@ -328,14 +338,18 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
     for (let i = 0; i < HARDWARE_BY_ID.hw_ups_basic.deliveryTicks; i++) {
       state = stepTick(state);
     }
-    const ups = state.hardware.find((h) => h.category === 'power')!;
+    const upsDelivery = state.pendingDeliveries.find(
+      (d) =>
+        d.hardwareId === 'hw_ups_basic' && d.status === 'DELIVERED_AT_DOOR',
+    )!;
     state = applyAction(state, {
-      type: 'INSTALL_HARDWARE',
-      instanceId: ups.id,
+      type: 'START_INSTALL_DELIVERY',
+      deliveryId: upsDelivery.id,
     });
     for (let i = 0; i < HARDWARE_BY_ID.hw_ups_basic.installTicks; i++) {
       state = stepTick(state);
     }
+    const ups = state.hardware.find((h) => h.category === 'power')!;
 
     const wattsBefore = state.room.currentPowerWatts;
     state = applyAction(state, {
