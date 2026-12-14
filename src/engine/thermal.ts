@@ -71,7 +71,8 @@ export function simulateThermalStep(params: {
       unit.status === 'INSTALLING' ||
       unit.status === 'OFFLINE_MANUAL' ||
       unit.status === 'OFFLINE_BROKEN' ||
-      unit.status === 'REBOOTING'
+      unit.status === 'REBOOTING' ||
+      unit.status === 'POWER_OUTAGE'
     ) {
       continue;
     }
@@ -79,7 +80,7 @@ export function simulateThermalStep(params: {
     const spec = HARDWARE_BY_ID[unit.hardwareId];
 
     if (spec.category === 'cooling') {
-      if (isHardwareOperational(unit.status)) {
+      if (isHardwareOperational(unit.status) && !room.isBreakerTripped) {
         const boostMultiplier =
           unit.maintenanceBoostRemainingTicks > 0
             ? 1 + MAINTENANCE_CONFIG.coolingBonusRatio
@@ -111,7 +112,17 @@ export function simulateThermalStep(params: {
           spec.heatOutputUnits * THERMAL_CONFIG.computeIdleHeatRatio;
       } else {
         // Link heat output directly to live consumed Watts relative to rated peak power
-        const liveWatts = getHardwarePowerWatts(unit, modifiers, activeIncidents);
+        const hostRack =
+          unit.rackId !== null
+            ? racks.find((r) => r.id === unit.rackId)
+            : undefined;
+        const ecoActive = room.ecoModeActive || (hostRack?.ecoModeActive ?? false);
+        const liveWatts = getHardwarePowerWatts(
+          unit,
+          modifiers,
+          activeIncidents,
+          ecoActive,
+        );
         const powerRatio =
           spec.powerDrawWatts > 0
             ? liveWatts / spec.powerDrawWatts
@@ -119,7 +130,7 @@ export function simulateThermalStep(params: {
               THERMAL_CONFIG.computeLoadHeatRatio * unit.cpuLoadRatio;
         heatOutputUnits += spec.heatOutputUnits * powerRatio;
       }
-    } else {
+    } else if (!room.isBreakerTripped) {
       // Non-compute active hardware (switch, UPS)
       heatOutputUnits += spec.heatOutputUnits;
     }

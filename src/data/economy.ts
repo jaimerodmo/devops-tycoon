@@ -2,6 +2,8 @@ import type {
   BurnoutConfig,
   ComputeResourceConfig,
   EconomyConfig,
+  GridTierDefinition,
+  GridTierId,
   InitialHardwarePlacement,
   InitialRackSetup,
   MaintenanceConfig,
@@ -10,6 +12,7 @@ import type {
   RackArchitectureConfig,
   SimulationConfig,
   SlaConfig,
+  TariffPhaseDefinition,
   ThermalConfig,
   TrafficCurveConfig,
 } from './types.ts';
@@ -28,8 +31,8 @@ export const SIMULATION_CONFIG: SimulationConfig = {
   era1TargetDurationMinTicks: 600,
   era1TargetDurationMaxTicks: 900,
   initialRackUnits: 12,
-  initialMaxPowerWatts: 3000,
-  upgradedMaxPowerWatts: 5000,
+  initialMaxPowerWatts: 3500,
+  upgradedMaxPowerWatts: 8000,
   maxConcurrentResearchEra1: 1,
 } as const;
 
@@ -78,7 +81,7 @@ export const ERA1_RACK_INITIAL_SETUP: InitialRackSetup = {
 
 /**
  * Legacy starting physical inventory kept for simplified balance simulations.
- * Fits within initialRackUnits (5U / 12U) and initialMaxPowerWatts (325 W / 3000 W).
+ * Fits within initialRackUnits (5U / 12U) and initialMaxPowerWatts (145 W / 3500 W).
  */
 export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
   { hardwareId: 'hw_tower_recycled', quantity: 1 },
@@ -89,6 +92,8 @@ export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
  * Calibrated Era 1 economic constants.
  * Combines an uptime-scaled hosting retainer ($3.50/tick) with per-request revenue ($0.16/req/tick)
  * to eliminate the minute 4-5 Gigabit/compute CAPEX cliff while preventing late-Era hyper-inflation.
+ * electricityCostPerKwTick ($1.10/kW·t) is calibrated to the rescaled realistic server wattages (110W-260W)
+ * so PUE heat penalties and Valley/Peak tariff cycles create real strategic pressure.
  */
 export const ECONOMY_CONFIG: EconomyConfig = {
   initialBudget: 1000,
@@ -96,24 +101,136 @@ export const ECONOMY_CONFIG: EconomyConfig = {
   revenuePerRequest: 0.16,
   reputationRevenueBonusMax: 0.3,
   neutralReputation: 50,
-  electricityCostPerKwTick: 0.55,
+  electricityCostPerKwTick: 1.1,
   salvageRefundRate: 0.4,
   overdraftLimit: -500,
   bankruptcyGraceTicks: 30,
 } as const;
 
 /**
- * Era 1 electrical power grid limits, tariff, overload penalties, and UPS integration.
+ * Contractable electrical grid supply tiers upgraded via UPGRADE_GRID_TIER.
+ * Higher tiers raise contractedGridWatts at the expense of higher fixed per-tick grid fees.
+ */
+export const GRID_TIERS: readonly GridTierDefinition[] = [
+  {
+    id: 'grid_tier_1_mono',
+    tier: 1,
+    name: '3.5 kW Monofásica',
+    description:
+      'Acometida monofásica básica de oficina/trastero (3,500 W). Coste fijo mínimo para arrancar el CPD.',
+    contractedGridWatts: 3500,
+    upgradeCost: 0,
+    gridFixedCostPerTick: 0.15,
+    requiredTechId: null,
+  },
+  {
+    id: 'grid_tier_2_tri',
+    tier: 2,
+    name: '8 kW Trifásica',
+    description:
+      'Acometida trifásica industrial (8,000 W). Soporta múltiples racks cargados y doble A/C sin disparar protecciones.',
+    contractedGridWatts: 8000,
+    upgradeCost: 650,
+    gridFixedCostPerTick: 0.65,
+    requiredTechId: null,
+  },
+  {
+    id: 'grid_tier_3_dedicated',
+    tier: 3,
+    name: '18 kW Línea Dedicada',
+    description:
+      'Línea dedicada de alta capacidad (18,000 W) directa desde cuadro general para expansión multi-armario.',
+    contractedGridWatts: 18000,
+    upgradeCost: 1800,
+    gridFixedCostPerTick: 1.6,
+    requiredTechId: null,
+  },
+  {
+    id: 'grid_tier_4_transformer',
+    tier: 4,
+    name: '40 kW Transformador',
+    description:
+      'Centro de transformación propio de CPD (40,000 W) preparado para escalar a clusters de virtualización.',
+    contractedGridWatts: 40000,
+    upgradeCost: 4500,
+    gridFixedCostPerTick: 3.8,
+    requiredTechId: null,
+  },
+] as const;
+
+export const GRID_TIERS_BY_ID: Readonly<Record<GridTierId, GridTierDefinition>> =
+  Object.fromEntries(
+    GRID_TIERS.map((tier) => [tier.id, tier]),
+  ) as Readonly<Record<GridTierId, GridTierDefinition>>;
+
+/**
+ * Periodic 120-tick electrical tariff cycle aligned with the demand wave:
+ * - Ticks 0..29:   TARIFF_FLAT   (1.0x)
+ * - Ticks 30..59:  TARIFF_PEAK   (2.3x)
+ * - Ticks 60..89:  TARIFF_FLAT   (1.0x)
+ * - Ticks 90..119: TARIFF_VALLEY (0.8x)
+ */
+export const ELECTRICITY_TARIFF_SCHEDULE: readonly TariffPhaseDefinition[] = [
+  {
+    period: 'TARIFF_FLAT',
+    label: 'Tarifa Llano (1.0x)',
+    multiplier: 1.0,
+    durationTicks: 30,
+  },
+  {
+    period: 'TARIFF_PEAK',
+    label: 'Tarifa Punta (2.3x)',
+    multiplier: 2.3,
+    durationTicks: 30,
+  },
+  {
+    period: 'TARIFF_FLAT',
+    label: 'Tarifa Llano (1.0x)',
+    multiplier: 1.0,
+    durationTicks: 30,
+  },
+  {
+    period: 'TARIFF_VALLEY',
+    label: 'Tarifa Valle (0.8x)',
+    multiplier: 0.8,
+    durationTicks: 30,
+  },
+] as const;
+
+const TARIFF_CYCLE_TICKS = ELECTRICITY_TARIFF_SCHEDULE.reduce(
+  (sum, phase) => sum + phase.durationTicks,
+  0,
+);
+
+/**
+ * Era 1 electrical power grid limits, PUE thermal coupling, Eco Mode, UPS battery scale,
+ * breaker trip countdown, micro-outages, and Valley/Flat/Peak tariff schedule.
  */
 export const POWER_CONFIG: PowerGridConfig = {
   electricityCostPerKwTick: ECONOMY_CONFIG.electricityCostPerKwTick,
   baseGridLimitWatts: SIMULATION_CONFIG.initialMaxPowerWatts,
   upgradedGridLimitWatts: SIMULATION_CONFIG.upgradedMaxPowerWatts,
+  initialGridTierId: 'grid_tier_1_mono',
   warningLoadRatio: 0.85,
   overloadThresholdRatio: 1.0,
   overloadTariffMultiplier: 1.5,
   overloadPsuFailureMultiplier: 2.5,
   upsPeakShavingEnabled: true,
+  ecoModePowerMultiplier: 0.7,
+  ecoModeRpsMultiplier: 0.75,
+  pueMin: 1.15,
+  pueMax: 1.5,
+  pueOptimalTempC: 24.0,
+  pueMaxTempC: 34.0,
+  breakerTripDelayTicks: 4,
+  upsWhPerWattTick: 1 / 60,
+  microOutageProbPerTick: 0.001,
+  microOutageMinTick: 300,
+  microOutageCooldownTicks: 240,
+  microOutageDurationTicksMin: 3,
+  microOutageDurationTicksMax: 6,
+  tariffSchedule: ELECTRICITY_TARIFF_SCHEDULE,
+  tariffCycleTicks: TARIFF_CYCLE_TICKS,
 } as const;
 
 /**

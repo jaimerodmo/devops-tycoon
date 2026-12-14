@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { THERMAL_CONFIG } from '../data/index.ts';
+import { HARDWARE_BY_ID, THERMAL_CONFIG } from '../data/index.ts';
 import { applyAction, createInitialState, stepTick } from './index.ts';
 import type { GameState } from './index.ts';
 
@@ -146,7 +146,7 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
       withAc.room.currentPowerWatts,
     );
     expect(withAc.room.currentPowerWatts - withHotCold.room.currentPowerWatts).toBeCloseTo(
-      600 * 0.15,
+      HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts * 0.15 * withAc.room.pue,
       6,
     );
 

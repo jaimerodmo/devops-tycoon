@@ -3,6 +3,7 @@ import {
   COMPUTE_RESOURCE_CONFIG,
   ECONOMY_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
+  GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
@@ -28,6 +29,11 @@ import {
   isHardwareOperational,
   syncRacksUsage,
 } from './modifiers.ts';
+import {
+  getElectricityTariffForTick,
+  getGridTierDefinition,
+  getNextGridTierDefinition,
+} from './power.ts';
 import type {
   ActiveIncident,
   EngineerState,
@@ -42,6 +48,42 @@ import type {
   RoomState,
   TrafficState,
 } from './types.ts';
+
+function buildUsageOptions(room: RoomState, tick: number) {
+  const tariff = getElectricityTariffForTick(tick);
+  return {
+    temperatureC: room.temperatureC,
+    roomEcoModeActive: room.ecoModeActive,
+    gridTierId: room.gridTierId,
+    tariffMultiplier: tariff.multiplier,
+    isBreakerTripped: room.isBreakerTripped,
+  };
+}
+
+function applyUsageToRoom(
+  room: RoomState,
+  usage: ReturnType<typeof computeRoomResourceUsage>,
+): RoomState {
+  return {
+    ...room,
+    maxRackUnits: usage.maxRackUnits,
+    usedRackUnits: usage.usedRackUnits,
+    pendingRackUnits: usage.pendingRackUnits,
+    maxPowerWatts: usage.contractedGridWatts,
+    contractedGridWatts: usage.contractedGridWatts,
+    gridFixedCostPerTick: usage.gridFixedCostPerTick,
+    pue: usage.pue,
+    itAndCoolingWatts: usage.itAndCoolingWatts,
+    currentPowerWatts: usage.currentPowerWatts,
+    totalPowerWatts: usage.currentPowerWatts,
+    pendingPowerWatts: usage.pendingPowerWatts,
+    powerLoadRatio: usage.powerLoadRatio,
+    powerOverloadActive: usage.powerOverloadActive,
+    upsBatteryWh: usage.upsBatteryWh,
+    upsBatteryCapacityWh: usage.upsBatteryCapacityWh,
+    upsBatteryPercent: usage.upsBatteryPercent,
+  };
+}
 
 function rejectAction(
   state: GameState,
@@ -221,26 +263,6 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const usage = computeRoomResourceUsage(
-        state.hardware,
-        state.pendingDeliveries,
-        modifiers,
-        state.activeIncidents,
-        state.racks,
-      );
-      if (
-        usage.ratedPowerWatts +
-          usage.pendingPowerWatts +
-          cabinetSpec.powerDrawWatts >
-        modifiers.maxPowerWatts
-      ) {
-        return rejectAction(
-          state,
-          action,
-          `Exceeds room electrical limit (${modifiers.maxPowerWatts}W)`,
-        );
-      }
-
       const newRack = createRackCabinetInstance(
         cabinetId,
         state.nextEntitySeq,
@@ -257,6 +279,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
+        buildUsageOptions(state.room, state.tick),
       );
       const logRes = appendLog(
         state.logs,
@@ -276,24 +299,14 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           ...state,
           money: state.money - cabinetSpec.purchaseCost,
           totalPowerWatts: updatedUsage.currentPowerWatts,
-          maxPowerWatts: modifiers.maxPowerWatts,
+          maxPowerWatts: updatedUsage.contractedGridWatts,
           energyCostPerTick: updatedUsage.energyCostPerTick,
           nextEntitySeq: state.nextEntitySeq + 1,
           racks,
-          room: {
-            ...state.room,
-            maxRackUnits: updatedUsage.maxRackUnits,
-            usedRackUnits: updatedUsage.usedRackUnits,
-            pendingRackUnits: updatedUsage.pendingRackUnits,
-            maxPowerWatts: modifiers.maxPowerWatts,
-            currentPowerWatts: updatedUsage.currentPowerWatts,
-            totalPowerWatts: updatedUsage.currentPowerWatts,
-            pendingPowerWatts: updatedUsage.pendingPowerWatts,
-            powerLoadRatio: updatedUsage.powerLoadRatio,
-            powerOverloadActive: updatedUsage.powerOverloadActive,
-          },
+          room: applyUsageToRoom(state.room, updatedUsage),
           economy: {
             ...state.economy,
+            energyCostPerTick: updatedUsage.energyCostPerTick,
             totalCapexSpent:
               state.economy.totalCapexSpent + cabinetSpec.purchaseCost,
           },
@@ -546,30 +559,6 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         targetRackId = assignedRack.id;
       }
 
-      const usage = computeRoomResourceUsage(
-        state.hardware,
-        state.pendingDeliveries,
-        modifiers,
-        state.activeIncidents,
-        syncedRacks,
-      );
-
-      const itemWatts =
-        item.powerDrawWatts *
-        (item.category === 'cooling'
-          ? modifiers.coolingPowerDrawMultiplier
-          : 1.0);
-      if (
-        usage.ratedPowerWatts + usage.pendingPowerWatts + itemWatts >
-        modifiers.maxPowerWatts
-      ) {
-        return rejectAction(
-          state,
-          action,
-          `Exceeds room electrical limit (${modifiers.maxPowerWatts}W)`,
-        );
-      }
-
       const deliveryId = `del_${state.nextEntitySeq}`;
       const pendingDeliveries: readonly PendingDelivery[] = [
         ...state.pendingDeliveries,
@@ -597,6 +586,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
+        buildUsageOptions(state.room, state.tick),
       );
       const rackSuffix = targetRackId !== null ? ` -> ${targetRackId}` : '';
       const logRes = appendLog(
@@ -614,25 +604,15 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           ...state,
           money: state.money - item.purchaseCost,
           totalPowerWatts: updatedUsage.currentPowerWatts,
-          maxPowerWatts: modifiers.maxPowerWatts,
+          maxPowerWatts: updatedUsage.contractedGridWatts,
           energyCostPerTick: updatedUsage.energyCostPerTick,
           nextEntitySeq: state.nextEntitySeq + 1,
           racks,
           pendingDeliveries,
-          room: {
-            ...state.room,
-            maxRackUnits: updatedUsage.maxRackUnits,
-            usedRackUnits: updatedUsage.usedRackUnits,
-            pendingRackUnits: updatedUsage.pendingRackUnits,
-            maxPowerWatts: modifiers.maxPowerWatts,
-            currentPowerWatts: updatedUsage.currentPowerWatts,
-            totalPowerWatts: updatedUsage.currentPowerWatts,
-            pendingPowerWatts: updatedUsage.pendingPowerWatts,
-            powerLoadRatio: updatedUsage.powerLoadRatio,
-            powerOverloadActive: updatedUsage.powerOverloadActive,
-          },
+          room: applyUsageToRoom(state.room, updatedUsage),
           economy: {
             ...state.economy,
+            energyCostPerTick: updatedUsage.energyCostPerTick,
             totalCapexSpent: state.economy.totalCapexSpent + item.purchaseCost,
           },
           logs: logRes.logs,
@@ -661,25 +641,6 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       const item = HARDWARE_BY_ID[target.hardwareId];
-      const usage = computeRoomResourceUsage(
-        state.hardware,
-        state.pendingDeliveries,
-        modifiers,
-        state.activeIncidents,
-        state.racks,
-      );
-      const itemWatts =
-        item.powerDrawWatts *
-        (item.category === 'cooling'
-          ? modifiers.coolingPowerDrawMultiplier
-          : 1.0);
-      if (usage.ratedPowerWatts + itemWatts > modifiers.maxPowerWatts) {
-        return rejectAction(
-          state,
-          action,
-          `Cannot power on ${target.hostname}: exceeds ${modifiers.maxPowerWatts}W circuit`,
-        );
-      }
 
       const burnoutRes = applyManualBurnoutCost(
         state.engineer,
@@ -795,25 +756,6 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       const item = HARDWARE_BY_ID[target.hardwareId];
-      const usage = computeRoomResourceUsage(
-        state.hardware,
-        state.pendingDeliveries,
-        modifiers,
-        state.activeIncidents,
-        state.racks,
-      );
-      const itemWatts =
-        item.powerDrawWatts *
-        (item.category === 'cooling'
-          ? modifiers.coolingPowerDrawMultiplier
-          : 1.0);
-      if (usage.ratedPowerWatts + itemWatts > modifiers.maxPowerWatts) {
-        return rejectAction(
-          state,
-          action,
-          `Cannot power on ${item.name}: exceeds ${modifiers.maxPowerWatts}W circuit`,
-        );
-      }
 
       const burnoutRes = applyManualBurnoutCost(
         state.engineer,
@@ -929,6 +871,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
+        buildUsageOptions(state.room, state.tick),
       );
       const logRes = appendLog(
         state.logs,
@@ -945,21 +888,14 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           ...state,
           money: state.money + item.purchaseCost,
           totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           racks,
           pendingDeliveries,
-          room: {
-            ...state.room,
-            usedRackUnits: usage.usedRackUnits,
-            pendingRackUnits: usage.pendingRackUnits,
-            currentPowerWatts: usage.currentPowerWatts,
-            totalPowerWatts: usage.currentPowerWatts,
-            pendingPowerWatts: usage.pendingPowerWatts,
-            powerLoadRatio: usage.powerLoadRatio,
-            powerOverloadActive: usage.powerOverloadActive,
-          },
+          room: applyUsageToRoom(state.room, usage),
           economy: {
             ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
             totalCapexSpent: Math.max(
               0,
               state.economy.totalCapexSpent - item.purchaseCost,
@@ -1005,6 +941,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         activeIncidents,
         racks,
+        buildUsageOptions(state.room, state.tick),
       );
       const logRes = appendLog(
         state.logs,
@@ -1021,21 +958,15 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           ...state,
           money: state.money + refund,
           totalPowerWatts: usage.currentPowerWatts,
-          maxPowerWatts: modifiers.maxPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           racks,
           hardware,
           activeIncidents,
-          room: {
-            ...state.room,
-            maxRackUnits: usage.maxRackUnits,
-            usedRackUnits: usage.usedRackUnits,
-            pendingRackUnits: usage.pendingRackUnits,
-            currentPowerWatts: usage.currentPowerWatts,
-            totalPowerWatts: usage.currentPowerWatts,
-            pendingPowerWatts: usage.pendingPowerWatts,
-            powerLoadRatio: usage.powerLoadRatio,
-            powerOverloadActive: usage.powerOverloadActive,
+          room: applyUsageToRoom(state.room, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -1066,24 +997,11 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       let message: string;
 
       if (target.status === 'OFFLINE_MANUAL') {
-        const item = HARDWARE_BY_ID[target.hardwareId];
-        const usage = computeRoomResourceUsage(
-          state.hardware,
-          state.pendingDeliveries,
-          modifiers,
-          state.activeIncidents,
-          state.racks,
-        );
-        const itemWatts =
-          item.powerDrawWatts *
-          (item.category === 'cooling'
-            ? modifiers.coolingPowerDrawMultiplier
-            : 1.0);
-        if (usage.ratedPowerWatts + itemWatts > modifiers.maxPowerWatts) {
+        if (state.room.isBreakerTripped) {
           return rejectAction(
             state,
             action,
-            `Insufficient power headroom to power on ${target.hostname}`,
+            'Cannot power on hardware while electrical breaker is tripped',
           );
         }
 
@@ -1104,6 +1022,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
               state.activeIncidents,
               state.room.thermalShutdownActive,
               isThrottling,
+              state.room.isBreakerTripped,
             ),
           };
         });
@@ -1135,6 +1054,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
+        buildUsageOptions(state.room, state.tick),
       );
       const logRes = appendLog(
         state.logs,
@@ -1150,16 +1070,260 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         {
           ...state,
           totalPowerWatts: usage.currentPowerWatts,
-          maxPowerWatts: modifiers.maxPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           racks,
           hardware,
-          room: {
-            ...state.room,
-            currentPowerWatts: usage.currentPowerWatts,
-            totalPowerWatts: usage.currentPowerWatts,
-            powerLoadRatio: usage.powerLoadRatio,
-            powerOverloadActive: usage.powerOverloadActive,
+          room: applyUsageToRoom(state.room, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'TOGGLE_ECO_MODE': {
+      let racks = state.racks;
+      let nextRoomEcoMode = state.room.ecoModeActive;
+      let logMessage: string;
+
+      if (action.rackId !== undefined) {
+        const targetRack = state.racks.find((r) => r.id === action.rackId);
+        if (!targetRack) {
+          return rejectAction(
+            state,
+            action,
+            `Rack cabinet not found: ${action.rackId}`,
+          );
+        }
+        const nextRackEco =
+          action.enabled !== undefined
+            ? action.enabled
+            : !targetRack.ecoModeActive;
+        racks = state.racks.map((r) =>
+          r.id === targetRack.id ? { ...r, ecoModeActive: nextRackEco } : r,
+        );
+        logMessage = `${targetRack.name}: Eco Mode ${
+          nextRackEco ? 'ENABLED (-30% W / -25% RPS)' : 'DISABLED'
+        }`;
+      } else {
+        nextRoomEcoMode =
+          action.enabled !== undefined
+            ? action.enabled
+            : !state.room.ecoModeActive;
+        logMessage = `Global Eco Mode ${
+          nextRoomEcoMode ? 'ENABLED (-30% W / -25% RPS)' : 'DISABLED'
+        }`;
+      }
+
+      const nextRoomBase: RoomState = {
+        ...state.room,
+        ecoModeActive: nextRoomEcoMode,
+      };
+      const usage = computeRoomResourceUsage(
+        state.hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        racks,
+        buildUsageOptions(nextRoomBase, state.tick),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'power',
+        logMessage,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          racks,
+          room: applyUsageToRoom(nextRoomBase, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'RESET_BREAKER': {
+      if (!state.room.isBreakerTripped) {
+        return rejectAction(state, action, 'Electrical breaker is not tripped');
+      }
+
+      const thermalBand = getThermalBand(
+        state.room.temperatureC,
+        state.room.thermalShutdownActive,
+      );
+      const isThrottling =
+        !state.room.thermalShutdownActive && thermalBand.id === 'throttling';
+
+      const hardware = state.hardware.map((u) => {
+        if (u.status !== 'POWER_OUTAGE') return u;
+        const restored = { ...u, status: 'ONLINE' as const };
+        return {
+          ...restored,
+          status: deriveHardwareStatus(
+            restored,
+            state.activeIncidents,
+            state.room.thermalShutdownActive,
+            isThrottling,
+            false,
+          ),
+        };
+      });
+
+      const racks = syncRacksUsage(
+        state.racks,
+        hardware,
+        state.pendingDeliveries,
+      );
+      const resetRoomBase: RoomState = {
+        ...state.room,
+        isBreakerTripped: false,
+        overloadTicks: 0,
+        overloadCountdownTicks: 0,
+        powerOverloadActive: false,
+      };
+      const usage = computeRoomResourceUsage(
+        hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        racks,
+        buildUsageOptions(resetRoomBase, state.tick),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'power',
+        'Main electrical breaker reset — power restored to CPD.',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          racks,
+          hardware,
+          room: applyUsageToRoom(resetRoomBase, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'UPGRADE_GRID_TIER': {
+      const currentTier = getGridTierDefinition(state.room.gridTierId);
+      const targetTier =
+        action.tierId !== undefined
+          ? GRID_TIERS_BY_ID[action.tierId]
+          : getNextGridTierDefinition(state.room.gridTierId);
+
+      if (!targetTier) {
+        return rejectAction(
+          state,
+          action,
+          action.tierId !== undefined
+            ? `Unknown grid tier id: ${action.tierId}`
+            : 'Already at maximum contracted grid tier',
+        );
+      }
+
+      if (targetTier.tier <= currentTier.tier) {
+        return rejectAction(
+          state,
+          action,
+          `Target grid tier ${targetTier.name} is not higher than current ${currentTier.name}`,
+        );
+      }
+
+      if (
+        targetTier.requiredTechId !== null &&
+        !state.research.completedTechIds.includes(targetTier.requiredTechId)
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Requires research: ${targetTier.requiredTechId}`,
+        );
+      }
+
+      if (state.money < targetTier.upgradeCost) {
+        return rejectAction(
+          state,
+          action,
+          `Insufficient funds ($${state.money.toFixed(0)} < $${targetTier.upgradeCost})`,
+        );
+      }
+
+      const upgradedRoomBase: RoomState = {
+        ...state.room,
+        gridTierId: targetTier.id,
+        contractedGridWatts: targetTier.contractedGridWatts,
+        maxPowerWatts: Math.max(
+          targetTier.contractedGridWatts,
+          modifiers.maxPowerWatts,
+        ),
+        gridFixedCostPerTick: targetTier.gridFixedCostPerTick,
+      };
+      const usage = computeRoomResourceUsage(
+        state.hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        state.racks,
+        buildUsageOptions(upgradedRoomBase, state.tick),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'power',
+        `Upgraded electrical grid to ${targetTier.name} (${targetTier.contractedGridWatts}W, -$${targetTier.upgradeCost}, fixed $${targetTier.gridFixedCostPerTick.toFixed(2)}/t)`,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - targetTier.upgradeCost,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          room: applyUsageToRoom(upgradedRoomBase, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+            lastTickGridFixedCost: usage.gridFixedCostPerTick,
+            totalCapexSpent:
+              state.economy.totalCapexSpent + targetTier.upgradeCost,
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -1900,14 +2064,9 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           modifiers,
           state.activeIncidents,
           state.racks,
+          buildUsageOptions(state.room, state.tick),
         );
-        room = {
-          ...state.room,
-          currentPowerWatts: usage.currentPowerWatts,
-          totalPowerWatts: usage.currentPowerWatts,
-          powerLoadRatio: usage.powerLoadRatio,
-          powerOverloadActive: usage.powerOverloadActive,
-        };
+        room = applyUsageToRoom(state.room, usage);
         logMessage = `Test de baterías UPS (-${pctPower}% consumo por ${MAINTENANCE_CONFIG.powerBoostDurationTicks}t)`;
         feedbackText = `UPS OK · -${pctPower}% W`;
         feedbackTone = 'info';
@@ -1936,6 +2095,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         {
           ...state,
           totalPowerWatts: room.currentPowerWatts,
+          maxPowerWatts: room.contractedGridWatts,
           hardware,
           room,
           engineer: burnoutRes.engineer,

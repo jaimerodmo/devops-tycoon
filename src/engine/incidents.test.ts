@@ -72,11 +72,13 @@ describe('Era 1 realistic incident triggering, resolution, and automation', () =
     expect(state.hardware.find((h) => h.id === server.id)?.status).toBe(
       'OFFLINE_BROKEN',
     );
-    // Broken PSU draws 0 watts; remaining draw is starter ToR (45W) + Perimeter FW (45W) + 5U cabinet (25W)
-    expect(state.room.currentPowerWatts).toBe(
-      HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
+    // Broken PSU draws 0 watts; remaining draw is (ToR + Perimeter FW + 5U cabinet) * PUE
+    expect(state.room.currentPowerWatts).toBeCloseTo(
+      (HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
         HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts +
-        RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts,
+        RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts) *
+        state.room.pue,
+      6,
     );
 
     const moneyBefore = state.money;

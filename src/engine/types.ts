@@ -1,6 +1,8 @@
 import type {
   BurnoutStateId,
+  ElectricityTariffPeriod,
   EraId,
+  GridTierId,
   HardwareCategory,
   HardwareId,
   IncidentId,
@@ -46,7 +48,8 @@ export type HardwareStatus =
   | 'NETWORK_ISOLATED'
   | 'HUNG'
   | 'REBOOTING'
-  | 'OFFLINE_MANUAL';
+  | 'OFFLINE_MANUAL'
+  | 'POWER_OUTAGE';
 
 /**
  * A structured 5U physical rack cabinet placed on a CPD floor slot:
@@ -70,6 +73,7 @@ export interface RackCabinetInstance {
   readonly payloadFreeU: number;
   readonly installedHardwareIds: readonly string[];
   readonly purchasedAtTick: number;
+  readonly ecoModeActive: boolean;
 }
 
 /**
@@ -98,6 +102,8 @@ export interface HardwareInstance {
   readonly ramWarningLogged: boolean;
   readonly maintenanceCooldownRemaining: number;
   readonly maintenanceBoostRemainingTicks: number;
+  readonly batteryWh: number;
+  readonly batteryChargeRatio: number;
 }
 
 /**
@@ -193,6 +199,25 @@ export interface RoomState {
   readonly powerLoadRatio: number;
   readonly powerOverloadActive: boolean;
   readonly powerZoneUnlocked: boolean;
+  readonly gridTierId: GridTierId;
+  readonly contractedGridWatts: number;
+  readonly gridFixedCostPerTick: number;
+  readonly pue: number;
+  readonly itAndCoolingWatts: number;
+  readonly ecoModeActive: boolean;
+  readonly upsBatteryWh: number;
+  readonly upsBatteryCapacityWh: number;
+  readonly upsBatteryPercent: number;
+  readonly upsDischargingWatts: number;
+  readonly upsChargingWatts: number;
+  readonly gridPowerDrawWatts: number;
+  readonly overloadTicks: number;
+  readonly overloadCountdownTicks: number;
+  readonly isBreakerTripped: boolean;
+  readonly gridOutageRemainingTicks: number;
+  readonly gridOutageCooldownTicks: number;
+  readonly tariffPeriod: ElectricityTariffPeriod;
+  readonly tariffMultiplier: number;
   readonly temperatureC: number;
   readonly thermalState: ThermalStateId;
   readonly thermalShutdownActive: boolean;
@@ -245,6 +270,8 @@ export interface EconomyState {
   readonly lastTickRevenue: number;
   readonly lastTickMaintenance: number;
   readonly lastTickElectricity: number;
+  readonly lastTickVariableElectricity: number;
+  readonly lastTickGridFixedCost: number;
   readonly energyCostPerTick: number;
   readonly lastTickOpex: number;
   readonly lastTickNetIncome: number;
@@ -357,7 +384,7 @@ export interface ActionResult {
  * Current schema version for serialized GameState snapshots.
  * Increment whenever breaking/additive save structure changes require migration defaults.
  */
-export const CURRENT_SAVE_VERSION = 1;
+export const CURRENT_SAVE_VERSION = 2;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
@@ -447,6 +474,13 @@ export type GameAction =
   | { readonly type: 'CANCEL_DELIVERY'; readonly deliveryId: string }
   | { readonly type: 'SELL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'TOGGLE_HARDWARE_POWER'; readonly instanceId: string }
+  | {
+      readonly type: 'TOGGLE_ECO_MODE';
+      readonly rackId?: string;
+      readonly enabled?: boolean;
+    }
+  | { readonly type: 'RESET_BREAKER' }
+  | { readonly type: 'UPGRADE_GRID_TIER'; readonly tierId?: GridTierId }
   | { readonly type: 'RESOLVE_INCIDENT'; readonly incidentInstanceId: string }
   | { readonly type: 'REBOOT_SERVER'; readonly instanceId: string }
   | { readonly type: 'CLEAN_LOGS'; readonly instanceId: string }

@@ -182,21 +182,15 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     era: 1,
     tier: 3,
     branch: 'infra',
-    name: 'Servidores Rack 2U Enterprise + Acometida 5kW',
+    name: 'Servidores Rack 2U Enterprise',
     description:
-      'Desbloquea el Servidor Rack 2U Enterprise (200 req/s, RAID-1) y amplía la acometida eléctrica de la sala de 3,000 W a 5,000 W.',
+      'Desbloquea el Servidor Rack 2U Enterprise (200 req/s, 260 W pico, RAID-1), logrando un 35% más de eficiencia energética por RPS.',
     prerequisites: ['tech_gigabit_networking', 'tech_ups_surge_protection'],
     moneyCost: 1100,
     researchTicks: 60,
     unlocksHardwareIds: ['hw_rack_2u_ent'],
     unlocksEraId: null,
-    modifiers: [
-      {
-        target: 'room.maxPowerWatts',
-        operation: 'set',
-        value: 5000,
-      },
-    ],
+    modifiers: [],
   },
   {
     id: 'tech_hot_cold_aisle',

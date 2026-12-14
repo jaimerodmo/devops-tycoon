@@ -1,7 +1,9 @@
 import {
   BURNOUT_CONFIG,
+  GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
+  POWER_CONFIG,
   RACK_CABINETS_BY_ID,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -9,7 +11,9 @@ import {
 } from '../data/index.ts';
 import type {
   BurnoutStateId,
+  ElectricityTariffPeriod,
   EraId,
+  GridTierId,
   HardwareId,
   IncidentId,
   RackCabinetId,
@@ -24,6 +28,11 @@ import {
   getThermalBand,
   syncRacksUsage,
 } from './modifiers.ts';
+import {
+  computeThermalPue,
+  getElectricityTariffForTick,
+  getGridTierDefinition,
+} from './power.ts';
 import { createInitialState } from './simulation.ts';
 import { CURRENT_SAVE_VERSION } from './types.ts';
 import type {
@@ -83,6 +92,12 @@ const VALID_HARDWARE_STATUSES = new Set<HardwareStatus>([
   'HUNG',
   'REBOOTING',
   'OFFLINE_MANUAL',
+  'POWER_OUTAGE',
+]);
+const VALID_TARIFF_PERIODS = new Set<ElectricityTariffPeriod>([
+  'TARIFF_VALLEY',
+  'TARIFF_FLAT',
+  'TARIFF_PEAK',
 ]);
 const VALID_ENGINEER_TASK_KINDS = new Set<EngineerTaskKind>([
   'install_hardware',
@@ -137,6 +152,9 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'CANCEL_DELIVERY',
   'SELL_HARDWARE',
   'TOGGLE_HARDWARE_POWER',
+  'TOGGLE_ECO_MODE',
+  'RESET_BREAKER',
+  'UPGRADE_GRID_TIER',
   'RESOLVE_INCIDENT',
   'REBOOT_SERVER',
   'CLEAN_LOGS',
@@ -253,6 +271,13 @@ function isTechId(value: unknown): value is TechId {
   );
 }
 
+function isGridTierId(value: unknown): value is GridTierId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(GRID_TIERS_BY_ID, value)
+  );
+}
+
 function deserializeRacks(
   raw: unknown,
   defaults: readonly RackCabinetInstance[],
@@ -299,6 +324,7 @@ function deserializeRacks(
           )
         : [],
       purchasedAtTick: readNonNegInt(entry.purchasedAtTick, 0),
+      ecoModeActive: readBoolean(entry.ecoModeActive, false),
     });
   }
 
@@ -330,8 +356,21 @@ function deserializeHardware(
         ? (entry.status as HardwareStatus)
         : 'ONLINE';
     const isCompute = spec.specs.kind === 'compute';
+    const isPower = spec.specs.kind === 'power';
     const defaultDiskRatio = isCompute ? spec.specs.baseDiskUsedRatio : 0;
     const defaultDiskGb = isCompute ? spec.specs.diskGb * defaultDiskRatio : 0;
+    const batteryCapWh = isPower ? spec.specs.batteryCapacityWh : 0;
+    const batteryWh = isPower
+      ? readClampedNumber(entry.batteryWh, batteryCapWh, 0, batteryCapWh)
+      : 0;
+    const batteryChargeRatio = isPower
+      ? readClampedNumber(
+          entry.batteryChargeRatio,
+          batteryCapWh > 0 ? batteryWh / batteryCapWh : 0,
+          0,
+          1,
+        )
+      : 0;
 
     sanitized.push({
       id: readString(entry.id, `hw_${i + 1}`),
@@ -370,6 +409,8 @@ function deserializeHardware(
         entry.maintenanceBoostRemainingTicks,
         0,
       ),
+      batteryWh,
+      batteryChargeRatio,
     });
   }
 
@@ -560,6 +601,7 @@ function deserializeRoom(
   computedUsage: ReturnType<typeof computeRoomResourceUsage>,
   derivedMaxPowerWatts: number,
   derivedPowerZoneUnlocked: boolean,
+  tick: number,
 ): RoomState {
   const src = isRecord(raw) ? raw : {};
   const temperatureC = Math.max(
@@ -579,9 +621,47 @@ function deserializeRoom(
     VALID_THERMAL_STATES.has(src.thermalState as ThermalStateId)
       ? (src.thermalState as ThermalStateId)
       : derivedThermalState;
+
+  const hasExplicitGridTier = isGridTierId(src.gridTierId);
+  const gridTierId: GridTierId = isGridTierId(src.gridTierId)
+    ? src.gridTierId
+    : POWER_CONFIG.initialGridTierId;
+  const gridTier = getGridTierDefinition(gridTierId);
+  const contractedGridWatts = hasExplicitGridTier
+    ? readPositiveInt(src.contractedGridWatts, gridTier.contractedGridWatts)
+    : Math.max(gridTier.contractedGridWatts, derivedMaxPowerWatts);
+  const maxPowerWatts = hasExplicitGridTier
+    ? readPositiveInt(src.maxPowerWatts, contractedGridWatts)
+    : contractedGridWatts;
+  const gridFixedCostPerTick = readNonNegNumber(
+    src.gridFixedCostPerTick,
+    gridTier.gridFixedCostPerTick,
+  );
+  const derivedPue = computeThermalPue(temperatureC);
+  const pue = readClampedNumber(
+    src.pue,
+    derivedPue,
+    POWER_CONFIG.pueMin,
+    POWER_CONFIG.pueMax,
+  );
+  const isBreakerTripped = readBoolean(src.isBreakerTripped, false);
   const currentPowerWatts = readNonNegNumber(
     src.currentPowerWatts,
     computedUsage.currentPowerWatts,
+  );
+  const itAndCoolingWatts = readNonNegNumber(
+    src.itAndCoolingWatts,
+    computedUsage.itAndCoolingWatts,
+  );
+  const derivedTariff = getElectricityTariffForTick(tick);
+  const tariffPeriod =
+    typeof src.tariffPeriod === 'string' &&
+    VALID_TARIFF_PERIODS.has(src.tariffPeriod as ElectricityTariffPeriod)
+      ? (src.tariffPeriod as ElectricityTariffPeriod)
+      : derivedTariff.period;
+  const tariffMultiplier = readNonNegNumber(
+    src.tariffMultiplier,
+    derivedTariff.multiplier,
   );
 
   return {
@@ -594,7 +674,7 @@ function deserializeRoom(
       src.pendingRackUnits,
       computedUsage.pendingRackUnits,
     ),
-    maxPowerWatts: readPositiveInt(src.maxPowerWatts, derivedMaxPowerWatts),
+    maxPowerWatts,
     currentPowerWatts,
     totalPowerWatts: readNonNegNumber(src.totalPowerWatts, currentPowerWatts),
     pendingPowerWatts: readNonNegNumber(
@@ -613,6 +693,39 @@ function deserializeRoom(
       src.powerZoneUnlocked,
       derivedPowerZoneUnlocked,
     ),
+    gridTierId,
+    contractedGridWatts,
+    gridFixedCostPerTick,
+    pue,
+    itAndCoolingWatts,
+    ecoModeActive: readBoolean(src.ecoModeActive, false),
+    upsBatteryWh: readNonNegNumber(
+      src.upsBatteryWh,
+      computedUsage.upsBatteryWh,
+    ),
+    upsBatteryCapacityWh: readNonNegNumber(
+      src.upsBatteryCapacityWh,
+      computedUsage.upsBatteryCapacityWh,
+    ),
+    upsBatteryPercent: readClampedNumber(
+      src.upsBatteryPercent,
+      computedUsage.upsBatteryPercent,
+      0,
+      100,
+    ),
+    upsDischargingWatts: readNonNegNumber(src.upsDischargingWatts, 0),
+    upsChargingWatts: readNonNegNumber(src.upsChargingWatts, 0),
+    gridPowerDrawWatts: readNonNegNumber(
+      src.gridPowerDrawWatts,
+      currentPowerWatts,
+    ),
+    overloadTicks: readNonNegInt(src.overloadTicks, 0),
+    overloadCountdownTicks: readNonNegInt(src.overloadCountdownTicks, 0),
+    isBreakerTripped,
+    gridOutageRemainingTicks: readNonNegInt(src.gridOutageRemainingTicks, 0),
+    gridOutageCooldownTicks: readNonNegInt(src.gridOutageCooldownTicks, 0),
+    tariffPeriod,
+    tariffMultiplier,
     temperatureC,
     thermalState,
     thermalShutdownActive,
@@ -729,11 +842,20 @@ function deserializeEconomy(
   raw: unknown,
   defaults: EconomyState,
   computedEnergyCostPerTick: number,
+  computedGridFixedCostPerTick: number,
 ): EconomyState {
   const src = isRecord(raw) ? raw : {};
   const lastTickElectricity = readNonNegNumber(
     src.lastTickElectricity,
     defaults.lastTickElectricity,
+  );
+  const lastTickGridFixedCost = readNonNegNumber(
+    src.lastTickGridFixedCost,
+    computedGridFixedCostPerTick,
+  );
+  const lastTickVariableElectricity = readNonNegNumber(
+    src.lastTickVariableElectricity,
+    Math.max(0, lastTickElectricity - lastTickGridFixedCost),
   );
   return {
     lastTickRevenue: readFiniteNumber(
@@ -745,6 +867,8 @@ function deserializeEconomy(
       defaults.lastTickMaintenance,
     ),
     lastTickElectricity,
+    lastTickVariableElectricity,
+    lastTickGridFixedCost,
     energyCostPerTick: readNonNegNumber(
       src.energyCostPerTick,
       lastTickElectricity > 0 ? lastTickElectricity : computedEnergyCostPerTick,
@@ -1041,12 +1165,32 @@ export function deserializeGameState(raw: unknown): GameState {
 
   const racks = syncRacksUsage(rawRacks, hardware, pendingDeliveries);
   const modifiers = getDerivedModifiers(completedTechIds);
+  const rawRoomRecord = isRecord(parsed.room) ? parsed.room : {};
+  const hasExplicitRoomGridTier = isGridTierId(rawRoomRecord.gridTierId);
+  const rawGridTierId: GridTierId = isGridTierId(rawRoomRecord.gridTierId)
+    ? rawRoomRecord.gridTierId
+    : POWER_CONFIG.initialGridTierId;
+  const rawTempC = Math.max(
+    THERMAL_CONFIG.ambientTempC,
+    readFiniteNumber(rawRoomRecord.temperatureC, defaults.room.temperatureC),
+  );
+  const rawTariff = getElectricityTariffForTick(tick);
   const computedUsage = computeRoomResourceUsage(
     hardware,
     pendingDeliveries,
     modifiers,
     activeIncidents,
     racks,
+    {
+      temperatureC: rawTempC,
+      roomEcoModeActive: readBoolean(rawRoomRecord.ecoModeActive, false),
+      gridTierId: rawGridTierId,
+      tariffMultiplier: readNonNegNumber(
+        rawRoomRecord.tariffMultiplier,
+        rawTariff.multiplier,
+      ),
+      isBreakerTripped: readBoolean(rawRoomRecord.isBreakerTripped, false),
+    },
   );
 
   const engineer = deserializeEngineer(parsed.engineer, defaults.engineer);
@@ -1056,6 +1200,7 @@ export function deserializeGameState(raw: unknown): GameState {
     computedUsage,
     modifiers.maxPowerWatts,
     modifiers.powerZoneUnlocked,
+    tick,
   );
   const traffic = deserializeTraffic(parsed.traffic, defaults.traffic);
   const trafficMetrics = deserializeTrafficMetrics(
@@ -1067,6 +1212,7 @@ export function deserializeGameState(raw: unknown): GameState {
     parsed.economy,
     defaults.economy,
     computedUsage.energyCostPerTick,
+    room.gridFixedCostPerTick,
   );
   const sla = deserializeSla(parsed.sla, defaults.sla);
   const era2Progress = deserializeEra2Progress(
@@ -1089,7 +1235,9 @@ export function deserializeGameState(raw: unknown): GameState {
       parsed.totalPowerWatts,
       room.currentPowerWatts,
     ),
-    maxPowerWatts: readPositiveInt(parsed.maxPowerWatts, room.maxPowerWatts),
+    maxPowerWatts: hasExplicitRoomGridTier
+      ? readPositiveInt(parsed.maxPowerWatts, room.maxPowerWatts)
+      : room.maxPowerWatts,
     energyCostPerTick: readNonNegNumber(
       parsed.energyCostPerTick,
       economy.energyCostPerTick,
