@@ -152,6 +152,8 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'CANCEL_DELIVERY',
   'SELL_HARDWARE',
   'TOGGLE_HARDWARE_POWER',
+  'TOGGLE_AC_TURBO',
+  'UPGRADE_COOLING_UNIT',
   'TOGGLE_ECO_MODE',
   'RESET_BREAKER',
   'UPGRADE_GRID_TIER',
@@ -357,6 +359,7 @@ function deserializeHardware(
         : 'ONLINE';
     const isCompute = spec.specs.kind === 'compute';
     const isPower = spec.specs.kind === 'power';
+    const isCooling = spec.specs.kind === 'cooling';
     const defaultDiskRatio = isCompute ? spec.specs.baseDiskUsedRatio : 0;
     const defaultDiskGb = isCompute ? spec.specs.diskGb * defaultDiskRatio : 0;
     const batteryCapWh = isPower ? spec.specs.batteryCapacityWh : 0;
@@ -371,6 +374,10 @@ function deserializeHardware(
           1,
         )
       : 0;
+    const filterHealth = isCooling
+      ? readClampedNumber(entry.filterHealth, 100, 0, 100)
+      : 0;
+    const turboMode = isCooling ? readBoolean(entry.turboMode, false) : false;
 
     sanitized.push({
       id: readString(entry.id, `hw_${i + 1}`),
@@ -411,6 +418,8 @@ function deserializeHardware(
       ),
       batteryWh,
       batteryChargeRatio,
+      filterHealth,
+      turboMode,
     });
   }
 
@@ -601,6 +610,7 @@ function deserializeRoom(
   computedUsage: ReturnType<typeof computeRoomResourceUsage>,
   derivedMaxPowerWatts: number,
   derivedPowerZoneUnlocked: boolean,
+  derivedColdAisleContainment: boolean,
   tick: number,
 ): RoomState {
   const src = isRecord(raw) ? raw : {};
@@ -736,6 +746,10 @@ function deserializeRoom(
     coolingCapacityUnits: readNonNegNumber(
       src.coolingCapacityUnits,
       defaults.coolingCapacityUnits,
+    ),
+    hasColdAisleContainment: readBoolean(
+      src.hasColdAisleContainment,
+      derivedColdAisleContainment,
     ),
     emergencyVentRemainingTicks: readNonNegInt(
       src.emergencyVentRemainingTicks,
@@ -1194,12 +1208,17 @@ export function deserializeGameState(raw: unknown): GameState {
   );
 
   const engineer = deserializeEngineer(parsed.engineer, defaults.engineer);
+  const derivedColdAisleContainment =
+    typeof parsed.hasColdAisleContainment === 'boolean'
+      ? parsed.hasColdAisleContainment
+      : modifiers.coldAisleContainmentUnlocked;
   const room = deserializeRoom(
     parsed.room,
     defaults.room,
     computedUsage,
     modifiers.maxPowerWatts,
     modifiers.powerZoneUnlocked,
+    derivedColdAisleContainment,
     tick,
   );
   const traffic = deserializeTraffic(parsed.traffic, defaults.traffic);
@@ -1263,6 +1282,7 @@ export function deserializeGameState(raw: unknown): GameState {
       activeResearch,
     },
     era2Progress,
+    hasColdAisleContainment: room.hasColdAisleContainment,
     logs,
     recentFeedback,
     lastActionResult,

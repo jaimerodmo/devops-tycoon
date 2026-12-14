@@ -330,6 +330,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       thermalShutdownActive: false,
       heatOutputUnits: 0,
       coolingCapacityUnits: THERMAL_CONFIG.passiveCoolingUnits,
+      hasColdAisleContainment: false,
       emergencyVentRemainingTicks: 0,
       tempWarningLogged: false,
     },
@@ -397,6 +398,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       money: initialBudget,
       completedTechIds,
     }),
+    hasColdAisleContainment: false,
     logs: initialLog.logs,
     recentFeedback: [],
     lastActionResult: null,
@@ -588,11 +590,16 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     hardware,
     activeIncidents,
     modifiers,
+    hasColdAisleContainment:
+      state.hasColdAisleContainment ||
+      room.hasColdAisleContainment ||
+      modifiers.coldAisleContainmentUnlocked,
     logs,
     nextLogId,
     maxLogEntries,
   });
   room = thermalRes.room;
+  hardware = [...thermalRes.hardware];
   const currentThermalBand = thermalRes.thermalBand;
   logs = thermalRes.logs;
   nextLogId = thermalRes.nextLogId;
@@ -901,6 +908,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       activeResearch,
     },
     era2Progress,
+    hasColdAisleContainment: room.hasColdAisleContainment,
     logs,
     recentFeedback,
   };

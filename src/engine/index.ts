@@ -25,6 +25,7 @@ export {
   distributeRoundRobinTraffic,
 } from './traffic.ts';
 export { applyAction } from './actions.ts';
+export { computeCoolingFilterEfficiency } from './thermal.ts';
 export { createInitialState, stepTick } from './simulation.ts';
 export { deserializeGameState, serializeGameState } from './serialization.ts';
 export { advanceTick, INITIAL_STATE } from './tick.ts';

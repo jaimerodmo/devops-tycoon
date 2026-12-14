@@ -51,6 +51,8 @@ function makeServer(
     maintenanceBoostRemainingTicks: 0,
     batteryWh: 0,
     batteryChargeRatio: 0,
+    filterHealth: 0,
+    turboMode: false,
     ...overrides,
   };
 }
@@ -89,6 +91,8 @@ function makeUps(
     maintenanceBoostRemainingTicks: 0,
     batteryWh: currentWh,
     batteryChargeRatio: capWh > 0 ? currentWh / capWh : 0,
+    filterHealth: 0,
+    turboMode: false,
   };
 }
 
@@ -131,6 +135,8 @@ function makeOverloadedRoom(params: {
     maintenanceBoostRemainingTicks: 0,
     batteryWh: 0,
     batteryChargeRatio: 0,
+    filterHealth: 100,
+    turboMode: false,
   }));
   const count = params.serverCount ?? 14;
   // Standalone high-load 2U servers at tick 500 (~320+ RPS demand) to exceed 3500W reliably
@@ -325,7 +331,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     // 1. Peak Shaving during overload (> 3500W) with a Rack UPS (1000 Wh / 2000 W max discharge)
     const rackUps = makeUps('ups_rack_1', 'hw_ups_basic', null);
     let state = makeOverloadedRoom({
-      serverCount: 16,
+      serverCount: 21,
       upsUnits: [rackUps],
       contractedGridWatts: 3500,
     });
@@ -402,7 +408,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
 
   it('runs overload countdown, trips electrical breaker (dropping SLA), and recovers via Eco Mode + RESET_BREAKER', () => {
     let state = makeOverloadedRoom({
-      serverCount: 16,
+      serverCount: 18,
       upsUnits: [],
       contractedGridWatts: 3500,
     });

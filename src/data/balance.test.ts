@@ -148,6 +148,8 @@ function simulateEra1Progression(
     hw_switch_basic: 0,
     hw_switch_gigabit: 0,
     hw_cooling_ac_basic: 0,
+    hw_cooling_crac: 0,
+    hw_cooling_chiller: 0,
     hw_ups_basic: 0,
     hw_ups_floor: 0,
   };
@@ -758,7 +760,7 @@ describe('Era 1 Data Invariants & Sanity', () => {
   });
 
   it('validates the Era 1 tech tree is an acyclic DAG with bidirectional hardware unlocks', () => {
-    expect(ERA1_TECH_TREE.length).toBe(10);
+    expect(ERA1_TECH_TREE.length).toBe(13);
 
     // Check unique IDs, positive costs/ticks, and valid references
     const visiting = new Set<TechId>();
@@ -1564,5 +1566,63 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
       ELECTRICITY_TARIFF_SCHEDULE.find((p) => p.period === 'TARIFF_PEAK')
         ?.multiplier,
     ).toBeCloseTo(2.3, 6);
+  });
+
+  it('validates IT-watt thermal coupling, calibrated 1-2 Split A/C capacities, and CRAC/Chiller W/cooling scaling', () => {
+    expect(THERMAL_CONFIG.itWattsToHeatFactor).toBeGreaterThan(0);
+    expect(THERMAL_CONFIG.coldAisleContainmentMultiplier).toBeCloseTo(1.35, 6);
+    expect(THERMAL_CONFIG.filterDegradationPerTick).toBeGreaterThan(0);
+    expect(THERMAL_CONFIG.minFilterCoolingEfficiency).toBeCloseTo(0.5, 6);
+    expect(THERMAL_CONFIG.acTurboCoolingMultiplier).toBeCloseTo(1.4, 6);
+    expect(THERMAL_CONFIG.acTurboPowerMultiplier).toBeCloseTo(1.6, 6);
+    expect(THERMAL_CONFIG.coolingRoomMaxSlots).toBe(2);
+
+    const split = HARDWARE_BY_ID.hw_cooling_ac_basic;
+    const crac = HARDWARE_BY_ID.hw_cooling_crac;
+    const chiller = HARDWARE_BY_ID.hw_cooling_chiller;
+
+    // CRAC (~2.8x) and Chiller (~6x) cooling capacities
+    expect(crac.coolingCapacityUnits / split.coolingCapacityUnits).toBeGreaterThanOrEqual(2.7);
+    expect(crac.coolingCapacityUnits / split.coolingCapacityUnits).toBeLessThanOrEqual(2.9);
+    expect(chiller.coolingCapacityUnits / split.coolingCapacityUnits).toBeCloseTo(6.0, 2);
+
+    // Higher cooling tiers strictly improve W/cooling efficiency
+    const splitWPerCool = split.powerDrawWatts / split.coolingCapacityUnits;
+    const cracWPerCool = crac.powerDrawWatts / crac.coolingCapacityUnits;
+    const chillerWPerCool = chiller.powerDrawWatts / chiller.coolingCapacityUnits;
+    expect(cracWPerCool).toBeLessThan(splitWPerCool);
+    expect(chillerWPerCool).toBeLessThan(cracWPerCool);
+
+    // 1 Split A/C keeps 1 full 1U rack (4x 1U + ToR GbE + Edge FW + Rack 5U) <= 23°C
+    const oneFull1uRackWatts =
+      RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts +
+      HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts +
+      HARDWARE_BY_ID.hw_switch_gigabit.powerDrawWatts +
+      4 * HARDWARE_BY_ID.hw_rack_1u.powerDrawWatts;
+    const oneRackHeat = oneFull1uRackWatts * THERMAL_CONFIG.itWattsToHeatFactor;
+    const oneSplitCooling =
+      THERMAL_CONFIG.passiveCoolingUnits + split.coolingCapacityUnits;
+    const oneRackEqTemp =
+      THERMAL_CONFIG.ambientTempC +
+      Math.max(0, oneRackHeat - oneSplitCooling) /
+        THERMAL_CONFIG.ambientDissipationPerDegree;
+    expect(oneRackEqTemp).toBeGreaterThanOrEqual(21.0);
+    expect(oneRackEqTemp).toBeLessThanOrEqual(23.0);
+
+    // 2 Split A/Cs comfortably support 3 standard Era 1 racks (< 28°C optimal band)
+    const threeStdRacksWatts =
+      3 *
+        (RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts +
+          HARDWARE_BY_ID.hw_switch_gigabit.powerDrawWatts +
+          4 * HARDWARE_BY_ID.hw_rack_1u.powerDrawWatts) +
+      HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts;
+    const threeRacksHeat = threeStdRacksWatts * THERMAL_CONFIG.itWattsToHeatFactor;
+    const twoSplitsCooling =
+      THERMAL_CONFIG.passiveCoolingUnits + 2 * split.coolingCapacityUnits;
+    const threeRacksEqTemp =
+      THERMAL_CONFIG.ambientTempC +
+      Math.max(0, threeRacksHeat - twoSplitsCooling) /
+        THERMAL_CONFIG.ambientDissipationPerDegree;
+    expect(threeRacksEqTemp).toBeLessThan(28.0);
   });
 });
