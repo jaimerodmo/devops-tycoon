@@ -3,6 +3,7 @@ import {
   ECONOMY_CONFIG,
   HARDWARE_BY_ID,
   RACK_CABINETS_BY_ID,
+  THERMAL_CONFIG,
 } from '../data/index.ts';
 import type {
   GameAction,
@@ -64,6 +65,9 @@ export function estimateUnitDisplayWatts(unit: HardwareInstance): number {
       spec.idlePowerDrawWatts +
         (spec.powerDrawWatts - spec.idlePowerDrawWatts) * load,
     );
+  }
+  if (spec.category === 'cooling' && unit.turboMode) {
+    return Math.round(spec.powerDrawWatts * THERMAL_CONFIG.acTurboPowerMultiplier);
   }
   return Math.round(spec.powerDrawWatts);
 }

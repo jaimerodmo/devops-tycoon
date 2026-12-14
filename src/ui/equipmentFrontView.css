@@ -879,6 +879,227 @@
   font-variant-numeric: tabular-nums;
 }
 
+.efv-chassis-ac-crac {
+  background: linear-gradient(180deg, #e0f2fe 0%, #cbd5e1 68%, #94a3b8 100%);
+  box-shadow:
+    0 5px 0 #020617,
+    inset 0 4px 0 #0284c7;
+}
+
+.efv-chassis-ac-chiller {
+  background: linear-gradient(180deg, #cffafe 0%, #bae6fd 65%, #7dd3fc 100%);
+  box-shadow:
+    0 5px 0 #020617,
+    inset 0 4px 0 #06b6d4;
+}
+
+.efv-chassis-ac-turbo {
+  border-color: #38bdf8;
+  box-shadow:
+    0 0 0 2px rgba(56, 189, 248, 0.45),
+    0 5px 0 #020617,
+    inset 0 4px 0 #22d3ee;
+}
+
+.efv-chip-turbo {
+  border-color: #22d3ee;
+  background: #083344;
+  color: #a5f3fc;
+}
+
+.efv-ac-louver-turbo {
+  animation-duration: 0.9s;
+  background: linear-gradient(180deg, #e0f2fe 0%, #38bdf8 100%);
+}
+
+.efv-ac-breeze-turbo {
+  background: #a5f3fc;
+  animation-duration: 0.7s;
+}
+
+.efv-ac-turbo-switch {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 2.5px solid #0f172a;
+  background: #1e293b;
+  color: #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #0f172a;
+  text-align: left;
+}
+
+.efv-ac-turbo-switch:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #0f172a;
+}
+
+.efv-ac-turbo-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.efv-ac-turbo-switch-on {
+  background: linear-gradient(180deg, #0369a1 0%, #0c4a6e 100%);
+  border-color: #38bdf8;
+  color: #f0f9ff;
+}
+
+.efv-ac-turbo-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.efv-ac-turbo-title {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
+.efv-ac-turbo-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #93c5fd;
+  font-variant-numeric: tabular-nums;
+}
+
+.efv-ac-turbo-switch-on .efv-ac-turbo-meta {
+  color: #bae6fd;
+}
+
+.efv-ac-turbo-pill {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 2px solid #0f172a;
+  background: #334155;
+  color: #cbd5e1;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.efv-ac-turbo-switch-on .efv-ac-turbo-pill {
+  background: #22d3ee;
+  color: #082f49;
+}
+
+.efv-ac-filter-dock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.efv-ac-filter-meter {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: #0f172a;
+  border: 2px solid #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.efv-ac-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.efv-ac-filter-pct-ok {
+  color: #4ade80;
+}
+
+.efv-ac-filter-pct-warn {
+  color: #fbbf24;
+}
+
+.efv-ac-filter-pct-err {
+  color: #f87171;
+}
+
+.efv-filter-fill-ok {
+  background: linear-gradient(90deg, #16a34a 0%, #4ade80 100%);
+}
+
+.efv-filter-fill-warn {
+  background: #f59e0b;
+}
+
+.efv-filter-fill-err {
+  background: #ef4444;
+}
+
+.efv-ac-clean-btn {
+  flex: 0 0 auto;
+}
+
+.efv-ac-upgrades {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.efv-ac-upgrade-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 2.5px solid #0f172a;
+  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  color: #f0f9ff;
+  font-family: var(--mono);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.efv-ac-upgrade-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #0f172a;
+}
+
+.efv-ac-upgrade-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: #475569;
+  color: #e2e8f0;
+}
+
+.efv-ac-upgrade-main {
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.efv-ac-upgrade-sub {
+  font-size: 11px;
+  font-weight: 800;
+  color: #e0f2fe;
+  white-space: nowrap;
+}
+
 /* ==========================================================================
    4. SAI DE SUELO CENTRALIZADO (Industrial Floor Battery Cabinet)
    ========================================================================== */

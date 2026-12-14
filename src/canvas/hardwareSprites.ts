@@ -66,6 +66,8 @@ export interface IsoMachineHandle {
   readonly incidentKind: IncidentVisualKind | null;
   readonly selectionHalo?: Graphics;
   readonly fanRotor?: Container;
+  readonly fanRotors?: readonly Container[];
+  readonly turboMode?: boolean;
   readonly louver?: Graphics;
   readonly scanBar?: Graphics;
   readonly scanBaseX?: number;
@@ -1075,8 +1077,47 @@ export function buildIsoNetworkFirewallSprite(params: {
   };
 }
 
+function createMiniCoolingFanRotor(
+  cx: number,
+  cy: number,
+  radius: number,
+  bladeColor: number,
+): { readonly housing: Graphics; readonly rotor: Container } {
+  const housing = new Graphics();
+  housing
+    .circle(cx, cy, radius + 2)
+    .fill({ color: PALETTE.acVent })
+    .stroke({ color: PALETTE.outline, width: 1.8 });
+  housing
+    .circle(cx, cy, radius)
+    .stroke({ color: 0x475569, width: 1, alpha: 0.75 });
+
+  const rotor = new Container();
+  rotor.position.set(cx, cy);
+  const blades = new Graphics();
+  for (let b = 0; b < 4; b++) {
+    const a = (b * Math.PI) / 2;
+    const bx = Math.cos(a) * (radius - 1.4);
+    const by = Math.sin(a) * (radius - 1.4);
+    blades
+      .moveTo(0, 0)
+      .lineTo(bx, by)
+      .stroke({ color: bladeColor, width: 2.3, cap: 'round' });
+  }
+  blades
+    .circle(0, 0, 2.1)
+    .fill({ color: PALETTE.acTop })
+    .stroke({ color: PALETTE.outline, width: 1.1 });
+  rotor.addChild(blades);
+
+  return { housing, rotor };
+}
+
 /**
- * 5. Isometric Wall-Mounted Split A/C Unit (hw_cooling_ac_basic) with pure-white top lighting.
+ * 5. Isometric Wall-Mounted Cooling Units:
+ * - hw_cooling_ac_basic: Compact Split Básico with pure-white top lighting
+ * - hw_cooling_crac: Robust CRAC Industrial with dual rotating fans & precision trim
+ * - hw_cooling_chiller: Heavy-duty Chiller plant with twin condenser fans & insulated coolant pipes
  */
 export function buildIsoWallAcSprite(params: {
   readonly unit: HardwareInstance;
@@ -1087,7 +1128,11 @@ export function buildIsoWallAcSprite(params: {
   readonly styles: SpriteTextStyles;
 }): IsoMachineHandle {
   const { unit, gx, gy, roomTempC, isSelected, styles } = params;
-  const elevation = 62;
+  const isChiller = unit.hardwareId === 'hw_cooling_chiller';
+  const isCrac = unit.hardwareId === 'hw_cooling_crac';
+  const isTurbo = unit.turboMode;
+
+  const elevation = isChiller ? 50 : isCrac ? 55 : 62;
   const pos = isoToScreen(gx, gy, elevation);
   const running = isUnitRunning(unit);
   const incidentKind = resolveIncidentVisualKind(unit);
@@ -1099,11 +1144,11 @@ export function buildIsoWallAcSprite(params: {
   const visualRoot = new Container();
   container.addChild(visualRoot);
 
-  const halfW = 30;
-  const halfH = 15;
-  const height = 26;
+  const halfW = isChiller ? 37 : isCrac ? 34 : 30;
+  const halfH = isChiller ? 18.5 : isCrac ? 17 : 15;
+  const height = isChiller ? 42 : isCrac ? 36 : 26;
 
-  // Soft cast shadow on the light metallic wall behind & below the A/C unit
+  // Soft cast shadow on the light metallic wall behind & below the cooling unit
   const wallShadowG = new Graphics();
   wallShadowG
     .poly([
@@ -1116,7 +1161,7 @@ export function buildIsoWallAcSprite(params: {
       -halfW + 5,
       -height + 10,
     ])
-    .fill({ color: PALETTE.outline, alpha: 0.22 });
+    .fill({ color: PALETTE.outline, alpha: 0.24 });
   visualRoot.addChild(wallShadowG);
 
   let selectionHalo: Graphics | undefined;
@@ -1128,6 +1173,30 @@ export function buildIsoWallAcSprite(params: {
     visualRoot.addChild(selectionHalo);
   }
 
+  const topColor = isChiller
+    ? 0xbae6fd
+    : isCrac
+      ? 0xe0f2fe
+      : PALETTE.acTop;
+  const leftColor = isChiller
+    ? 0x475569
+    : isCrac
+      ? 0xcbd5e1
+      : PALETTE.acBody;
+  const rightColor = isChiller
+    ? 0x334155
+    : isCrac
+      ? 0x94a3b8
+      : PALETTE.acShade;
+  const accentColor =
+    isTurbo && running
+      ? 0x22d3ee
+      : isChiller
+        ? 0x06b6d4
+        : isCrac
+          ? 0x0284c7
+          : PALETTE.cooling;
+
   const body = new Graphics();
   drawIsoBox({
     g: body,
@@ -1136,47 +1205,165 @@ export function buildIsoWallAcSprite(params: {
     halfW,
     halfH,
     height,
-    topColor: PALETTE.acTop,
-    leftColor: PALETTE.acBody,
-    rightColor: PALETTE.acShade,
+    topColor,
+    leftColor,
+    rightColor,
     outlineColor: PALETTE.outline,
     strokeWidth: STROKE_HEAVY,
   });
 
-  // Top intake slats
-  body
-    .moveTo(-12, -height)
-    .lineTo(10, -height - 4)
-    .moveTo(-6, -height + 4)
-    .lineTo(16, -height)
-    .stroke({ color: 0x94a3b8, width: 2 });
+  const fanRotors: Container[] = [];
 
-  // Exhaust dark vent recess
-  body
-    .poly([-halfW + 5, -6, -4, halfH - 8, -4, halfH - 2, -halfW + 5, 0])
-    .fill({ color: PALETTE.acVent })
-    .stroke({ color: PALETTE.outline, width: 1.6 });
+  if (isChiller) {
+    // Heavy-duty insulated refrigerant pipes rising from top manifold
+    body
+      .moveTo(-16, -height - 3)
+      .lineTo(-16, -height - 12)
+      .lineTo(-4, -height - 17)
+      .stroke({ color: PALETTE.outline, width: 6.5, cap: 'round', join: 'round' });
+    body
+      .moveTo(-16, -height - 3)
+      .lineTo(-16, -height - 12)
+      .lineTo(-4, -height - 17)
+      .stroke({ color: 0x38bdf8, width: 3.2, cap: 'round', join: 'round' });
 
-  // Mini digital display bezel
-  body
-    .poly([4, -height + 16, 22, -height + 8, 22, -height + 17, 4, -height + 25])
-    .fill({ color: PALETTE.outline });
+    body
+      .moveTo(6, -height - 8)
+      .lineTo(6, -height - 16)
+      .lineTo(18, -height - 20)
+      .stroke({ color: PALETTE.outline, width: 6.5, cap: 'round', join: 'round' });
+    body
+      .moveTo(6, -height - 8)
+      .lineTo(6, -height - 16)
+      .lineTo(18, -height - 20)
+      .stroke({ color: 0x22d3ee, width: 3.2, cap: 'round', join: 'round' });
 
-  visualRoot.addChild(body);
+    // Cyan industrial accent band along left face
+    body
+      .poly([
+        -halfW + 2,
+        -height + 4,
+        -2,
+        -height + halfH + 3,
+        -2,
+        -height + halfH + 8,
+        -halfW + 2,
+        -height + 9,
+      ])
+      .fill({ color: accentColor })
+      .stroke({ color: PALETTE.outline, width: 1.4 });
 
-  // Animated cool-blue louver flap
+    // Heavy lower exhaust grille
+    body
+      .poly([-halfW + 5, -7, -4, halfH - 9, -4, halfH - 2, -halfW + 5, 0])
+      .fill({ color: PALETTE.acVent })
+      .stroke({ color: PALETTE.outline, width: 1.8 });
+
+    // Side coolant pressure gauge / telemetry screen on right face
+    body
+      .poly([5, -height + 18, 28, -height + 8, 28, -height + 21, 5, -height + 31])
+      .fill({ color: PALETTE.outline })
+      .stroke({ color: running ? accentColor : 0x475569, width: 1.4 });
+
+    visualRoot.addChild(body);
+
+    // Twin heavy-duty condenser fans on left face
+    const bladeColor = running
+      ? isTurbo
+        ? 0xa5f3fc
+        : 0x38bdf8
+      : 0x64748b;
+    const fan1 = createMiniCoolingFanRotor(-halfW + 11, -height + 22, 6.2, bladeColor);
+    const fan2 = createMiniCoolingFanRotor(-halfW + 25, -height + 29, 6.2, bladeColor);
+    visualRoot.addChild(fan1.housing, fan1.rotor, fan2.housing, fan2.rotor);
+    fanRotors.push(fan1.rotor, fan2.rotor);
+  } else if (isCrac) {
+    // Precision CRAC top intake grilles
+    body
+      .moveTo(-16, -height + 1)
+      .lineTo(10, -height - 5)
+      .moveTo(-10, -height + 5)
+      .lineTo(16, -height - 1)
+      .moveTo(-4, -height + 9)
+      .lineTo(22, -height + 3)
+      .stroke({ color: 0x64748b, width: 2 });
+
+    // Blue industrial precision trim stripe
+    body
+      .poly([
+        -halfW + 2,
+        -height + 3,
+        -2,
+        -height + halfH + 2,
+        -2,
+        -height + halfH + 6,
+        -halfW + 2,
+        -height + 7,
+      ])
+      .fill({ color: accentColor })
+      .stroke({ color: PALETTE.outline, width: 1.3 });
+
+    // Lower exhaust louver recess
+    body
+      .poly([-halfW + 5, -6, -4, halfH - 8, -4, halfH - 2, -halfW + 5, 0])
+      .fill({ color: PALETTE.acVent })
+      .stroke({ color: PALETTE.outline, width: 1.6 });
+
+    // Industrial telemetry display bezel on right face
+    body
+      .poly([5, -height + 17, 25, -height + 8, 25, -height + 19, 5, -height + 28])
+      .fill({ color: PALETTE.outline })
+      .stroke({ color: running ? accentColor : 0x475569, width: 1.2 });
+
+    visualRoot.addChild(body);
+
+    // Dual rotating precision fans on left face
+    const bladeColor = running
+      ? isTurbo
+        ? 0xa5f3fc
+        : 0x38bdf8
+      : 0x64748b;
+    const fan1 = createMiniCoolingFanRotor(-halfW + 10, -height + 19, 5.4, bladeColor);
+    const fan2 = createMiniCoolingFanRotor(-halfW + 23, -height + 25.5, 5.4, bladeColor);
+    visualRoot.addChild(fan1.housing, fan1.rotor, fan2.housing, fan2.rotor);
+    fanRotors.push(fan1.rotor, fan2.rotor);
+  } else {
+    // Compact Split Básico
+    // Top intake slats
+    body
+      .moveTo(-12, -height)
+      .lineTo(10, -height - 4)
+      .moveTo(-6, -height + 4)
+      .lineTo(16, -height)
+      .stroke({ color: 0x94a3b8, width: 2 });
+
+    // Exhaust dark vent recess
+    body
+      .poly([-halfW + 5, -6, -4, halfH - 8, -4, halfH - 2, -halfW + 5, 0])
+      .fill({ color: PALETTE.acVent })
+      .stroke({ color: PALETTE.outline, width: 1.6 });
+
+    // Mini digital display bezel
+    body
+      .poly([4, -height + 16, 22, -height + 8, 22, -height + 17, 4, -height + 25])
+      .fill({ color: PALETTE.outline });
+
+    visualRoot.addChild(body);
+  }
+
+  // Animated cool-blue louver flap (glows ice-cyan in Turbo Mode)
   const louver = new Graphics();
   louver
     .poly([-halfW + 6, -4, -5, halfH - 6, -5, halfH - 3, -halfW + 6, -1])
-    .fill({ color: running ? PALETTE.cooling : 0x94a3b8 })
+    .fill({ color: running ? accentColor : 0x94a3b8 })
     .stroke({ color: PALETTE.outline, width: 1.3 });
   visualRoot.addChild(louver);
 
-  // Power LED
+  // Power / Turbo LED
   const powerLed = new Graphics();
   powerLed
     .circle(-halfW + 8, -height + 8, 3.1)
-    .fill({ color: running ? PALETTE.cooling : PALETTE.ledOff })
+    .fill({ color: running ? accentColor : PALETTE.ledOff })
     .stroke({ color: PALETTE.outline, width: 1.2 });
   visualRoot.addChild(powerLed);
 
@@ -1186,17 +1373,24 @@ export function buildIsoWallAcSprite(params: {
       fontFamily: styles.pillMono.fontFamily,
       fontSize: 9.5,
       fontWeight: '700',
-      fill: running ? PALETTE.coolingCold : 0x94a3b8,
+      fill: running ? (isTurbo ? 0xa5f3fc : PALETTE.coolingCold) : 0x94a3b8,
     }),
   });
   tempLabel.anchor.set(0.5, 0.5);
-  tempLabel.position.set(13, -height + 16);
+  tempLabel.position.set(
+    isChiller ? 16 : isCrac ? 15 : 13,
+    isChiller ? -height + 19 : isCrac ? -height + 18 : -height + 16,
+  );
   visualRoot.addChild(tempLabel);
 
+  const tierPrefix = isChiller ? 'CHILLER' : isCrac ? 'CRAC' : 'A/C';
+  const turboSuffix = running && isTurbo ? ' ❄T' : '';
   const pill = createPillBadge({
-    text: running ? `A/C ${Math.round(roomTempC)}°C` : 'A/C · OFF',
+    text: running
+      ? `${tierPrefix} ${Math.round(roomTempC)}°C${turboSuffix}`
+      : `${tierPrefix} · OFF`,
     style: styles.pillMono,
-    borderColor: PALETTE.cooling,
+    borderColor: isTurbo && running ? 0x22d3ee : PALETTE.cooling,
   });
   pill.position.set(0, halfH + 10);
   visualRoot.addChild(pill);
@@ -1219,17 +1413,19 @@ export function buildIsoWallAcSprite(params: {
     visualRoot,
     hitBox: {
       x: pos.x - halfW - 6,
-      y: pos.y - height - 12,
+      y: pos.y - height - 14,
       w: (halfW + 6) * 2,
-      h: height + halfH + 22,
+      h: height + halfH + 24,
     },
     packetAnchor: { x: pos.x, y: pos.y - 10 },
     fxOrigin: { x: pos.x - 14, y: pos.y + 4 },
     isOperational: running,
-    loadRatio: running ? 1 : 0,
+    loadRatio: running ? (isTurbo ? 1.4 : 1) : 0,
     hasIncident: incidentKind !== null && incidentKind !== 'awaiting_install',
     incidentKind,
     selectionHalo,
+    fanRotors: fanRotors.length > 0 ? fanRotors : undefined,
+    turboMode: isTurbo,
     louver,
     blinkLeds: [powerLed],
     alertBadge,
@@ -1402,6 +1598,10 @@ export function getShortDeliveryLabel(hardwareId: PendingDelivery['hardwareId'])
       return 'Edge FW';
     case 'hw_cooling_ac_basic':
       return 'A/C';
+    case 'hw_cooling_crac':
+      return 'CRAC';
+    case 'hw_cooling_chiller':
+      return 'Chiller';
     case 'hw_ups_basic':
       return 'SAI 2U';
     case 'hw_ups_floor':

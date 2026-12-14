@@ -1445,3 +1445,98 @@
     display: none;
   }
 }
+
+/* Compact Thermal Breakdown Popover (opened via Top HUD TEMP pill) */
+.hud-temp-popover {
+  pointer-events: auto;
+  margin: 6px max(10px, env(safe-area-inset-right)) 0
+    max(10px, env(safe-area-inset-left));
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 2.5px solid #38bdf8;
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 420px;
+}
+
+.hud-temp-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-temp-popover-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-temp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.hud-temp-stat {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #1e293b;
+  border: 1.5px solid #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-temp-stat-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.hud-temp-stat-val {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.hud-temp-stat-sub {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.hud-temp-balance-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: #020617;
+  border: 1.5px solid #334155;
+  overflow: hidden;
+  display: flex;
+}
+
+.hud-temp-balance-heat {
+  height: 100%;
+  background: linear-gradient(90deg, #f97316 0%, #ef4444 100%);
+  transition: width 180ms ease;
+}
+
+.hud-temp-balance-cool {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9 0%, #38bdf8 100%);
+  transition: width 180ms ease;
+}
+
