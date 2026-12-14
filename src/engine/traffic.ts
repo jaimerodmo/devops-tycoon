@@ -4,6 +4,7 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  POWER_CONFIG,
 } from '../data/index.ts';
 import type { ThermalBand } from '../data/index.ts';
 import {
@@ -16,6 +17,7 @@ import type {
   DerivedModifiers,
   HardwareInstance,
   LogEntry,
+  RackCabinetInstance,
   Rng,
   TrafficBottleneck,
   TrafficMetrics,
@@ -272,9 +274,12 @@ export function simulateTrafficAndComputeStep(params: {
   readonly reputation: number;
   readonly slaTrafficMultiplier: number;
   readonly hardware: readonly HardwareInstance[];
+  readonly racks?: readonly RackCabinetInstance[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly thermalBand: ThermalBand;
   readonly thermalShutdownActive: boolean;
+  readonly roomEcoModeActive?: boolean;
+  readonly isBreakerTripped?: boolean;
   readonly modifiers: DerivedModifiers;
   readonly rateLimitRemainingTicks: number;
   readonly rateLimitUsedInCycle: boolean;
@@ -287,9 +292,12 @@ export function simulateTrafficAndComputeStep(params: {
     tick,
     reputation,
     slaTrafficMultiplier,
+    racks = [],
     activeIncidents,
     thermalBand,
     thermalShutdownActive,
+    roomEcoModeActive = false,
+    isBreakerTripped = false,
     modifiers,
     maxLogEntries,
     rng,
@@ -471,6 +479,7 @@ export function simulateTrafficAndComputeStep(params: {
       activeIncidents,
       thermalShutdownActive,
       isThermalThrottling,
+      isBreakerTripped,
     );
 
     if (!isHardwareOperational(derivedStatus)) {
@@ -507,13 +516,19 @@ export function simulateTrafficAndComputeStep(params: {
         ? 1 + MAINTENANCE_CONFIG.computeEfficiencyBonusRatio
         : 1.0;
 
+    const hostRack =
+      unit.rackId !== null ? racks.find((r) => r.id === unit.rackId) : undefined;
+    const ecoActive = roomEcoModeActive || (hostRack?.ecoModeActive ?? false);
+    const ecoRpsFactor = ecoActive ? POWER_CONFIG.ecoModeRpsMultiplier : 1.0;
+
     const effectiveRps =
       spec.specs.nominalRps *
       (1 - modifiers.serverCpuOverheadRatio) *
       ramFactor *
       thermalBand.performanceMultiplier *
       serverIncidentFactor *
-      maintenanceBoostFactor;
+      maintenanceBoostFactor *
+      ecoRpsFactor;
 
     capacities.push(Math.max(0, effectiveRps));
   }
@@ -684,6 +699,7 @@ export function simulateTrafficAndComputeStep(params: {
         activeIncidents,
         thermalShutdownActive,
         isThermalThrottling,
+        isBreakerTripped,
       ),
     );
 
@@ -779,6 +795,7 @@ export function simulateTrafficAndComputeStep(params: {
         activeIncidents,
         thermalShutdownActive,
         isThermalThrottling,
+        isBreakerTripped,
       ),
     };
   }

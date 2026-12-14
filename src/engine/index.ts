@@ -8,6 +8,16 @@ export {
   getThermalBand,
 } from './modifiers.ts';
 export {
+  computeThermalPue,
+  computeUpsBatteryTotals,
+  getElectricityTariffForTick,
+  getGridTierDefinition,
+  getNextGridTierDefinition,
+  isServerInEcoMode,
+  simulatePowerStep,
+} from './power.ts';
+export type { PowerStepResult, TariffSnapshot } from './power.ts';
+export {
   computeBaseTrafficRps,
   computeRawCurveTrafficRps,
   computeReputationTrafficFactor,

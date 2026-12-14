@@ -1,6 +1,7 @@
 import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
+  POWER_CONFIG,
 } from '../data/index.ts';
 import type {
   BurnoutBand,
@@ -355,13 +356,17 @@ export function evaluateIncidentsStep(params: {
           continue;
         }
         const item = HARDWARE_BY_ID[unit.hardwareId];
+        const overloadPsuMult = room.powerOverloadActive
+          ? POWER_CONFIG.overloadPsuFailureMultiplier
+          : 1.0;
         const prob = Math.min(
           1,
           def.trigger.baseProbPerTick *
             item.failureRateMultiplier *
             wearMultiplier *
             upsMultiplier *
-            modifiers.psuFailureMultiplier,
+            modifiers.psuFailureMultiplier *
+            overloadPsuMult,
         );
         if (rng() < prob) {
           activeIncidents.push({
@@ -616,6 +621,7 @@ export function evaluateIncidentsStep(params: {
       activeIncidents,
       room.thermalShutdownActive,
       isThermalThrottling,
+      room.isBreakerTripped,
     ),
   }));
 

@@ -88,9 +88,10 @@ function assertStateInvariants(state: GameState): void {
     expect(rack.torUsedU + rack.payloadUsedU).toBe(rack.usedU);
   }
   expect(state.room.currentPowerWatts).toBeGreaterThanOrEqual(0);
-  expect(state.room.currentPowerWatts).toBeLessThanOrEqual(
-    state.room.maxPowerWatts + 1e-6,
-  );
+  expect(state.room.pue).toBeGreaterThanOrEqual(1.15 - 1e-9);
+  expect(state.room.pue).toBeLessThanOrEqual(1.5 + 1e-9);
+  expect(state.room.upsBatteryPercent).toBeGreaterThanOrEqual(0);
+  expect(state.room.upsBatteryPercent).toBeLessThanOrEqual(100 + 1e-9);
   expect(state.traffic.incomingRps).toBeGreaterThanOrEqual(0);
   expect(state.traffic.servedRps).toBeGreaterThanOrEqual(0);
   expect(state.trafficMetrics.servedRps).toBeLessThanOrEqual(
@@ -255,6 +256,17 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           instanceId: oldTower.id,
         });
       }
+    }
+
+    // 1b. Electrical resilience: upgrade contracted grid tier on sustained high load and reset breaker if tripped
+    if (
+      state.room.powerOverloadActive ||
+      state.room.powerLoadRatio >= 0.85
+    ) {
+      state = applyAction(state, { type: 'UPGRADE_GRID_TIER' });
+    }
+    if (state.room.isBreakerTripped && state.room.gridOutageRemainingTicks === 0) {
+      state = applyAction(state, { type: 'RESET_BREAKER' });
     }
 
     // 2. Engineer manual actions (one task at a time)
@@ -483,13 +495,15 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           HARDWARE_BY_ID.hw_rack_2u_ent.purchaseCost + gigabitReserve
         ) {
           const entPower = HARDWARE_BY_ID.hw_rack_2u_ent.powerDrawWatts;
+          const entHeat = HARDWARE_BY_ID.hw_rack_2u_ent.heatOutputUnits;
           const pendingPower = state.pendingDeliveries.reduce(
             (sum, d) => sum + HARDWARE_BY_ID[d.hardwareId].powerDrawWatts,
             0,
           );
           if (
             state.room.currentPowerWatts + pendingPower + entPower + 120 >
-            state.room.maxPowerWatts
+              state.room.maxPowerWatts ||
+            projectedPeakHeat + entHeat > projectedCooling
           ) {
             const legacy1u = state.hardware.find(
               (u) =>

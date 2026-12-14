@@ -51,17 +51,25 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
 
     expect(state.room.usedRackUnits).toBe(2);
     expect(state.room.maxRackUnits).toBe(5);
-    // At t=0 cpuLoadRatio=0 -> idle 1U (190W) + ToR (45W) + Perimeter FW (45W) + 5U cabinet (25W) = 305W
-    expect(state.room.currentPowerWatts).toBe(
+    // At t=0 cpuLoadRatio=0 -> (idle 1U + ToR + Perimeter FW + 5U cabinet) * PUE (1.15)
+    const expectedBaseWatts =
       HARDWARE_BY_ID.hw_rack_1u.idlePowerDrawWatts +
-        HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
-        HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts +
-        RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts,
+      HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
+      HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts +
+      RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts;
+    expect(state.room.pue).toBeCloseTo(POWER_CONFIG.pueMin, 6);
+    expect(state.room.currentPowerWatts).toBeCloseTo(
+      expectedBaseWatts * state.room.pue,
+      6,
     );
-    expect(state.totalPowerWatts).toBe(state.room.currentPowerWatts);
+    expect(state.totalPowerWatts).toBeCloseTo(state.room.currentPowerWatts, 6);
+    expect(state.maxPowerWatts).toBe(3500);
     expect(state.maxPowerWatts).toBe(state.room.maxPowerWatts);
     expect(state.energyCostPerTick).toBeCloseTo(
-      (state.totalPowerWatts / 1000) * POWER_CONFIG.electricityCostPerKwTick,
+      (state.totalPowerWatts / 1000) *
+        POWER_CONFIG.electricityCostPerKwTick *
+        state.room.tariffMultiplier +
+        state.room.gridFixedCostPerTick,
       6,
     );
   });
@@ -194,23 +202,18 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(lastWarn.level).toBe('WARN');
     expect(lastWarn.message).toContain('Sin espacio en racks');
 
-    // Power cap (3000W): buy 2 extra 5U racks and fill with 1U servers until 3000W cap triggers
-    let powerState = createInitialState({ initialBudget: 30000 });
-    powerState = applyAction(powerState, { type: 'BUY_RACK_CABINET' });
-    powerState = applyAction(powerState, { type: 'BUY_RACK_CABINET' });
-    let rejectedByPower = false;
-    for (let i = 0; i < 10; i++) {
-      powerState = applyAction(powerState, {
-        type: 'BUY_HARDWARE',
-        hardwareId: 'hw_rack_1u',
-      });
-      if (!powerState.lastActionResult?.accepted) {
-        expect(powerState.lastActionResult?.reason).toContain('electrical limit');
-        rejectedByPower = true;
-        break;
-      }
-    }
-    expect(rejectedByPower).toBe(true);
+    // Grid tier upgrade rejects when funds are insufficient or already at target/lower tier
+    let gridState = createInitialState({ initialBudget: 100 });
+    gridState = applyAction(gridState, { type: 'UPGRADE_GRID_TIER' });
+    expect(gridState.lastActionResult?.accepted).toBe(false);
+    expect(gridState.lastActionResult?.reason).toContain('Insufficient funds');
+
+    gridState = applyAction(
+      { ...gridState, money: 5000 },
+      { type: 'UPGRADE_GRID_TIER', tierId: 'grid_tier_1_mono' },
+    );
+    expect(gridState.lastActionResult?.accepted).toBe(false);
+    expect(gridState.lastActionResult?.reason).toContain('not higher');
   });
 
   it('enforces 5U structured packing: 1U ToR top slot + valid lower 4U combinations (incl. 2U Rack UPS + servers); overflow fails', () => {
@@ -569,10 +572,12 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.hardware.find((h) => h.id === server.id)?.status).toBe(
       'OFFLINE_MANUAL',
     );
-    expect(state.room.currentPowerWatts).toBe(
-      HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
+    expect(state.room.currentPowerWatts).toBeCloseTo(
+      (HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
         HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts +
-        RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts,
+        RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts) *
+        state.room.pue,
+      6,
     );
 
     // Power back on
@@ -679,7 +684,8 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.energyCostPerTick).toBeGreaterThan(energyAfterCabinet);
 
     const powerAfter1uW = state.totalPowerWatts;
-    const energyAfter1u = state.energyCostPerTick;
+    const baseVarEnergyAfter1u =
+      state.economy.lastTickVariableElectricity / state.room.tariffMultiplier;
 
     // 3. Buy a 2U Enterprise server directly into the same 5U rack (1U + 2U = 3U / 4U payload)
     state = applyAction(state, {
@@ -715,7 +721,9 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     );
     expect(server2u?.status).toBe('ONLINE');
     expect(state.totalPowerWatts).toBeGreaterThan(powerAfter1uW);
-    expect(state.energyCostPerTick).toBeGreaterThan(energyAfter1u);
+    const baseVarEnergyAfter2u =
+      state.economy.lastTickVariableElectricity / state.room.tariffMultiplier;
+    expect(baseVarEnergyAfter2u).toBeGreaterThan(baseVarEnergyAfter1u);
     expect(state.totalPowerWatts).toBe(state.room.currentPowerWatts);
     expect(state.energyCostPerTick).toBeCloseTo(
       state.economy.energyCostPerTick,
@@ -815,7 +823,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     );
     expect(installedAc?.status).toBe('ONLINE');
     expect(state.room.currentPowerWatts).toBeCloseTo(
-      control.room.currentPowerWatts + acSpec.powerDrawWatts,
+      control.room.currentPowerWatts + acSpec.powerDrawWatts * state.room.pue,
       6,
     );
 

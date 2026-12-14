@@ -5,6 +5,7 @@ import {
   ERA1_TRAFFIC_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   HARDWARE_BY_ID,
+  POWER_CONFIG,
   RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
@@ -28,6 +29,7 @@ import {
   isHardwareInstalled,
   syncRacksUsage,
 } from './modifiers.ts';
+import { getElectricityTariffForTick, simulatePowerStep } from './power.ts';
 import { DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 import { simulateThermalStep } from './thermal.ts';
 import {
@@ -165,7 +167,15 @@ export function createInitialState(config?: EngineInitConfig): GameState {
 
   const completedTechIds: readonly TechId[] = [];
   const modifiers = getDerivedModifiers(completedTechIds);
-  const usage = computeRoomResourceUsage(hardware, [], modifiers, [], racks);
+  const initialGridTierId = POWER_CONFIG.initialGridTierId;
+  const initialTariff = getElectricityTariffForTick(0);
+  const usage = computeRoomResourceUsage(hardware, [], modifiers, [], racks, {
+    temperatureC: THERMAL_CONFIG.ambientTempC,
+    roomEcoModeActive: false,
+    gridTierId: initialGridTierId,
+    tariffMultiplier: initialTariff.multiplier,
+    isBreakerTripped: false,
+  });
   const thermalBand = getThermalBand(THERMAL_CONFIG.ambientTempC, false);
   const burnoutBand = getBurnoutBand(BURNOUT_CONFIG.initialBurnout, 0);
   const initialRawBaseRps = computeRawCurveTrafficRps(0);
@@ -264,7 +274,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     speed: 1,
     money: initialBudget,
     totalPowerWatts: usage.currentPowerWatts,
-    maxPowerWatts: modifiers.maxPowerWatts,
+    maxPowerWatts: usage.contractedGridWatts,
     energyCostPerTick: usage.energyCostPerTick,
     rngState: seed | 0,
     nextEntitySeq,
@@ -289,13 +299,32 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       maxRackUnits: usage.maxRackUnits,
       usedRackUnits: usage.usedRackUnits,
       pendingRackUnits: usage.pendingRackUnits,
-      maxPowerWatts: modifiers.maxPowerWatts,
+      maxPowerWatts: usage.contractedGridWatts,
       currentPowerWatts: usage.currentPowerWatts,
       totalPowerWatts: usage.currentPowerWatts,
       pendingPowerWatts: usage.pendingPowerWatts,
       powerLoadRatio: usage.powerLoadRatio,
       powerOverloadActive: usage.powerOverloadActive,
       powerZoneUnlocked: modifiers.powerZoneUnlocked,
+      gridTierId: initialGridTierId,
+      contractedGridWatts: usage.contractedGridWatts,
+      gridFixedCostPerTick: usage.gridFixedCostPerTick,
+      pue: usage.pue,
+      itAndCoolingWatts: usage.itAndCoolingWatts,
+      ecoModeActive: false,
+      upsBatteryWh: usage.upsBatteryWh,
+      upsBatteryCapacityWh: usage.upsBatteryCapacityWh,
+      upsBatteryPercent: usage.upsBatteryPercent,
+      upsDischargingWatts: 0,
+      upsChargingWatts: 0,
+      gridPowerDrawWatts: usage.currentPowerWatts,
+      overloadTicks: 0,
+      overloadCountdownTicks: 0,
+      isBreakerTripped: false,
+      gridOutageRemainingTicks: 0,
+      gridOutageCooldownTicks: 0,
+      tariffPeriod: initialTariff.period,
+      tariffMultiplier: initialTariff.multiplier,
       temperatureC: THERMAL_CONFIG.ambientTempC,
       thermalState: thermalBand.id,
       thermalShutdownActive: false,
@@ -334,6 +363,8 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       lastTickRevenue: 0,
       lastTickMaintenance: 0,
       lastTickElectricity: 0,
+      lastTickVariableElectricity: 0,
+      lastTickGridFixedCost: usage.gridFixedCostPerTick,
       energyCostPerTick: usage.energyCostPerTick,
       lastTickOpex: 0,
       lastTickNetIncome: 0,
@@ -527,9 +558,12 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     reputation,
     slaTrafficMultiplier: state.sla.trafficMultiplier,
     hardware,
+    racks,
     activeIncidents,
     thermalBand: preThermalBand,
     thermalShutdownActive: room.thermalShutdownActive,
+    roomEcoModeActive: room.ecoModeActive,
+    isBreakerTripped: room.isBreakerTripped,
     modifiers,
     rateLimitRemainingTicks: traffic.rateLimitRemainingTicks,
     rateLimitUsedInCycle: traffic.rateLimitUsedInCycle,
@@ -549,10 +583,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   // =========================================================================
   const thermalRes = simulateThermalStep({
     tick: nextTick,
-    room: {
-      ...room,
-      maxPowerWatts: modifiers.maxPowerWatts,
-    },
+    room,
     racks,
     hardware,
     activeIncidents,
@@ -605,28 +636,30 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     );
   }
 
-  // Recompute room rack & power stats after deliveries/incidents/tech upgrades
+  // =========================================================================
+  // STEP 4b: Electrical grid, thermal PUE, UPS Peak Shaving, breaker & tariff
+  // =========================================================================
   const syncedRacks = syncRacksUsage(racks, hardware, pendingDeliveries);
-  const roomUsage = computeRoomResourceUsage(
+  const powerRes = simulatePowerStep({
+    tick: nextTick,
+    room: {
+      ...room,
+      powerZoneUnlocked: room.powerZoneUnlocked || modifiers.powerZoneUnlocked,
+    },
+    racks: syncedRacks,
     hardware,
     pendingDeliveries,
-    modifiers,
     activeIncidents,
-    syncedRacks,
-  );
-  room = {
-    ...room,
-    maxRackUnits: roomUsage.maxRackUnits,
-    maxPowerWatts: modifiers.maxPowerWatts,
-    usedRackUnits: roomUsage.usedRackUnits,
-    pendingRackUnits: roomUsage.pendingRackUnits,
-    currentPowerWatts: roomUsage.currentPowerWatts,
-    totalPowerWatts: roomUsage.currentPowerWatts,
-    pendingPowerWatts: roomUsage.pendingPowerWatts,
-    powerLoadRatio: roomUsage.powerLoadRatio,
-    powerOverloadActive: roomUsage.powerOverloadActive,
-    powerZoneUnlocked: room.powerZoneUnlocked || modifiers.powerZoneUnlocked,
-  };
+    modifiers,
+    logs,
+    nextLogId,
+    maxLogEntries,
+    rng,
+  });
+  room = powerRes.room;
+  hardware = [...powerRes.hardware];
+  logs = powerRes.logs;
+  nextLogId = powerRes.nextLogId;
 
   // =========================================================================
   // STEP 5: SLA metrics, dynamic traffic multiplier, revenue, OPEX, billing cycle
@@ -654,7 +687,9 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     }
   }
 
-  const tickElectricity = roomUsage.energyCostPerTick;
+  const tickVariableElectricity = powerRes.variableElectricityCost;
+  const tickGridFixedCost = powerRes.gridFixedCostPerTick;
+  const tickElectricity = powerRes.totalElectricityCost;
   const tickOpex = tickMaintenance + tickElectricity;
   const tickNetIncome = tickRevenue - tickOpex;
 
@@ -839,6 +874,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       lastTickRevenue: tickRevenue,
       lastTickMaintenance: tickMaintenance,
       lastTickElectricity: tickElectricity,
+      lastTickVariableElectricity: tickVariableElectricity,
+      lastTickGridFixedCost: tickGridFixedCost,
       energyCostPerTick: tickElectricity,
       lastTickOpex: tickOpex,
       lastTickNetIncome: tickNetIncome,

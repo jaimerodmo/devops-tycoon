@@ -3,6 +3,7 @@ import {
   BURNOUT_CONFIG,
   COMPUTE_RESOURCE_CONFIG,
   ECONOMY_CONFIG,
+  ELECTRICITY_TARIFF_SCHEDULE,
   ERA1_HARDWARE,
   ERA1_INCIDENTS,
   ERA1_INITIAL_INVENTORY,
@@ -12,6 +13,7 @@ import {
   ERA1_TRAFFIC_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   ERAS,
+  GRID_TIERS,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   POWER_CONFIG,
@@ -1489,5 +1491,78 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     const gross400 = 400 * ECONOMY_CONFIG.revenuePerRequest;
     expect((gross400 - opexFull2u) / gross400).toBeGreaterThan(0.85);
     expect((gross400 - opex400With1u) / gross400).toBeGreaterThan(0.85);
+  });
+
+  it('validates rescaled hardware wattage, 3500W initial grid, contractable GRID_TIERS, PUE, Eco Mode, UPS batteries, and tariff cycle', () => {
+    expect(HARDWARE_BY_ID.hw_rack_1u.powerDrawWatts).toBe(160);
+    expect(HARDWARE_BY_ID.hw_rack_2u_ent.powerDrawWatts).toBe(260);
+    expect(HARDWARE_BY_ID.hw_tower_recycled.powerDrawWatts).toBe(110);
+    expect(HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts).toBe(35);
+    expect(HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts).toBe(50);
+    expect(HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts).toBe(450);
+
+    // Server idle draw is ~40% of peak
+    for (const id of [
+      'hw_tower_recycled',
+      'hw_rack_1u',
+      'hw_rack_2u_ent',
+    ] as const) {
+      const item = HARDWARE_BY_ID[id];
+      expect(item.idlePowerDrawWatts / item.powerDrawWatts).toBeCloseTo(0.4, 2);
+    }
+
+    expect(SIMULATION_CONFIG.initialMaxPowerWatts).toBe(3500);
+    expect(POWER_CONFIG.baseGridLimitWatts).toBe(3500);
+    expect(POWER_CONFIG.ecoModePowerMultiplier).toBeCloseTo(0.7, 6);
+    expect(POWER_CONFIG.ecoModeRpsMultiplier).toBeCloseTo(0.75, 6);
+    expect(POWER_CONFIG.pueMin).toBeCloseTo(1.15, 6);
+    expect(POWER_CONFIG.pueMax).toBeCloseTo(1.5, 6);
+    expect(POWER_CONFIG.pueOptimalTempC).toBe(24);
+    expect(POWER_CONFIG.pueMaxTempC).toBe(34);
+    expect(POWER_CONFIG.breakerTripDelayTicks).toBeGreaterThanOrEqual(3);
+
+    // Monotonic GRID_TIERS (3.5 kW -> 8 kW -> 18 kW -> 40 kW)
+    expect(GRID_TIERS.length).toBe(4);
+    expect(GRID_TIERS[0].contractedGridWatts).toBe(3500);
+    for (let i = 1; i < GRID_TIERS.length; i++) {
+      expect(GRID_TIERS[i].contractedGridWatts).toBeGreaterThan(
+        GRID_TIERS[i - 1].contractedGridWatts,
+      );
+      expect(GRID_TIERS[i].gridFixedCostPerTick).toBeGreaterThan(
+        GRID_TIERS[i - 1].gridFixedCostPerTick,
+      );
+      expect(GRID_TIERS[i].upgradeCost).toBeGreaterThan(
+        GRID_TIERS[i - 1].upgradeCost,
+      );
+    }
+
+    // UPS battery capacities & discharge rates
+    for (const upsId of ['hw_ups_basic', 'hw_ups_floor'] as const) {
+      const ups = HARDWARE_BY_ID[upsId];
+      expect(ups.specs.kind).toBe('power');
+      if (ups.specs.kind === 'power') {
+        expect(ups.specs.batteryCapacityWh).toBeGreaterThan(0);
+        expect(ups.specs.maxDischargeWatts).toBeGreaterThan(0);
+        expect(ups.specs.maxChargeWatts).toBeGreaterThan(0);
+      }
+    }
+
+    // Periodic Valley (0.8x), Flat (1.0x), Peak (2.3x) tariff schedule
+    const periods = new Set(ELECTRICITY_TARIFF_SCHEDULE.map((p) => p.period));
+    expect(periods.has('TARIFF_VALLEY')).toBe(true);
+    expect(periods.has('TARIFF_FLAT')).toBe(true);
+    expect(periods.has('TARIFF_PEAK')).toBe(true);
+    expect(
+      ELECTRICITY_TARIFF_SCHEDULE.find((p) => p.period === 'TARIFF_VALLEY')
+        ?.multiplier,
+    ).toBeCloseTo(0.8, 6);
+    expect(
+      ELECTRICITY_TARIFF_SCHEDULE.find((p) => p.period === 'TARIFF_FLAT')
+        ?.multiplier,
+    ).toBeCloseTo(1.0, 6);
+    expect(
+      ELECTRICITY_TARIFF_SCHEDULE.find((p) => p.period === 'TARIFF_PEAK')
+        ?.multiplier,
+    ).toBeCloseTo(2.3, 6);
   });
 });

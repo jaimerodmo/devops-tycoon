@@ -75,6 +75,9 @@ export interface PowerSpecs {
   readonly upsPlacement: UpsPlacement;
   readonly backupCapacityWatts: number;
   readonly backupDurationTicks: number;
+  readonly batteryCapacityWh: number;
+  readonly maxDischargeWatts: number;
+  readonly maxChargeWatts: number;
   readonly psuFailureMultiplier: number;
   readonly maxUnitsInRoom?: number;
 }
@@ -176,15 +179,60 @@ export interface PowerZoneConfig {
   readonly floorUpsHardwareId: HardwareId;
 }
 
+export type GridTierId =
+  | 'grid_tier_1_mono'
+  | 'grid_tier_2_tri'
+  | 'grid_tier_3_dedicated'
+  | 'grid_tier_4_transformer';
+
+export interface GridTierDefinition {
+  readonly id: GridTierId;
+  readonly tier: number;
+  readonly name: string;
+  readonly description: string;
+  readonly contractedGridWatts: number;
+  readonly upgradeCost: number;
+  readonly gridFixedCostPerTick: number;
+  readonly requiredTechId: TechId | null;
+}
+
+export type ElectricityTariffPeriod =
+  | 'TARIFF_VALLEY'
+  | 'TARIFF_FLAT'
+  | 'TARIFF_PEAK';
+
+export interface TariffPhaseDefinition {
+  readonly period: ElectricityTariffPeriod;
+  readonly label: string;
+  readonly multiplier: number;
+  readonly durationTicks: number;
+}
+
 export interface PowerGridConfig {
   readonly electricityCostPerKwTick: number;
   readonly baseGridLimitWatts: number;
   readonly upgradedGridLimitWatts: number;
+  readonly initialGridTierId: GridTierId;
   readonly warningLoadRatio: number;
   readonly overloadThresholdRatio: number;
   readonly overloadTariffMultiplier: number;
   readonly overloadPsuFailureMultiplier: number;
   readonly upsPeakShavingEnabled: boolean;
+  readonly ecoModePowerMultiplier: number;
+  readonly ecoModeRpsMultiplier: number;
+  readonly pueMin: number;
+  readonly pueMax: number;
+  readonly pueOptimalTempC: number;
+  readonly pueMaxTempC: number;
+  readonly breakerTripDelayTicks: number;
+  readonly upsWhPerWattTick: number;
+  readonly microOutageProbPerTick: number;
+  readonly microOutageMinTick: number;
+  readonly microOutageCooldownTicks: number;
+  readonly microOutageDurationTicksMin: number;
+  readonly microOutageDurationTicksMax: number;
+  readonly tariffSchedule: readonly TariffPhaseDefinition[];
+  readonly tariffCycleTicks: number;
 }
 
 export type IncidentScope = 'server' | 'network' | 'room' | 'global';

@@ -1,6 +1,8 @@
 import {
   BURNOUT_CONFIG,
   COMPUTE_RESOURCE_CONFIG,
+  GRID_TIERS,
+  GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
@@ -13,6 +15,7 @@ import {
 } from '../data/index.ts';
 import type {
   BurnoutBand,
+  GridTierId,
   HardwareId,
   RackCabinetId,
   SlaBand,
@@ -291,6 +294,7 @@ export function getHardwarePowerWatts(
   instance: HardwareInstance,
   modifiers: DerivedModifiers,
   activeIncidents: readonly ActiveIncident[],
+  ecoModeActive = false,
 ): number {
   if (
     instance.status === 'AWAITING_INSTALL' ||
@@ -298,7 +302,8 @@ export function getHardwarePowerWatts(
     instance.status === 'OFFLINE_MANUAL' ||
     instance.status === 'OFFLINE_BROKEN' ||
     instance.status === 'REBOOTING' ||
-    instance.status === 'THERMAL_SHUTDOWN'
+    instance.status === 'THERMAL_SHUTDOWN' ||
+    instance.status === 'POWER_OUTAGE'
   ) {
     return 0;
   }
@@ -316,15 +321,20 @@ export function getHardwarePowerWatts(
     }
   }
 
+  const ecoMultiplier =
+    spec.category === 'compute' && ecoModeActive
+      ? POWER_CONFIG.ecoModePowerMultiplier
+      : 1.0;
+
   if (spec.category === 'compute' && !hasUnitIncident) {
     const clampedLoad = Math.max(0, Math.min(1, instance.cpuLoadRatio));
     const dynamicWatts =
       spec.idlePowerDrawWatts +
       (spec.powerDrawWatts - spec.idlePowerDrawWatts) * clampedLoad;
-    return dynamicWatts * powerMultiplier;
+    return dynamicWatts * powerMultiplier * ecoMultiplier;
   }
 
-  return spec.powerDrawWatts * powerMultiplier;
+  return spec.powerDrawWatts * powerMultiplier * ecoMultiplier;
 }
 
 /**
@@ -354,6 +364,7 @@ export function createRackCabinetInstance(
     payloadFreeU: spec.payloadCapacityU,
     installedHardwareIds: [],
     purchasedAtTick,
+    ecoModeActive: false,
   };
 }
 
@@ -486,8 +497,34 @@ export function findRackWithFreeSpace(
   return racks.find((rack) => rack.payloadFreeU >= requiredU) ?? null;
 }
 
+export interface RoomResourceUsageOptions {
+  readonly temperatureC?: number;
+  readonly roomEcoModeActive?: boolean;
+  readonly gridTierId?: GridTierId;
+  readonly tariffMultiplier?: number;
+  readonly isBreakerTripped?: boolean;
+}
+
+function computePueFactor(temperatureC: number): number {
+  if (temperatureC <= POWER_CONFIG.pueOptimalTempC) {
+    return POWER_CONFIG.pueMin;
+  }
+  if (temperatureC >= POWER_CONFIG.pueMaxTempC) {
+    return POWER_CONFIG.pueMax;
+  }
+  const span = POWER_CONFIG.pueMaxTempC - POWER_CONFIG.pueOptimalTempC;
+  if (span <= 0) {
+    return POWER_CONFIG.pueMin;
+  }
+  const ratio = (temperatureC - POWER_CONFIG.pueOptimalTempC) / span;
+  return (
+    POWER_CONFIG.pueMin + (POWER_CONFIG.pueMax - POWER_CONFIG.pueMin) * ratio
+  );
+}
+
 /**
- * Computes room rack unit usage, active/pending electrical load, and live energy cost per tick.
+ * Computes room rack unit usage, active/pending electrical load (with thermal PUE & Eco Mode),
+ * UPS battery totals, contracted grid limit, and live energy cost per tick.
  * Floor/wall/power_zone hardware (Perimeter Firewall, Wall A/C, Floor UPS) consumes 0U.
  */
 export function computeRoomResourceUsage(
@@ -496,26 +533,56 @@ export function computeRoomResourceUsage(
   modifiers: DerivedModifiers,
   activeIncidents: readonly ActiveIncident[],
   racks: readonly RackCabinetInstance[] = [],
+  options?: RoomResourceUsageOptions,
 ): {
   readonly maxRackUnits: number;
   readonly usedRackUnits: number;
   readonly pendingRackUnits: number;
+  readonly pue: number;
+  readonly itAndCoolingWatts: number;
   readonly currentPowerWatts: number;
   readonly ratedPowerWatts: number;
   readonly pendingPowerWatts: number;
+  readonly contractedGridWatts: number;
+  readonly gridFixedCostPerTick: number;
   readonly powerLoadRatio: number;
   readonly powerOverloadActive: boolean;
+  readonly variableElectricityCost: number;
   readonly energyCostPerTick: number;
+  readonly upsBatteryWh: number;
+  readonly upsBatteryCapacityWh: number;
+  readonly upsBatteryPercent: number;
 } {
+  const temperatureC = options?.temperatureC ?? THERMAL_CONFIG.ambientTempC;
+  const roomEcoModeActive = options?.roomEcoModeActive ?? false;
+  const gridTier =
+    (options?.gridTierId !== undefined
+      ? GRID_TIERS_BY_ID[options.gridTierId]
+      : undefined) ??
+    GRID_TIERS_BY_ID[POWER_CONFIG.initialGridTierId] ??
+    GRID_TIERS[0];
+  const tariffMultiplier = options?.tariffMultiplier ?? 1.0;
+  const isBreakerTripped = options?.isBreakerTripped ?? false;
+  const pue = computePueFactor(temperatureC);
+  const contractedGridWatts = Math.max(
+    gridTier.contractedGridWatts,
+    modifiers.maxPowerWatts,
+  );
+  const gridFixedCostPerTick = gridTier.gridFixedCostPerTick;
+
   let usedRackUnits = 0;
-  let currentPowerWatts = 0;
+  let itAndCoolingWatts = 0;
   let ratedPowerWatts = 0;
   let upsPowerBoostActive = false;
+  let upsBatteryWh = 0;
+  let upsBatteryCapacityWh = 0;
 
-  for (const rack of racks) {
-    const rackWatts = RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts;
-    currentPowerWatts += rackWatts;
-    ratedPowerWatts += rackWatts;
+  if (!isBreakerTripped) {
+    for (const rack of racks) {
+      const rackWatts = RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts;
+      itAndCoolingWatts += rackWatts;
+      ratedPowerWatts += rackWatts;
+    }
   }
 
   for (const unit of hardware) {
@@ -523,28 +590,52 @@ export function computeRoomResourceUsage(
     if (item.mountType === 'rack' || item.mountType === 'rack_tor') {
       usedRackUnits += item.rackUnits;
     }
-    const liveWatts = getHardwarePowerWatts(unit, modifiers, activeIncidents);
-    currentPowerWatts += liveWatts;
-    const ratedMult =
-      item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
-    if (
-      unit.status !== 'AWAITING_INSTALL' &&
-      unit.status !== 'OFFLINE_MANUAL'
-    ) {
-      ratedPowerWatts += item.powerDrawWatts * ratedMult;
+    const hostRack =
+      unit.rackId !== null ? racks.find((r) => r.id === unit.rackId) : undefined;
+    const ecoActive =
+      item.category === 'compute' &&
+      (roomEcoModeActive || (hostRack?.ecoModeActive ?? false));
+
+    if (!isBreakerTripped) {
+      const liveWatts = getHardwarePowerWatts(
+        unit,
+        modifiers,
+        activeIncidents,
+        ecoActive,
+      );
+      itAndCoolingWatts += liveWatts;
+      const ratedMult =
+        item.category === 'cooling' ? modifiers.coolingPowerDrawMultiplier : 1.0;
+      const ratedEcoMult = ecoActive ? POWER_CONFIG.ecoModePowerMultiplier : 1.0;
+      if (
+        unit.status !== 'AWAITING_INSTALL' &&
+        unit.status !== 'OFFLINE_MANUAL' &&
+        unit.status !== 'POWER_OUTAGE'
+      ) {
+        ratedPowerWatts += item.powerDrawWatts * ratedMult * ratedEcoMult;
+      }
     }
+
     if (
       unit.category === 'power' &&
-      isHardwareOperational(unit.status) &&
-      unit.maintenanceBoostRemainingTicks > 0
+      isHardwareOperational(unit.status)
     ) {
-      upsPowerBoostActive = true;
+      if (unit.maintenanceBoostRemainingTicks > 0) {
+        upsPowerBoostActive = true;
+      }
+      if (item.specs.kind === 'power') {
+        const cap = item.specs.batteryCapacityWh;
+        upsBatteryCapacityWh += cap;
+        upsBatteryWh += Math.max(0, Math.min(cap, unit.batteryWh));
+      }
     }
   }
 
-  if (upsPowerBoostActive) {
-    currentPowerWatts *= 1 - MAINTENANCE_CONFIG.powerDrawReductionRatio;
+  if (upsPowerBoostActive && !isBreakerTripped) {
+    itAndCoolingWatts *= 1 - MAINTENANCE_CONFIG.powerDrawReductionRatio;
   }
+
+  const currentPowerWatts = isBreakerTripped ? 0 : itAndCoolingWatts * pue;
 
   let pendingRackUnits = 0;
   let pendingPowerWatts = 0;
@@ -573,29 +664,42 @@ export function computeRoomResourceUsage(
       ? racks.reduce((sum, rack) => sum + rack.totalU, 0)
       : SIMULATION_CONFIG.initialRackUnits;
   const powerLoadRatio =
-    modifiers.maxPowerWatts > 0
-      ? currentPowerWatts / modifiers.maxPowerWatts
-      : 0;
+    contractedGridWatts > 0 ? currentPowerWatts / contractedGridWatts : 0;
   const powerOverloadActive =
-    powerLoadRatio > POWER_CONFIG.overloadThresholdRatio;
+    !isBreakerTripped && powerLoadRatio > POWER_CONFIG.overloadThresholdRatio;
   const overloadMultiplier = powerOverloadActive
     ? POWER_CONFIG.overloadTariffMultiplier
     : 1.0;
-  const energyCostPerTick =
-    (currentPowerWatts / 1000) *
-    POWER_CONFIG.electricityCostPerKwTick *
-    overloadMultiplier;
+  const variableElectricityCost = isBreakerTripped
+    ? 0
+    : (currentPowerWatts / 1000) *
+      POWER_CONFIG.electricityCostPerKwTick *
+      tariffMultiplier *
+      overloadMultiplier;
+  const energyCostPerTick = variableElectricityCost + gridFixedCostPerTick;
+  const upsBatteryPercent =
+    upsBatteryCapacityWh > 0
+      ? Math.max(0, Math.min(100, (upsBatteryWh / upsBatteryCapacityWh) * 100))
+      : 0;
 
   return {
     maxRackUnits,
     usedRackUnits,
     pendingRackUnits,
+    pue,
+    itAndCoolingWatts: isBreakerTripped ? 0 : itAndCoolingWatts,
     currentPowerWatts,
     ratedPowerWatts,
     pendingPowerWatts,
+    contractedGridWatts,
+    gridFixedCostPerTick,
     powerLoadRatio,
     powerOverloadActive,
+    variableElectricityCost,
     energyCostPerTick,
+    upsBatteryWh,
+    upsBatteryCapacityWh,
+    upsBatteryPercent,
   };
 }
 
@@ -639,9 +743,12 @@ export function createHardwareInstance(
 ): HardwareInstance {
   const item = HARDWARE_BY_ID[hardwareId];
   const isCompute = item.specs.kind === 'compute';
+  const isPower = item.specs.kind === 'power';
   const baseDiskRatio = isCompute ? item.specs.baseDiskUsedRatio : 0;
   const diskUsedGb = isCompute ? item.specs.diskGb * baseDiskRatio : 0;
   const baseRamRatio = isCompute ? COMPUTE_RESOURCE_CONFIG.baseRamRatio : 0;
+  const batteryWh = isPower ? item.specs.batteryCapacityWh : 0;
+  const batteryChargeRatio = isPower ? 1.0 : 0;
 
   return {
     id: `hw_${seq}`,
@@ -666,6 +773,8 @@ export function createHardwareInstance(
     ramWarningLogged: false,
     maintenanceCooldownRemaining: 0,
     maintenanceBoostRemainingTicks: 0,
+    batteryWh,
+    batteryChargeRatio,
   };
 }
 
@@ -738,13 +847,15 @@ export function appendFeedback(
 }
 
 /**
- * Computes the effective status of a hardware instance based on its active incidents and thermal state.
+ * Computes the effective status of a hardware instance based on its active incidents,
+ * thermal state, and main electrical breaker state.
  */
 export function deriveHardwareStatus(
   instance: HardwareInstance,
   activeIncidents: readonly ActiveIncident[],
   thermalShutdownActive: boolean,
   isThermalThrottling: boolean,
+  isBreakerTripped = false,
 ): HardwareStatus {
   if (
     instance.status === 'AWAITING_INSTALL' ||
@@ -763,6 +874,11 @@ export function deriveHardwareStatus(
     const def = INCIDENTS_BY_ID[inc.incidentId];
     if (def.effects.serverStatus === 'OFFLINE_BROKEN') return 'OFFLINE_BROKEN';
   }
+
+  if (instance.category === 'compute' && isBreakerTripped) {
+    return 'POWER_OUTAGE';
+  }
+
   for (const inc of unitIncidents) {
     const def = INCIDENTS_BY_ID[inc.incidentId];
     if (def.effects.serverStatus === 'NETWORK_ISOLATED')

@@ -196,4 +196,98 @@ describe('GameState serialization & safe deserialization', () => {
     assertAllFinite(stepped);
     expect(stepped.tick).toBe(1);
   });
+
+  it('hydrates legacy v1 saves missing all new electrical fields with safe defaults and round-trips electrical state', () => {
+    let state = createInitialState({ seed: 42, initialBudget: 15000 });
+    state = applyAction(state, { type: 'UPGRADE_GRID_TIER' });
+    state = applyAction(state, { type: 'TOGGLE_ECO_MODE' });
+    for (let i = 0; i < 35; i++) {
+      state = stepTick(state);
+    }
+
+    // Full round-trip preserves new electrical fields identically
+    const roundTripped = deserializeGameState(serializeGameState(state));
+    expect(roundTripped).toEqual(state);
+    expect(roundTripped.room.gridTierId).toBe('grid_tier_2_tri');
+    expect(roundTripped.room.contractedGridWatts).toBe(8000);
+    expect(roundTripped.room.ecoModeActive).toBe(true);
+    expect(roundTripped.room.tariffPeriod).toBe('TARIFF_PEAK');
+
+    // Simulate a legacy v1 Supabase snapshot (3000W old limit, none of the new electrical fields)
+    const legacyV1 = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+    legacyV1.saveVersion = 1;
+    legacyV1.maxPowerWatts = 3000;
+
+    const legacyRoom = legacyV1.room as Record<string, unknown>;
+    legacyRoom.maxPowerWatts = 3000;
+    delete legacyRoom.gridTierId;
+    delete legacyRoom.contractedGridWatts;
+    delete legacyRoom.gridFixedCostPerTick;
+    delete legacyRoom.pue;
+    delete legacyRoom.itAndCoolingWatts;
+    delete legacyRoom.ecoModeActive;
+    delete legacyRoom.upsBatteryWh;
+    delete legacyRoom.upsBatteryCapacityWh;
+    delete legacyRoom.upsBatteryPercent;
+    delete legacyRoom.upsDischargingWatts;
+    delete legacyRoom.upsChargingWatts;
+    delete legacyRoom.gridPowerDrawWatts;
+    delete legacyRoom.overloadTicks;
+    delete legacyRoom.overloadCountdownTicks;
+    delete legacyRoom.isBreakerTripped;
+    delete legacyRoom.gridOutageRemainingTicks;
+    delete legacyRoom.gridOutageCooldownTicks;
+    delete legacyRoom.tariffPeriod;
+    delete legacyRoom.tariffMultiplier;
+
+    const legacyEconomy = legacyV1.economy as Record<string, unknown>;
+    delete legacyEconomy.lastTickVariableElectricity;
+    delete legacyEconomy.lastTickGridFixedCost;
+
+    const legacyRacks = legacyV1.racks as Array<Record<string, unknown>>;
+    for (const r of legacyRacks) {
+      delete r.ecoModeActive;
+    }
+
+    const legacyHardware = legacyV1.hardware as Array<Record<string, unknown>>;
+    legacyHardware.push({
+      id: 'hw_legacy_ups',
+      hardwareId: 'hw_ups_basic',
+      category: 'power',
+      rackId: legacyRacks[0].id,
+      hostname: 'ups-rack-99',
+      status: 'ONLINE',
+    });
+    for (const hw of legacyHardware) {
+      delete hw.batteryWh;
+      delete hw.batteryChargeRatio;
+    }
+
+    const migrated = deserializeGameState(legacyV1);
+    assertAllFinite(migrated);
+
+    expect(migrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
+    expect(migrated.room.gridTierId).toBe('grid_tier_1_mono');
+    expect(migrated.room.contractedGridWatts).toBe(3500);
+    expect(migrated.room.maxPowerWatts).toBe(3500);
+    expect(migrated.maxPowerWatts).toBe(3500);
+    expect(migrated.room.ecoModeActive).toBe(false);
+    expect(migrated.racks[0].ecoModeActive).toBe(false);
+    expect(migrated.room.isBreakerTripped).toBe(false);
+    expect(migrated.room.overloadTicks).toBe(0);
+    expect(migrated.room.pue).toBeGreaterThanOrEqual(1.15);
+    expect(migrated.room.pue).toBeLessThanOrEqual(1.5);
+    expect(migrated.room.tariffPeriod).toBe('TARIFF_PEAK');
+    expect(migrated.room.tariffMultiplier).toBe(2.3);
+
+    // Legacy UPS without batteryWh defaults to 100% charged
+    const migratedUps = migrated.hardware.find((h) => h.id === 'hw_legacy_ups')!;
+    expect(migratedUps.batteryWh).toBe(1000);
+    expect(migratedUps.batteryChargeRatio).toBe(1);
+
+    // Migrated save continues simulating cleanly
+    const steppedMigrated = stepTick(migrated);
+    assertAllFinite(steppedMigrated);
+    expect(steppedMigrated.tick).toBe(migrated.tick + 1);
+  });
 });
