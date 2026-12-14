@@ -353,4 +353,80 @@ describe('GameState serialization & safe deserialization', () => {
     const stepped = stepTick(hydrated);
     assertAllFinite(stepped);
   });
+
+  it('migrates legacy activeIncidents missing troubleshooting fields and cleans obsolete/orphaned incident states', () => {
+    const base = createInitialState({ seed: 314 });
+    const server = base.hardware.find((h) => h.category === 'compute')!;
+    const legacyV3 = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+    legacyV3.saveVersion = 3;
+    delete legacyV3.globalIncidentCooldownTicks;
+
+    // Legacy v3 server marked OFFLINE_BROKEN from inc_psu_burnout + legacy incident without new fields + obsolete unknown incident
+    legacyV3.hardware = (legacyV3.hardware as Array<Record<string, unknown>>).map(
+      (hw) => (hw.id === server.id ? { ...hw, status: 'OFFLINE_BROKEN' } : hw),
+    );
+    legacyV3.activeIncidents = [
+      {
+        id: 'inc_legacy_psu',
+        incidentId: 'inc_psu_burnout',
+        targetHardwareId: server.id,
+        startedAtTick: 50,
+        remainingTicks: null,
+        trafficMultiplier: null,
+        availabilitySum: 0,
+        availabilitySamples: 0,
+        watchdogTriggered: false,
+      },
+      {
+        id: 'inc_legacy_unknown',
+        incidentId: 'inc_removed_in_v4',
+        targetHardwareId: server.id,
+        startedAtTick: 10,
+      },
+    ];
+
+    const migrated = deserializeGameState(legacyV3);
+    assertAllFinite(migrated);
+    expect(migrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
+    expect(migrated.globalIncidentCooldownTicks).toBe(0);
+    expect(migrated.activeIncidents).toHaveLength(1);
+    expect(migrated.activeIncidents[0]).toMatchObject({
+      id: 'inc_legacy_psu',
+      incidentId: 'inc_psu_burnout',
+      rootCause: 'HARDWARE_FAULT',
+      isPowerOff: true,
+      discoveredClues: [],
+      symptomText: 'Host inaccesible (0 RPS)',
+    });
+    // Legacy OFFLINE_BROKEN migrated seamlessly to OFFLINE_FAULT
+    expect(migrated.hardware.find((h) => h.id === server.id)?.status).toBe(
+      'OFFLINE_FAULT',
+    );
+
+    // Out-of-band ipmi & REPLACE_PART work immediately on the migrated save
+    const afterIpmi = applyAction(migrated, {
+      type: 'RUN_DIAGNOSTIC_CMD',
+      incidentId: 'inc_legacy_psu',
+      cmd: 'ipmi',
+    });
+    expect(afterIpmi.lastActionResult?.accepted).toBe(true);
+    expect(afterIpmi.lastActionResult?.terminalOutput).toContain(
+      'HARDWARE_POST_ERROR',
+    );
+
+    // Orphaned legacy incident status (no matching active incident) heals back to ONLINE
+    const orphanedSave = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+    orphanedSave.hardware = (
+      orphanedSave.hardware as Array<Record<string, unknown>>
+    ).map((hw) => (hw.id === server.id ? { ...hw, status: 'DISK_FULL' } : hw));
+    orphanedSave.activeIncidents = [
+      { id: 'inc_bad', incidentId: 'inc_old_deleted', targetHardwareId: server.id },
+    ];
+
+    const healed = deserializeGameState(orphanedSave);
+    expect(healed.activeIncidents).toEqual([]);
+    expect(healed.hardware.find((h) => h.id === server.id)?.status).toBe(
+      'ONLINE',
+    );
+  });
 });

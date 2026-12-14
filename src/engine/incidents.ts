@@ -1,5 +1,6 @@
 import {
   HARDWARE_BY_ID,
+  INCIDENT_CONFIG,
   INCIDENTS_BY_ID,
   POWER_CONFIG,
 } from '../data/index.ts';
@@ -26,6 +27,7 @@ import type {
 export interface IncidentsStepResult {
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly globalIncidentCooldownTicks: number;
   readonly hardware: readonly HardwareInstance[];
   readonly reputationDelta: number;
   readonly nextEntitySeq: number;
@@ -35,13 +37,15 @@ export interface IncidentsStepResult {
 
 /**
  * Executes Step 4: evaluates incident lifecycles (traffic spike countdown, overheating auto-clear,
- * Watchdog daemon auto-restart) and checks deterministic/stochastic triggers for all 6 Era 1 incidents.
+ * Watchdog daemon auto-restart) and checks deterministic/stochastic triggers with global cooldown
+ * and hidden root causes requiring real diagnostic troubleshooting.
  */
 export function evaluateIncidentsStep(params: {
   readonly tick: number;
   readonly hardware: readonly HardwareInstance[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly globalIncidentCooldownTicks: number;
   readonly room: RoomState;
   readonly thermalBand: ThermalBand;
   readonly burnoutBand: BurnoutBand;
@@ -72,6 +76,13 @@ export function evaluateIncidentsStep(params: {
   let nextLogId = params.nextLogId;
   let nextEntitySeq = params.nextEntitySeq;
   let reputationDelta = 0;
+
+  const canTriggerFault = params.globalIncidentCooldownTicks <= 0;
+  let globalIncidentCooldownTicks = Math.max(
+    0,
+    params.globalIncidentCooldownTicks - 1,
+  );
+  let faultTriggeredThisTick = false;
 
   const cooldowns: Record<IncidentId, number> = {
     inc_disk_full_logs: Math.max(
@@ -152,12 +163,20 @@ export function evaluateIncidentsStep(params: {
       continue;
     }
 
-    // 1b. Room overheating auto-clears if temperature drops below threshold and shutdown cleared
-    if (incident.incidentId === 'inc_overheating') {
+    // 1b. Non-powered-off overheating auto-clears if room temperature drops below threshold
+    if (incident.incidentId === 'inc_overheating' && !incident.isPowerOff) {
       const overheatDef = INCIDENTS_BY_ID.inc_overheating;
       const threshold = overheatDef.trigger.thresholdValue ?? 36.0;
-      if (room.temperatureC < threshold && !room.thermalShutdownActive) {
+      if (
+        tick > incident.startedAtTick &&
+        room.temperatureC < threshold &&
+        !room.thermalShutdownActive
+      ) {
         cooldowns.inc_overheating = overheatDef.trigger.cooldownTicks;
+        globalIncidentCooldownTicks = Math.max(
+          globalIncidentCooldownTicks,
+          INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+        );
         const logRes = appendLog(
           logs,
           nextLogId,
@@ -165,7 +184,7 @@ export function evaluateIncidentsStep(params: {
           tick,
           'INFO',
           'thermal',
-          `Overheating alert cleared (${room.temperatureC.toFixed(1)} °C)`,
+          `Thermal alert cleared (${room.temperatureC.toFixed(1)} °C)`,
         );
         logs = logRes.logs;
         nextLogId = logRes.nextLogId;
@@ -175,7 +194,7 @@ export function evaluateIncidentsStep(params: {
       continue;
     }
 
-    // 1c. Memory leak hang automated by tech_watchdog_daemon
+    // 1c. OOM incident automated by tech_watchdog_daemon
     if (
       incident.incidentId === 'inc_memory_leak_hang' &&
       modifiers.autoWatchdogDelayTicks !== null &&
@@ -214,6 +233,10 @@ export function evaluateIncidentsStep(params: {
           logs = logRes.logs;
           nextLogId = logRes.nextLogId;
           cooldowns.inc_memory_leak_hang = hangDef.trigger.cooldownTicks;
+          globalIncidentCooldownTicks = Math.max(
+            globalIncidentCooldownTicks,
+            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+          );
           continue;
         }
       }
@@ -242,13 +265,13 @@ export function evaluateIncidentsStep(params: {
         inc.targetHardwareId === targetHardwareId,
     );
 
-  // 2. Trigger evaluation for all 6 Era 1 incidents
+  // 2. Trigger evaluation for Era 1 incidents (faults gated by globalIncidentCooldownTicks)
 
-  // 2a. inc_disk_full_logs (deterministic threshold: diskUsedRatio >= 1.0)
-  {
+  // 2a. inc_disk_full_logs (DISK_FULL: server ON, RPS degraded 30-50%)
+  if (canTriggerFault && !faultTriggeredThisTick) {
     const def = INCIDENTS_BY_ID.inc_disk_full_logs;
     const threshold = def.trigger.thresholdValue ?? 1.0;
-    if (tick >= def.trigger.minTick) {
+    if (tick >= def.trigger.minTick && cooldowns.inc_disk_full_logs <= 0) {
       for (const unit of hardware) {
         if (
           unit.category === 'compute' &&
@@ -266,7 +289,17 @@ export function evaluateIncidentsStep(params: {
             availabilitySum: 0,
             availabilitySamples: 0,
             watchdogTriggered: false,
+            rootCause: 'DISK_FULL',
+            isPowerOff: false,
+            discoveredClues: [],
+            symptomText: def.symptomText,
           });
+          cooldowns.inc_disk_full_logs = def.trigger.cooldownTicks;
+          globalIncidentCooldownTicks = Math.max(
+            globalIncidentCooldownTicks,
+            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+          );
+          faultTriggeredThisTick = true;
           const logRes = appendLog(
             logs,
             nextLogId,
@@ -274,49 +307,73 @@ export function evaluateIncidentsStep(params: {
             tick,
             'ERR',
             unit.hostname,
-            'ENOSPC: /var/log reached 100% disk usage — service halted',
+            `${def.symptomText} — node degraded (run diagnostics)`,
           );
           logs = logRes.logs;
           nextLogId = logRes.nextLogId;
+          break;
         }
       }
     }
   }
 
-  // 2b. inc_overheating (conditional stochastic: roomTempC >= 36°C, guaranteed >= 45°C)
-  {
+  // 2b. inc_overheating (OVERHEAT: throttling while warm, or OFFLINE_FAULT if room temp >= overheatPowerOffTempC)
+  if (canTriggerFault && !faultTriggeredThisTick) {
     const def = INCIDENTS_BY_ID.inc_overheating;
     const threshold = def.trigger.thresholdValue ?? 36.0;
     const guaranteed = def.trigger.guaranteedThresholdValue ?? 45.0;
+    const hasAnyOverheat = activeIncidents.some(
+      (inc) => inc.incidentId === 'inc_overheating',
+    );
     if (
       tick >= def.trigger.minTick &&
       cooldowns.inc_overheating <= 0 &&
-      !hasIncidentOnTarget('inc_overheating', null) &&
+      !hasAnyOverheat &&
       room.temperatureC >= threshold
     ) {
       const prob =
         room.temperatureC >= guaranteed ? 1.0 : def.trigger.baseProbPerTick;
       if (rng() < prob) {
+        const targetServer =
+          hardware.find(
+            (u) => u.category === 'compute' && isHardwareOperational(u.status),
+          ) ?? null;
+        const isPowerOff =
+          targetServer !== null &&
+          room.temperatureC >= INCIDENT_CONFIG.overheatPowerOffTempC;
+        const symptomText = isPowerOff
+          ? 'Host inaccesible (0 RPS)'
+          : def.symptomText;
+
         activeIncidents.push({
           id: `inc_${nextEntitySeq++}`,
           incidentId: 'inc_overheating',
-          targetHardwareId: null,
+          targetHardwareId: targetServer?.id ?? null,
           startedAtTick: tick,
           remainingTicks: null,
           trafficMultiplier: null,
           availabilitySum: 0,
           availabilitySamples: 0,
           watchdogTriggered: false,
+          rootCause: 'OVERHEAT',
+          isPowerOff,
+          discoveredClues: [],
+          symptomText,
         });
         cooldowns.inc_overheating = def.trigger.cooldownTicks;
+        globalIncidentCooldownTicks = Math.max(
+          globalIncidentCooldownTicks,
+          INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+        );
+        faultTriggeredThisTick = true;
         const logRes = appendLog(
           logs,
           nextLogId,
           maxLogEntries,
           tick,
           'ERR',
-          'thermal',
-          `Overheating incident triggered at ${room.temperatureC.toFixed(1)} °C — CPU throttling active`,
+          targetServer?.hostname ?? 'cpd',
+          `${symptomText} — anomaly detected (run diagnostics)`,
         );
         logs = logRes.logs;
         nextLogId = logRes.nextLogId;
@@ -324,8 +381,8 @@ export function evaluateIncidentsStep(params: {
     }
   }
 
-  // 2c. inc_psu_burnout (stochastic with hardware failure multiplier, thermal wear & Rack/Floor UPS mitigation)
-  {
+  // 2c. inc_psu_burnout (HARDWARE_FAULT: component damaged, server drops to OFFLINE_FAULT, 0 RPS)
+  if (canTriggerFault && !faultTriggeredThisTick) {
     const def = INCIDENTS_BY_ID.inc_psu_burnout;
     if (tick >= def.trigger.minTick && cooldowns.inc_psu_burnout <= 0) {
       let upsMultiplier = 1.0;
@@ -379,8 +436,17 @@ export function evaluateIncidentsStep(params: {
             availabilitySum: 0,
             availabilitySamples: 0,
             watchdogTriggered: false,
+            rootCause: 'HARDWARE_FAULT',
+            isPowerOff: true,
+            discoveredClues: [],
+            symptomText: def.symptomText,
           });
           cooldowns.inc_psu_burnout = def.trigger.cooldownTicks;
+          globalIncidentCooldownTicks = Math.max(
+            globalIncidentCooldownTicks,
+            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+          );
+          faultTriggeredThisTick = true;
           const logRes = appendLog(
             logs,
             nextLogId,
@@ -388,7 +454,7 @@ export function evaluateIncidentsStep(params: {
             tick,
             'ERR',
             unit.hostname,
-            'PSU burned out — server dropped OFFLINE_BROKEN',
+            `${def.symptomText} — node powered off (OFFLINE_FAULT)`,
           );
           logs = logRes.logs;
           nextLogId = logRes.nextLogId;
@@ -398,7 +464,7 @@ export function evaluateIncidentsStep(params: {
     }
   }
 
-  // 2d. inc_traffic_spike (global viral traffic surge)
+  // 2d. inc_traffic_spike (global viral traffic surge — not a server fault)
   {
     const def = INCIDENTS_BY_ID.inc_traffic_spike;
     if (
@@ -431,6 +497,10 @@ export function evaluateIncidentsStep(params: {
           availabilitySum: 0,
           availabilitySamples: 0,
           watchdogTriggered: false,
+          rootCause: null,
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: def.symptomText,
         });
         const logRes = appendLog(
           logs,
@@ -448,7 +518,7 @@ export function evaluateIncidentsStep(params: {
   }
 
   // 2e. inc_network_cable_unplugged (conditional stochastic when >= 3 connected equipment)
-  {
+  if (canTriggerFault && !faultTriggeredThisTick) {
     const def = INCIDENTS_BY_ID.inc_network_cable_unplugged;
     const minConnected = def.trigger.thresholdValue ?? 3;
     const onlineEquipment = hardware.filter(
@@ -534,8 +604,17 @@ export function evaluateIncidentsStep(params: {
             availabilitySum: 0,
             availabilitySamples: 0,
             watchdogTriggered: false,
+            rootCause: null,
+            isPowerOff: false,
+            discoveredClues: [],
+            symptomText: def.symptomText,
           });
           cooldowns.inc_network_cable_unplugged = def.trigger.cooldownTicks;
+          globalIncidentCooldownTicks = Math.max(
+            globalIncidentCooldownTicks,
+            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+          );
+          faultTriggeredThisTick = true;
           const logRes = appendLog(
             logs,
             nextLogId,
@@ -554,14 +633,14 @@ export function evaluateIncidentsStep(params: {
     }
   }
 
-  // 2f. inc_memory_leak_hang (progressive leak: >= 90% RAM stochastic, >= 100% RAM guaranteed)
-  {
+  // 2f. inc_memory_leak_hang (OOM: server ON, degraded/intermittent RPS)
+  if (canTriggerFault && !faultTriggeredThisTick) {
     const def = INCIDENTS_BY_ID.inc_memory_leak_hang;
     const minUptime = def.trigger.minUptimeTicks ?? 150;
     const swapThreshold = def.trigger.thresholdValue ?? 0.9;
     const guaranteedThreshold = def.trigger.guaranteedThresholdValue ?? 1.0;
 
-    if (tick >= def.trigger.minTick) {
+    if (tick >= def.trigger.minTick && cooldowns.inc_memory_leak_hang <= 0) {
       for (const unit of hardware) {
         if (
           unit.category !== 'compute' ||
@@ -575,10 +654,7 @@ export function evaluateIncidentsStep(params: {
         let triggered = false;
         if (unit.ramUsedRatio >= guaranteedThreshold) {
           triggered = true;
-        } else if (
-          unit.ramUsedRatio >= swapThreshold &&
-          cooldowns.inc_memory_leak_hang <= 0
-        ) {
+        } else if (unit.ramUsedRatio >= swapThreshold) {
           triggered = rng() < def.trigger.baseProbPerTick;
         }
 
@@ -593,8 +669,17 @@ export function evaluateIncidentsStep(params: {
             availabilitySum: 0,
             availabilitySamples: 0,
             watchdogTriggered: false,
+            rootCause: 'OOM',
+            isPowerOff: false,
+            discoveredClues: [],
+            symptomText: def.symptomText,
           });
           cooldowns.inc_memory_leak_hang = def.trigger.cooldownTicks;
+          globalIncidentCooldownTicks = Math.max(
+            globalIncidentCooldownTicks,
+            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+          );
+          faultTriggeredThisTick = true;
           const logRes = appendLog(
             logs,
             nextLogId,
@@ -602,10 +687,11 @@ export function evaluateIncidentsStep(params: {
             tick,
             'ERR',
             unit.hostname,
-            'OOM Hang: zombie process leak froze server — hard reboot required',
+            `${def.symptomText} — intermittent throughput (run diagnostics)`,
           );
           logs = logRes.logs;
           nextLogId = logRes.nextLogId;
+          break;
         }
       }
     }
@@ -628,6 +714,7 @@ export function evaluateIncidentsStep(params: {
   return {
     activeIncidents,
     incidentCooldowns: cooldowns,
+    globalIncidentCooldownTicks,
     hardware,
     reputationDelta,
     nextEntitySeq,

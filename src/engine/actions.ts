@@ -5,6 +5,8 @@ import {
   ERA2_UNLOCK_REQUIREMENT,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
+  INCIDENT_CONFIG,
+  INCIDENT_FIX_BY_ROOT_CAUSE,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
   POWER_ZONE_CONFIG,
@@ -90,6 +92,7 @@ function rejectAction(
   state: GameState,
   action: GameAction,
   reason: string,
+  terminalOutput?: string,
 ): GameState {
   return {
     ...state,
@@ -98,17 +101,23 @@ function rejectAction(
       actionType: action.type,
       tick: state.tick,
       reason,
+      ...(terminalOutput !== undefined ? { terminalOutput } : {}),
     },
   };
 }
 
-function acceptAction(state: GameState, action: GameAction): GameState {
+function acceptAction(
+  state: GameState,
+  action: GameAction,
+  terminalOutput?: string,
+): GameState {
   return {
     ...state,
     lastActionResult: {
       accepted: true,
       actionType: action.type,
       tick: state.tick,
+      ...(terminalOutput !== undefined ? { terminalOutput } : {}),
     },
   };
 }
@@ -990,6 +999,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         target.status === 'AWAITING_INSTALL' ||
         target.status === 'INSTALLING' ||
         target.status === 'OFFLINE_BROKEN' ||
+        target.status === 'OFFLINE_FAULT' ||
         target.status === 'REBOOTING'
       ) {
         return rejectAction(
@@ -1652,6 +1662,431 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       );
     }
 
+    case 'RUN_DIAGNOSTIC_CMD': {
+      if (state.engineer.lockoutRemainingTicks > 0) {
+        return rejectAction(
+          state,
+          action,
+          'Engineer is currently in burnout lockout',
+        );
+      }
+
+      const incident = state.activeIncidents.find(
+        (inc) => inc.id === action.incidentId,
+      );
+      if (!incident) {
+        return rejectAction(state, action, 'Active incident not found');
+      }
+      if (incident.rootCause === null) {
+        return rejectAction(
+          state,
+          action,
+          'Incident does not support server diagnostic commands',
+        );
+      }
+
+      const target =
+        incident.targetHardwareId !== null
+          ? state.hardware.find((u) => u.id === incident.targetHardwareId)
+          : state.hardware.find((u) => u.category === 'compute');
+      if (!target) {
+        return rejectAction(state, action, 'Target server not found');
+      }
+
+      const serverPoweredOff =
+        incident.isPowerOff ||
+        target.status === 'OFFLINE_FAULT' ||
+        target.status === 'OFFLINE_BROKEN' ||
+        target.status === 'THERMAL_SHUTDOWN' ||
+        target.status === 'OFFLINE_MANUAL' ||
+        target.status === 'POWER_OUTAGE';
+
+      if (action.cmd !== 'ipmi' && serverPoweredOff) {
+        const errMsg = `ssh: ${target.hostname}: host unreachable (powered off). Use out-of-band 'ipmi'.`;
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'ERR',
+          target.hostname,
+          errMsg,
+        );
+        return rejectAction(
+          {
+            ...state,
+            logs: logRes.logs,
+            nextLogId: logRes.nextLogId,
+          },
+          action,
+          errMsg,
+          errMsg,
+        );
+      }
+
+      const spec = HARDWARE_BY_ID[target.hardwareId];
+      let output = '';
+
+      switch (action.cmd) {
+        case 'top': {
+          const cpuPct = Math.round(target.cpuLoadRatio * 100);
+          const ramPct = Math.round(target.ramUsedRatio * 100);
+          const ramGb = spec.specs.kind === 'compute' ? spec.specs.ramGb : 0;
+          const ramUsedGb = (ramGb * target.ramUsedRatio).toFixed(1);
+          const isOom =
+            incident.rootCause === 'OOM' ||
+            target.ramUsedRatio >= COMPUTE_RESOURCE_CONFIG.ramSwapThresholdRatio;
+          output = isOom
+            ? `[top] ${target.hostname} CPU: ${cpuPct}% | RAM: ${ramPct}% (${ramUsedGb}/${ramGb} GB) — ALERT: OOM / memory leak thrashing detected`
+            : `[top] ${target.hostname} CPU: ${cpuPct}% | RAM: ${ramPct}% (${ramUsedGb}/${ramGb} GB) — Memory nominal`;
+          break;
+        }
+        case 'df': {
+          const diskPct = Math.round(target.diskUsedRatio * 100);
+          const diskGb = spec.specs.kind === 'compute' ? spec.specs.diskGb : 0;
+          const diskUsedGb = target.diskUsedGb.toFixed(1);
+          const isDiskFull =
+            incident.rootCause === 'DISK_FULL' ||
+            target.diskUsedRatio >=
+              COMPUTE_RESOURCE_CONFIG.diskFullThresholdRatio;
+          output = isDiskFull
+            ? `[df -h] ${target.hostname} /var/log: ${diskPct}% (${diskUsedGb}/${diskGb} GB) — ALERT: /var/log 100% ENOSPC`
+            : `[df -h] ${target.hostname} /var/log: ${diskPct}% (${diskUsedGb}/${diskGb} GB) — Filesystem OK`;
+          break;
+        }
+        case 'sensors': {
+          const baseCpuTemp =
+            state.room.temperatureC + 18 + target.cpuLoadRatio * 20;
+          const cpuTempC =
+            incident.rootCause === 'OVERHEAT'
+              ? Math.max(88, baseCpuTemp, state.room.temperatureC + 46)
+              : baseCpuTemp;
+          const isHot =
+            incident.rootCause === 'OVERHEAT' ||
+            state.room.thermalState === 'throttling' ||
+            target.status === 'THERMAL_THROTTLED';
+          output = isHot
+            ? `[sensors] ${target.hostname} Room: ${state.room.temperatureC.toFixed(1)} °C | CPU: ${cpuTempC.toFixed(1)} °C — ALERT: Thermal throttling active`
+            : `[sensors] ${target.hostname} Room: ${state.room.temperatureC.toFixed(1)} °C | CPU: ${cpuTempC.toFixed(1)} °C — Thermal nominal`;
+          break;
+        }
+        case 'ipmi': {
+          if (incident.rootCause === 'OVERHEAT') {
+            output = serverPoweredOff
+              ? `[ipmi sel] ${target.hostname} Power: OFF | BMC Event: THERMAL_SHUTDOWN (Room ${state.room.temperatureC.toFixed(1)} °C)`
+              : `[ipmi sel] ${target.hostname} Power: ON | BMC Event: THERMAL_THROTTLE_WARNING (Room ${state.room.temperatureC.toFixed(1)} °C)`;
+          } else if (incident.rootCause === 'HARDWARE_FAULT') {
+            output = `[ipmi sel] ${target.hostname} Power: OFF | BMC Event: HARDWARE_POST_ERROR (Component/PSU fault)`;
+          } else {
+            output = `[ipmi sel] ${target.hostname} Power: ON | BMC Event: NO_HARDWARE_FAULT (OS/storage/memory fault — check SSH)`;
+          }
+          break;
+        }
+      }
+
+      const nextClues = incident.discoveredClues.includes(action.cmd)
+        ? incident.discoveredClues
+        : [...incident.discoveredClues, action.cmd];
+
+      const activeIncidents = state.activeIncidents.map((inc) =>
+        inc.id === incident.id ? { ...inc, discoveredClues: nextClues } : inc,
+      );
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        target.hostname,
+        output,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          activeIncidents,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+        output,
+      );
+    }
+
+    case 'APPLY_INCIDENT_FIX': {
+      if (state.engineer.lockoutRemainingTicks > 0) {
+        return rejectAction(
+          state,
+          action,
+          'Engineer is currently in burnout lockout',
+        );
+      }
+
+      const incident = state.activeIncidents.find(
+        (inc) => inc.id === action.incidentId,
+      );
+      if (!incident) {
+        return rejectAction(state, action, 'Active incident not found');
+      }
+      if (incident.rootCause === null) {
+        return rejectAction(
+          state,
+          action,
+          'Incident requires standard resolution instead of server fix',
+        );
+      }
+
+      const targetUnit =
+        incident.targetHardwareId !== null
+          ? state.hardware.find((u) => u.id === incident.targetHardwareId)
+          : state.hardware.find((u) => u.category === 'compute');
+      const targetLabel = targetUnit?.hostname ?? 'cpd';
+      const expectedFix = INCIDENT_FIX_BY_ROOT_CAUSE[incident.rootCause];
+
+      if (action.fixType !== expectedFix) {
+        const nextBurnout = Math.min(
+          BURNOUT_CONFIG.maxBurnout,
+          state.engineer.burnout + INCIDENT_CONFIG.wrongFixBurnoutPenalty,
+        );
+        const collapsed = nextBurnout >= BURNOUT_CONFIG.maxBurnout;
+        const nextEngineer: EngineerState = collapsed
+          ? {
+              ...state.engineer,
+              burnout: BURNOUT_CONFIG.maxBurnout,
+              stateId: 'lockout',
+              lastManualActionTick: state.tick,
+              lockoutRemainingTicks: BURNOUT_CONFIG.lockoutDurationTicks,
+              activeTask: null,
+            }
+          : {
+              ...state.engineer,
+              burnout: nextBurnout,
+              stateId: getBurnoutBand(nextBurnout, 0).id,
+              lastManualActionTick: state.tick,
+            };
+
+        const errMsg = `Fix incorrecto (${action.fixType}) en ${targetLabel}: la causa raíz no coincide (+${INCIDENT_CONFIG.wrongFixBurnoutPenalty}% estrés).`;
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'ERR',
+          targetLabel,
+          errMsg,
+        );
+        const fbRes = appendFeedback(
+          state.recentFeedback,
+          state.nextFeedbackId,
+          state.tick,
+          targetUnit ? 'hardware' : 'room',
+          targetUnit?.id ?? null,
+          `Fix erróneo · +${INCIDENT_CONFIG.wrongFixBurnoutPenalty}% Estrés`,
+          'warning',
+        );
+
+        return rejectAction(
+          {
+            ...state,
+            engineer: nextEngineer,
+            logs: logRes.logs,
+            nextLogId: logRes.nextLogId,
+            recentFeedback: fbRes.recentFeedback,
+            nextFeedbackId: fbRes.nextFeedbackId,
+          },
+          action,
+          errMsg,
+          errMsg,
+        );
+      }
+
+      const moneyCost =
+        action.fixType === 'REPLACE_PART'
+          ? INCIDENT_CONFIG.replacePartMoneyCost
+          : 0;
+      if (state.money < moneyCost) {
+        const errMsg = `Fondos insuficientes para ${action.fixType} ($${state.money.toFixed(0)} < $${moneyCost})`;
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'ERR',
+          targetLabel,
+          errMsg,
+        );
+        return rejectAction(
+          {
+            ...state,
+            logs: logRes.logs,
+            nextLogId: logRes.nextLogId,
+          },
+          action,
+          errMsg,
+          errMsg,
+        );
+      }
+
+      const def = INCIDENTS_BY_ID[incident.incidentId];
+      const nextActiveIncidents = state.activeIncidents.filter(
+        (inc) => inc.id !== incident.id,
+      );
+      const nextIncidentCooldowns: Record<IncidentId, number> = {
+        ...state.incidentCooldowns,
+        [incident.incidentId]: def.trigger.cooldownTicks,
+      };
+      const nextGlobalCooldown = Math.max(
+        state.globalIncidentCooldownTicks,
+        INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+      );
+
+      let nextRoom = state.room;
+      if (action.fixType === 'COOL_SERVER') {
+        const tempDrop =
+          def.resolution.tempDropC ?? THERMAL_CONFIG.emergencyVentTempDropC;
+        const ventDuration =
+          def.resolution.effectDurationTicks ??
+          THERMAL_CONFIG.emergencyVentDurationTicks;
+        const throttlingMinTemp =
+          THERMAL_CONFIG.bands.find((b) => b.id === 'throttling')?.minTempC ??
+          36.0;
+        const cooledTemp = Math.max(
+          THERMAL_CONFIG.ambientTempC,
+          Math.min(
+            state.room.temperatureC - tempDrop,
+            throttlingMinTemp - 1.0,
+          ),
+        );
+        const clearedShutdown =
+          state.room.thermalShutdownActive &&
+          cooledTemp < THERMAL_CONFIG.shutdownRecoveryTempC
+            ? false
+            : state.room.thermalShutdownActive;
+        const nextThermalBand = getThermalBand(cooledTemp, clearedShutdown);
+        nextRoom = {
+          ...state.room,
+          temperatureC: cooledTemp,
+          thermalShutdownActive: clearedShutdown,
+          thermalState: nextThermalBand.id,
+          emergencyVentRemainingTicks: ventDuration,
+        };
+      }
+
+      const nextThermalBand = getThermalBand(
+        nextRoom.temperatureC,
+        nextRoom.thermalShutdownActive,
+      );
+      const nextIsThrottling =
+        !nextRoom.thermalShutdownActive && nextThermalBand.id === 'throttling';
+
+      const nextHardware = state.hardware.map((u) => {
+        if (u.id !== incident.targetHardwareId) return u;
+        let patched: HardwareInstance = {
+          ...u,
+          status: 'ONLINE',
+        };
+        if (action.fixType === 'PURGE_LOGS') {
+          const spec = HARDWARE_BY_ID[u.hardwareId];
+          const baseRatio =
+            spec.specs.kind === 'compute' ? spec.specs.baseDiskUsedRatio : 0;
+          const diskGb = spec.specs.kind === 'compute' ? spec.specs.diskGb : 0;
+          patched = {
+            ...patched,
+            diskUsedGb: diskGb * baseRatio,
+            diskUsedRatio: baseRatio,
+            diskWarningLogged: false,
+          };
+        } else if (action.fixType === 'RESTART_OOM') {
+          patched = {
+            ...patched,
+            uptimeTicks: 0,
+            memoryLeakRatio: 0,
+            ramUsedRatio: COMPUTE_RESOURCE_CONFIG.baseRamRatio,
+            rebootRemainingTicks: 0,
+            ramWarningLogged: false,
+          };
+        }
+        return {
+          ...patched,
+          status: deriveHardwareStatus(
+            patched,
+            nextActiveIncidents,
+            nextRoom.thermalShutdownActive,
+            nextIsThrottling,
+            nextRoom.isBreakerTripped,
+          ),
+        };
+      });
+
+      const nextBurnout = Math.max(
+        BURNOUT_CONFIG.minBurnout,
+        state.engineer.burnout - INCIDENT_CONFIG.correctFixBurnoutRelief,
+      );
+      const nextEngineer: EngineerState = {
+        ...state.engineer,
+        burnout: nextBurnout,
+        stateId: getBurnoutBand(nextBurnout, state.engineer.lockoutRemainingTicks)
+          .id,
+      };
+
+      const usage = computeRoomResourceUsage(
+        nextHardware,
+        state.pendingDeliveries,
+        modifiers,
+        nextActiveIncidents,
+        state.racks,
+        buildUsageOptions(nextRoom, state.tick),
+      );
+
+      const okMsg = `Fix aplicado (${action.fixType}): ${targetLabel} restaurado a ONLINE (-${INCIDENT_CONFIG.correctFixBurnoutRelief}% estrés${moneyCost > 0 ? `, -$${moneyCost}` : ''}).`;
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        targetLabel,
+        okMsg,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        targetUnit ? 'hardware' : 'room',
+        targetUnit?.id ?? null,
+        'Incidente resuelto',
+        'success',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - moneyCost,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          hardware: nextHardware,
+          activeIncidents: nextActiveIncidents,
+          incidentCooldowns: nextIncidentCooldowns,
+          globalIncidentCooldownTicks: nextGlobalCooldown,
+          room: applyUsageToRoom(nextRoom, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+            totalOpexSpent: state.economy.totalOpexSpent + moneyCost,
+          },
+          engineer: nextEngineer,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+        okMsg,
+      );
+    }
+
     case 'CLEAN_LOGS': {
       const busyReason = isEngineerAvailable(state.engineer);
       if (busyReason !== null) {
@@ -1666,6 +2101,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         target.status === 'AWAITING_INSTALL' ||
         target.status === 'INSTALLING' ||
         target.status === 'OFFLINE_BROKEN' ||
+        target.status === 'OFFLINE_FAULT' ||
         target.status === 'OFFLINE_MANUAL' ||
         target.status === 'REBOOTING'
       ) {
@@ -1762,6 +2198,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         target.status === 'AWAITING_INSTALL' ||
         target.status === 'INSTALLING' ||
         target.status === 'OFFLINE_BROKEN' ||
+        target.status === 'OFFLINE_FAULT' ||
         target.status === 'OFFLINE_MANUAL' ||
         target.status === 'REBOOTING'
       ) {
@@ -2452,6 +2889,7 @@ export interface EngineerStepResult {
   readonly nextEntitySeq: number;
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly globalIncidentCooldownTicks: number;
   readonly room: RoomState;
   readonly traffic: TrafficState;
   readonly logs: readonly LogEntry[];
@@ -2473,6 +2911,7 @@ export function advanceEngineerStep(params: {
   readonly nextEntitySeq: number;
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly globalIncidentCooldownTicks?: number;
   readonly room: RoomState;
   readonly traffic: TrafficState;
   readonly logs: readonly LogEntry[];
@@ -2506,6 +2945,7 @@ export function advanceEngineerStep(params: {
   const incidentCooldowns: Record<IncidentId, number> = {
     ...params.incidentCooldowns,
   };
+  let globalIncidentCooldownTicks = params.globalIncidentCooldownTicks ?? 0;
   let room = params.room;
   let traffic = params.traffic;
   let logs = params.logs;
@@ -2569,6 +3009,7 @@ export function advanceEngineerStep(params: {
       nextEntitySeq,
       activeIncidents,
       incidentCooldowns,
+      globalIncidentCooldownTicks,
       room,
       traffic,
       logs,
@@ -2744,6 +3185,11 @@ export function advanceEngineerStep(params: {
           }
 
           case 'clean_logs': {
+            const hadDiskIncident = activeIncidents.some(
+              (inc) =>
+                inc.incidentId === 'inc_disk_full_logs' &&
+                inc.targetHardwareId === task.targetHardwareId,
+            );
             activeIncidents = activeIncidents.filter(
               (inc) =>
                 !(
@@ -2751,6 +3197,14 @@ export function advanceEngineerStep(params: {
                   inc.targetHardwareId === task.targetHardwareId
                 ),
             );
+            if (hadDiskIncident) {
+              incidentCooldowns.inc_disk_full_logs =
+                INCIDENTS_BY_ID.inc_disk_full_logs.trigger.cooldownTicks;
+              globalIncidentCooldownTicks = Math.max(
+                globalIncidentCooldownTicks,
+                INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+              );
+            }
             hardware = hardware.map((u) => {
               if (u.id !== task.targetHardwareId) return u;
               const spec = HARDWARE_BY_ID[u.hardwareId];
@@ -2806,6 +3260,11 @@ export function advanceEngineerStep(params: {
           }
 
           case 'reboot_server': {
+            const hadOomIncident = activeIncidents.some(
+              (inc) =>
+                inc.incidentId === 'inc_memory_leak_hang' &&
+                inc.targetHardwareId === task.targetHardwareId,
+            );
             activeIncidents = activeIncidents.filter(
               (inc) =>
                 !(
@@ -2813,6 +3272,14 @@ export function advanceEngineerStep(params: {
                   inc.targetHardwareId === task.targetHardwareId
                 ),
             );
+            if (hadOomIncident) {
+              incidentCooldowns.inc_memory_leak_hang =
+                INCIDENTS_BY_ID.inc_memory_leak_hang.trigger.cooldownTicks;
+              globalIncidentCooldownTicks = Math.max(
+                globalIncidentCooldownTicks,
+                INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+              );
+            }
             hardware = hardware.map((u) => {
               if (u.id !== task.targetHardwareId) return u;
               const rebooted: HardwareInstance = {
@@ -2982,6 +3449,10 @@ export function advanceEngineerStep(params: {
                 );
                 incidentCooldowns[incident.incidentId] =
                   def.trigger.cooldownTicks;
+                globalIncidentCooldownTicks = Math.max(
+                  globalIncidentCooldownTicks,
+                  INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+                );
 
                 if (incident.incidentId === 'inc_overheating') {
                   const tempDrop =
@@ -3004,6 +3475,8 @@ export function advanceEngineerStep(params: {
                     cooledTemp,
                     clearedShutdown,
                   );
+                  const nextIsThrottling =
+                    !clearedShutdown && nextThermalBand.id === 'throttling';
                   room = {
                     ...room,
                     temperatureC: cooledTemp,
@@ -3011,6 +3484,21 @@ export function advanceEngineerStep(params: {
                     thermalState: nextThermalBand.id,
                     emergencyVentRemainingTicks: ventDuration,
                   };
+                  if (incident.targetHardwareId !== null) {
+                    hardware = hardware.map((u) => {
+                      if (u.id !== incident.targetHardwareId) return u;
+                      const patched: HardwareInstance = { ...u, status: 'ONLINE' };
+                      return {
+                        ...patched,
+                        status: deriveHardwareStatus(
+                          patched,
+                          activeIncidents,
+                          clearedShutdown,
+                          nextIsThrottling,
+                        ),
+                      };
+                    });
+                  }
                   const logRes = appendLog(
                     logs,
                     nextLogId,
@@ -3147,6 +3635,7 @@ export function advanceEngineerStep(params: {
     nextEntitySeq,
     activeIncidents,
     incidentCooldowns,
+    globalIncidentCooldownTicks,
     room,
     traffic,
     logs,

@@ -16,7 +16,7 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
       ...base,
       hardware: base.hardware.map((u) =>
         u.id === tower.id
-          ? { ...u, status: 'DISK_FULL', diskUsedGb: 120, diskUsedRatio: 1.0 }
+          ? { ...u, status: 'DEGRADED', diskUsedGb: 120, diskUsedRatio: 1.0 }
           : u,
       ),
       activeIncidents: [
@@ -30,6 +30,10 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
           availabilitySum: 0,
           availabilitySamples: 0,
           watchdogTriggered: false,
+          rootCause: 'DISK_FULL',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
         },
       ],
     };
@@ -100,6 +104,10 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
           availabilitySum: 0,
           availabilitySamples: 0,
           watchdogTriggered: false,
+          rootCause: 'OVERHEAT',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
         },
       ],
     };
@@ -137,6 +145,10 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
           availabilitySum: 0,
           availabilitySamples: 0,
           watchdogTriggered: false,
+          rootCause: null,
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Pico de tráfico entrante',
         },
       ],
     };
@@ -298,6 +310,10 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
           availabilitySum: 0,
           availabilitySamples: 0,
           watchdogTriggered: false,
+          rootCause: null,
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Pico de tráfico entrante',
         },
       ],
     };

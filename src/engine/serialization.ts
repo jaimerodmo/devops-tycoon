@@ -2,6 +2,7 @@ import {
   BURNOUT_CONFIG,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
+  INCIDENT_CONFIG,
   INCIDENTS_BY_ID,
   POWER_CONFIG,
   RACK_CABINETS_BY_ID,
@@ -11,11 +12,13 @@ import {
 } from '../data/index.ts';
 import type {
   BurnoutStateId,
+  DiagnosticCommand,
   ElectricityTariffPeriod,
   EraId,
   GridTierId,
   HardwareId,
   IncidentId,
+  IncidentRootCause,
   RackCabinetId,
   SlaTierId,
   TechId,
@@ -23,6 +26,7 @@ import type {
 } from '../data/index.ts';
 import {
   computeRoomResourceUsage,
+  deriveHardwareStatus,
   getBurnoutBand,
   getDerivedModifiers,
   getThermalBand,
@@ -88,11 +92,24 @@ const VALID_HARDWARE_STATUSES = new Set<HardwareStatus>([
   'THERMAL_SHUTDOWN',
   'DISK_FULL',
   'OFFLINE_BROKEN',
+  'OFFLINE_FAULT',
   'NETWORK_ISOLATED',
   'HUNG',
   'REBOOTING',
   'OFFLINE_MANUAL',
   'POWER_OUTAGE',
+]);
+const VALID_INCIDENT_ROOT_CAUSES = new Set<IncidentRootCause>([
+  'DISK_FULL',
+  'OOM',
+  'OVERHEAT',
+  'HARDWARE_FAULT',
+]);
+const VALID_DIAGNOSTIC_COMMANDS = new Set<DiagnosticCommand>([
+  'top',
+  'df',
+  'sensors',
+  'ipmi',
 ]);
 const VALID_TARIFF_PERIODS = new Set<ElectricityTariffPeriod>([
   'TARIFF_VALLEY',
@@ -158,6 +175,8 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'RESET_BREAKER',
   'UPGRADE_GRID_TIER',
   'RESOLVE_INCIDENT',
+  'RUN_DIAGNOSTIC_CMD',
+  'APPLY_INCIDENT_FIX',
   'REBOOT_SERVER',
   'CLEAN_LOGS',
   'MAINTAIN_HARDWARE',
@@ -480,7 +499,10 @@ function deserializePendingDeliveries(raw: unknown): readonly PendingDelivery[] 
   return sanitized;
 }
 
-function deserializeActiveIncidents(raw: unknown): readonly ActiveIncident[] {
+function deserializeActiveIncidents(
+  raw: unknown,
+  roomTempC: number,
+): readonly ActiveIncident[] {
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -490,6 +512,41 @@ function deserializeActiveIncidents(raw: unknown): readonly ActiveIncident[] {
     const entry = raw[i];
     if (!isRecord(entry)) continue;
     if (!isIncidentId(entry.incidentId)) continue;
+
+    const def = INCIDENTS_BY_ID[entry.incidentId];
+    const defaultRootCause = def.rootCause;
+    const rootCause: IncidentRootCause | null =
+      entry.rootCause === null && defaultRootCause === null
+        ? null
+        : typeof entry.rootCause === 'string' &&
+            VALID_INCIDENT_ROOT_CAUSES.has(entry.rootCause as IncidentRootCause)
+          ? (entry.rootCause as IncidentRootCause)
+          : defaultRootCause;
+
+    const defaultIsPowerOff =
+      rootCause === 'HARDWARE_FAULT' ||
+      (rootCause === 'OVERHEAT' &&
+        roomTempC >= INCIDENT_CONFIG.overheatPowerOffTempC);
+    const isPowerOff = readBoolean(entry.isPowerOff, defaultIsPowerOff);
+
+    const discoveredClues: string[] = Array.isArray(entry.discoveredClues)
+      ? Array.from(
+          new Set(
+            entry.discoveredClues.filter(
+              (clue): clue is string =>
+                typeof clue === 'string' &&
+                clue.length > 0 &&
+                VALID_DIAGNOSTIC_COMMANDS.has(clue as DiagnosticCommand),
+            ),
+          ),
+        )
+      : [];
+
+    const defaultSymptomText =
+      isPowerOff && rootCause === 'OVERHEAT'
+        ? 'Host inaccesible (0 RPS)'
+        : def.symptomText;
+    const symptomText = readString(entry.symptomText, defaultSymptomText);
 
     sanitized.push({
       id: readString(entry.id, `inc_${i + 1}`),
@@ -501,6 +558,10 @@ function deserializeActiveIncidents(raw: unknown): readonly ActiveIncident[] {
       availabilitySum: readNonNegNumber(entry.availabilitySum, 0),
       availabilitySamples: readNonNegInt(entry.availabilitySamples, 0),
       watchdogTriggered: readBoolean(entry.watchdogTriggered, false),
+      rootCause,
+      isPowerOff,
+      discoveredClues,
+      symptomText,
     });
   }
   return sanitized;
@@ -1084,9 +1145,21 @@ function deserializeLastActionResult(raw: unknown): ActionResult | null {
     actionType: raw.actionType as GameAction['type'],
     tick: readNonNegInt(raw.tick, 0),
     ...(typeof raw.reason === 'string' ? { reason: raw.reason } : {}),
+    ...(typeof raw.terminalOutput === 'string'
+      ? { terminalOutput: raw.terminalOutput }
+      : {}),
   };
   return base;
 }
+
+const INCIDENT_DERIVED_STATUSES = new Set<HardwareStatus>([
+  'OFFLINE_BROKEN',
+  'OFFLINE_FAULT',
+  'DISK_FULL',
+  'HUNG',
+  'NETWORK_ISOLATED',
+  'THERMAL_THROTTLED',
+]);
 
 /**
  * Serializes a GameState into a stable, versioned JSON string.
@@ -1159,14 +1232,30 @@ export function deserializeGameState(raw: unknown): GameState {
   );
 
   const rawRacks = deserializeRacks(parsed.racks, defaults.racks);
-  const hardware = deserializeHardware(parsed.hardware, defaults.hardware);
+  const rawHardware = deserializeHardware(parsed.hardware, defaults.hardware);
   const pendingDeliveries = deserializePendingDeliveries(
     parsed.pendingDeliveries,
   );
-  const activeIncidents = deserializeActiveIncidents(parsed.activeIncidents);
+  const rawRoomRecord = isRecord(parsed.room) ? parsed.room : {};
+  const rawTempC = Math.max(
+    THERMAL_CONFIG.ambientTempC,
+    readFiniteNumber(rawRoomRecord.temperatureC, defaults.room.temperatureC),
+  );
+  const activeIncidents = deserializeActiveIncidents(
+    parsed.activeIncidents,
+    rawTempC,
+  ).filter(
+    (inc) =>
+      inc.targetHardwareId === null ||
+      rawHardware.some((hw) => hw.id === inc.targetHardwareId),
+  );
   const incidentCooldowns = deserializeIncidentCooldowns(
     parsed.incidentCooldowns,
     defaults.incidentCooldowns,
+  );
+  const globalIncidentCooldownTicks = readNonNegInt(
+    parsed.globalIncidentCooldownTicks,
+    defaults.globalIncidentCooldownTicks,
   );
 
   const rawResearch = isRecord(parsed.research) ? parsed.research : {};
@@ -1177,17 +1266,36 @@ export function deserializeGameState(raw: unknown): GameState {
     : [...defaults.research.completedTechIds];
   const activeResearch = deserializeActiveResearch(rawResearch.activeResearch);
 
+  const rawThermalShutdown = readBoolean(
+    rawRoomRecord.thermalShutdownActive,
+    defaults.room.thermalShutdownActive,
+  );
+  const rawBreakerTripped = readBoolean(rawRoomRecord.isBreakerTripped, false);
+  const rawThermalBand = getThermalBand(rawTempC, rawThermalShutdown);
+  const rawIsThrottling =
+    !rawThermalShutdown && rawThermalBand.id === 'throttling';
+
+  const hardware = rawHardware.map((unit) =>
+    INCIDENT_DERIVED_STATUSES.has(unit.status)
+      ? {
+          ...unit,
+          status: deriveHardwareStatus(
+            unit,
+            activeIncidents,
+            rawThermalShutdown,
+            rawIsThrottling,
+            rawBreakerTripped,
+          ),
+        }
+      : unit,
+  );
+
   const racks = syncRacksUsage(rawRacks, hardware, pendingDeliveries);
   const modifiers = getDerivedModifiers(completedTechIds);
-  const rawRoomRecord = isRecord(parsed.room) ? parsed.room : {};
   const hasExplicitRoomGridTier = isGridTierId(rawRoomRecord.gridTierId);
   const rawGridTierId: GridTierId = isGridTierId(rawRoomRecord.gridTierId)
     ? rawRoomRecord.gridTierId
     : POWER_CONFIG.initialGridTierId;
-  const rawTempC = Math.max(
-    THERMAL_CONFIG.ambientTempC,
-    readFiniteNumber(rawRoomRecord.temperatureC, defaults.room.temperatureC),
-  );
   const rawTariff = getElectricityTariffForTick(tick);
   const computedUsage = computeRoomResourceUsage(
     hardware,
@@ -1203,7 +1311,7 @@ export function deserializeGameState(raw: unknown): GameState {
         rawRoomRecord.tariffMultiplier,
         rawTariff.multiplier,
       ),
-      isBreakerTripped: readBoolean(rawRoomRecord.isBreakerTripped, false),
+      isBreakerTripped: rawBreakerTripped,
     },
   );
 
@@ -1271,6 +1379,7 @@ export function deserializeGameState(raw: unknown): GameState {
     pendingDeliveries,
     activeIncidents,
     incidentCooldowns,
+    globalIncidentCooldownTicks,
     engineer,
     room,
     traffic,

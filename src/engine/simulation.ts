@@ -286,6 +286,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     pendingDeliveries: [],
     activeIncidents: [],
     incidentCooldowns,
+    globalIncidentCooldownTicks: 0,
     engineer: {
       burnout: BURNOUT_CONFIG.initialBurnout,
       stateId: burnoutBand.id,
@@ -439,6 +440,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   let hardware = [...state.hardware];
   let activeIncidents = [...state.activeIncidents];
   let incidentCooldowns = state.incidentCooldowns;
+  let globalIncidentCooldownTicks = state.globalIncidentCooldownTicks;
   let room = state.room;
   let traffic = state.traffic;
   let engineer = state.engineer;
@@ -493,6 +495,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     nextEntitySeq,
     activeIncidents,
     incidentCooldowns,
+    globalIncidentCooldownTicks,
     room,
     traffic,
     logs,
@@ -508,6 +511,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   nextEntitySeq = engineerRes.nextEntitySeq;
   activeIncidents = [...engineerRes.activeIncidents];
   incidentCooldowns = engineerRes.incidentCooldowns;
+  globalIncidentCooldownTicks = engineerRes.globalIncidentCooldownTicks;
   room = engineerRes.room;
   traffic = engineerRes.traffic;
   logs = engineerRes.logs;
@@ -616,6 +620,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     hardware,
     activeIncidents,
     incidentCooldowns,
+    globalIncidentCooldownTicks,
     room,
     thermalBand: currentThermalBand,
     burnoutBand,
@@ -631,6 +636,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   });
   activeIncidents = [...incidentRes.activeIncidents];
   incidentCooldowns = incidentRes.incidentCooldowns;
+  globalIncidentCooldownTicks = incidentRes.globalIncidentCooldownTicks;
   hardware = [...incidentRes.hardware];
   nextEntitySeq = incidentRes.nextEntitySeq;
   logs = incidentRes.logs;
@@ -870,6 +876,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     pendingDeliveries,
     activeIncidents,
     incidentCooldowns,
+    globalIncidentCooldownTicks,
     engineer,
     room,
     traffic: {

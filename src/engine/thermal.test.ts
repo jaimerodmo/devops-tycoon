@@ -172,6 +172,10 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
           availabilitySum: 0,
           availabilitySamples: 0,
           watchdogTriggered: false,
+          rootCause: 'OVERHEAT',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
         },
       ],
     };

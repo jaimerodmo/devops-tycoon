@@ -191,6 +191,7 @@ function tripServersToPowerOutage(
       unit.status === 'INSTALLING' ||
       unit.status === 'OFFLINE_MANUAL' ||
       unit.status === 'OFFLINE_BROKEN' ||
+      unit.status === 'OFFLINE_FAULT' ||
       unit.status === 'REBOOTING'
     ) {
       return unit;
