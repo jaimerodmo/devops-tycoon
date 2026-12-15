@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { WORLD_EVENTS_BY_ID } from '../data/index.ts';
 import { createInitialState } from '../engine/index.ts';
 import type { GameState } from '../engine/index.ts';
 import { HudOverlay } from './HudOverlay.tsx';
@@ -9,6 +10,7 @@ function makeState(overrides?: {
   readonly tick?: number;
   readonly money?: number;
   readonly room?: Partial<GameState['room']>;
+  readonly activeWorldEvent?: Partial<GameState['activeWorldEvent']>;
 }): GameState {
   const base = createInitialState();
   return {
@@ -18,6 +20,10 @@ function makeState(overrides?: {
     room: {
       ...base.room,
       ...(overrides?.room ?? {}),
+    },
+    activeWorldEvent: {
+      ...base.activeWorldEvent,
+      ...(overrides?.activeWorldEvent ?? {}),
     },
   };
 }
@@ -114,9 +120,10 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     expect(html).toContain('⚡ Rearmar Cuadro');
   });
 
-  it('renders PowerPanelSheet with load breakdown, Eco Mode, tariff cycle, UPS state, and grid upgrade', () => {
+  it('renders PowerPanelSheet with load breakdown, Eco Mode, active economic news card, UPS state, and grid upgrade', () => {
+    const heatEvt = WORLD_EVENTS_BY_ID.evt_extreme_heatwave;
     const state = makeState({
-      tick: 35, // Inside TARIFF_PEAK (30..59 -> 25t remaining)
+      tick: 35,
       money: 900,
       room: {
         itAndCoolingWatts: 1200,
@@ -131,6 +138,16 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
         ecoModeActive: false,
         gridTierId: 'grid_tier_1_mono',
       },
+      activeWorldEvent: {
+        id: heatEvt.id,
+        headline: heatEvt.headline,
+        subheadline: heatEvt.subheadline,
+        illustrationKey: heatEvt.illustrationKey,
+        electricityMultiplier: heatEvt.electricityMultiplier,
+        hardwarePriceMultiplier: heatEvt.hardwarePriceMultiplier,
+        remainingTicks: 25,
+        totalTicks: 60,
+      },
     });
 
     const html = renderToStaticMarkup(
@@ -138,6 +155,7 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
         gameState={state}
         onClose={vi.fn()}
         onOpenShop={vi.fn()}
+        onOpenNews={vi.fn()}
         onDispatch={vi.fn()}
       />,
     );
@@ -151,9 +169,12 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     expect(html).toContain('-120W');
     expect(html).toContain('🌿 Modo Eco');
     expect(html).toContain('Recorte:');
-    expect(html).toContain('Hora Punta');
-    expect(html).toContain('x2.3');
-    expect(html).toContain('25t');
+    expect(html).toContain('hud-power-news-btn');
+    expect(html).toContain(heatEvt.headline);
+    expect(html).toContain('x1.95 (+95%)');
+    expect(html).toContain('x1.05 (+5%)');
+    expect(html).toContain('25t restantes');
+    expect(html).not.toContain('Tarifa Horaria');
     expect(html).toContain('80%');
     expect(html).toContain('Absorbiendo pico');
     expect(html).toContain('8 kW Trifásica');
@@ -345,5 +366,78 @@ describe('Server Fronts Power & Overclock Controls (1U/2U & Tower)', () => {
     expect(htmlOff).toContain('efv-chassis-powered-off');
     expect(htmlOff).toContain('OFF · 0W');
     expect(htmlOff).toContain('efv-btn-pwr-off');
+  });
+
+  it('renders 2U Enterprise rack server Power & OC Tier 2 (+40%) controls and dims to OFF · 0W', async () => {
+    const { RackFrontView } = await import('./RackFrontView.tsx');
+    const base = createInitialState();
+    const rack = base.racks[0];
+    const srv1u = base.hardware.find((h) => h.hardwareId === 'hw_rack_1u');
+    expect(srv1u).toBeDefined();
+    if (!srv1u || !rack) return;
+
+    const srv2u = {
+      ...srv1u,
+      id: 'hw_rack_2u_test_1',
+      hardwareId: 'hw_rack_2u_ent' as const,
+      rackId: rack.id,
+      hostname: 'ent2u-01',
+      isPoweredOn: true,
+      status: 'ONLINE' as const,
+      overclockTier: 2 as const,
+      servedRps: 210,
+      effectiveRps: 280,
+      cpuLoadRatio: 0.75,
+    };
+
+    const html2uOn = renderToStaticMarkup(
+      <RackFrontView
+        gameState={{
+          ...base,
+          hardware: [...base.hardware, srv2u],
+        }}
+        rack={rack}
+        rackIndex={0}
+        onSelectRack={vi.fn()}
+        onClose={vi.fn()}
+        onOpenTech={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(html2uOn).toContain('rfv-face-srv2u');
+    expect(html2uOn).toContain('rfv-act-pwr-on');
+    expect(html2uOn).toContain('rfv-act-oc-2');
+    expect(html2uOn).toContain('+40%');
+    expect(html2uOn).toContain('210/280 RPS · 75%');
+
+    const html2uOff = renderToStaticMarkup(
+      <RackFrontView
+        gameState={{
+          ...base,
+          hardware: [
+            ...base.hardware,
+            {
+              ...srv2u,
+              isPoweredOn: false,
+              status: 'OFFLINE_MANUAL' as const,
+              servedRps: 0,
+              effectiveRps: 0,
+              cpuLoadRatio: 0,
+            },
+          ],
+        }}
+        rack={rack}
+        rackIndex={0}
+        onSelectRack={vi.fn()}
+        onClose={vi.fn()}
+        onOpenTech={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(html2uOff).toContain('rfv-face-powered-off');
+    expect(html2uOff).toContain('OFF · 0W');
+    expect(html2uOff).toContain('rfv-act-pwr-off');
   });
 });
