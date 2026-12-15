@@ -179,9 +179,10 @@ export class ServerRoomScene {
   private readonly electricalPanelHoverGlow = new Graphics();
   private readonly electricalPanelLed = new Graphics();
 
-  // Animated CPD Blast Door leaves & status beacon (zero per-frame allocations)
+  // Animated CPD Security Sliding Door leaves & status beacon (zero per-frame allocations)
   private readonly doorLeafLeft = new Container();
   private readonly doorLeafRight = new Container();
+  private readonly doorBeaconGlow = new Graphics();
   private readonly doorBeacon = new Graphics();
 
   // Persistent animated characters & staged delivery install overlays
@@ -421,63 +422,294 @@ export class ServerRoomScene {
   }
 
   private initAnimatedDoorAndInstallOverlays(): void {
-    // 1. Sliding twin-leaf CPD blast door leaves anchored to each jamb (zero stencil overhead!)
+    // 1. High-Security Double Sliding CPD Door aligned strictly to Back-Left Wall plane (gx = -0.5)
+    // Uses isometric shear (skew.y = atan(-0.5)) so leaves retract smoothly along the exact wall slope
+    // with zero stencil overhead and zero per-frame allocations.
     const doorRight = isoToScreen(-0.5, DOOR_WALL_GY - 0.65);
     const doorLeft = isoToScreen(-0.5, DOOR_WALL_GY + 0.65);
     const midX = (doorLeft.x + doorRight.x) / 2;
     const midY = (doorLeft.y + doorRight.y) / 2;
     const doorH = 74;
+    const wallSlopeAngle = Math.atan(-0.5);
+    const leafW = Math.hypot(midX - doorRight.x, midY - doorRight.y);
 
-    // Right leaf anchored at doorRight (retracts smoothly toward doorRight)
+    const drawSecurityLeaf = (
+      g: Graphics,
+      dir: 1 | -1,
+      baseColor: number,
+      panelInsetColor: number,
+    ): void => {
+      const xAt = (u: number): number => dir * u * leafW;
+      const rectUV = (
+        u0: number,
+        y0: number,
+        u1: number,
+        y1: number,
+      ): Graphics => {
+        const minX = Math.min(xAt(u0), xAt(u1));
+        const w = Math.abs(xAt(u1) - xAt(u0));
+        return g.rect(minX, y0, w, y1 - y0);
+      };
+
+      // Main slate metallic door leaf
+      rectUV(0, -doorH, 1, 0)
+        .fill({ color: baseColor })
+        .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
+
+      // Subtle beveled upper metallic panel
+      rectUV(0.08, -doorH + 5, 0.88, -25)
+        .fill({ color: panelInsetColor })
+        .stroke({ color: 0x334155, width: 1.2 });
+      // Top & jamb inner specular bevel
+      g.moveTo(xAt(0.1), -doorH + 6.2)
+        .lineTo(xAt(0.86), -doorH + 6.2)
+        .stroke({ color: 0x8ea3bc, width: 1.15, alpha: 0.68 });
+      // Lower shadow bevel on upper panel
+      g.moveTo(xAt(0.1), -26.2)
+        .lineTo(xAt(0.86), -26.2)
+        .stroke({ color: 0x1e293b, width: 1.15, alpha: 0.72 });
+
+      // Lower reinforced armored kickplate
+      rectUV(0.08, -22, 0.88, -3.5)
+        .fill({ color: 0x3f4e64 })
+        .stroke({ color: 0x1e293b, width: 1.3 });
+      g.moveTo(xAt(0.13), -15.5)
+        .lineTo(xAt(0.83), -15.5)
+        .moveTo(xAt(0.13), -10.5)
+        .lineTo(xAt(0.83), -10.5)
+        .stroke({ color: 0x2a364a, width: 1.25, alpha: 0.9 });
+      g.moveTo(xAt(0.1), -20.8)
+        .lineTo(xAt(0.86), -20.8)
+        .stroke({ color: 0x64748b, width: 1.0, alpha: 0.55 });
+
+      // Narrow vertical cyan-tinted security glass window (one per leaf, recessed for depth)
+      rectUV(0.28, -64, 0.68, -28)
+        .fill({ color: 0x1e293b })
+        .stroke({ color: PALETTE.outline, width: 1.8 });
+      // Deep shadowed interior glass backing
+      rectUV(0.33, -61.8, 0.63, -30.2).fill({ color: 0x0b2c44 });
+      // Luminous cyan-tinted glass mid tone
+      rectUV(0.35, -59.2, 0.62, -31.2).fill({ color: 0x0284c7, alpha: 0.58 });
+      // Recessed top glass shadow cast by armored frame
+      rectUV(0.33, -61.8, 0.63, -57.2).fill({ color: 0x061a2b, alpha: 0.78 });
+      // Crisp diagonal glass glare streaks for depth
+      g.poly([
+        xAt(0.37),
+        -49,
+        xAt(0.58),
+        -57,
+        xAt(0.61),
+        -53.5,
+        xAt(0.37),
+        -45,
+      ]).fill({ color: 0x7dd3fc, alpha: 0.48 });
+      g.poly([
+        xAt(0.37),
+        -41.5,
+        xAt(0.55),
+        -48.5,
+        xAt(0.57),
+        -46.5,
+        xAt(0.37),
+        -39.2,
+      ]).fill({ color: 0xe0f2fe, alpha: 0.36 });
+      // Lower cyan rim bounce inside window sill
+      rectUV(0.35, -32.2, 0.61, -30.4).fill({ color: 0x38bdf8, alpha: 0.42 });
+
+      // Flush recessed vertical handle slot near center seam
+      rectUV(0.75, -45, 0.85, -32)
+        .fill({ color: 0x0f172a })
+        .stroke({ color: 0x334155, width: 1 });
+      g.moveTo(xAt(0.8), -43)
+        .lineTo(xAt(0.8), -34)
+        .stroke({ color: 0x94a3b8, width: 1.4 });
+
+      // Center vertical rubber security gasket seal
+      rectUV(0.91, -doorH + 1.5, 1.0, -1.5).fill({ color: 0x1e293b });
+    };
+
+    // Right leaf anchored at doorRight (retracts cleanly along wall plane toward doorRight)
     this.doorLeafRight.position.set(doorRight.x, doorRight.y);
+    this.doorLeafRight.skew.y = wallSlopeAngle;
     const rightG = new Graphics();
-    const rdx = midX - doorRight.x;
-    const rdy = midY - doorRight.y;
-    rightG
-      .poly([0, -doorH, rdx, rdy - doorH, rdx, rdy, 0, 0])
-      .fill({ color: 0x64748b })
-      .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
-    // Industrial recessed metallic rib & half porthole window
-    rightG
-      .moveTo(rdx * 0.25, rdy * 0.25 - doorH + 10)
-      .lineTo(rdx * 0.25, rdy * 0.25 - 10)
-      .stroke({ color: 0x475569, width: 1.8 });
-    rightG
-      .arc(rdx, rdy - 46, 8.5, -Math.PI * 0.5, Math.PI * 0.5)
-      .fill({ color: PALETTE.computeBright })
-      .stroke({ color: PALETTE.outline, width: 2 });
+    drawSecurityLeaf(rightG, -1, 0x5c6e85, 0x677b94);
     this.doorLeafRight.addChild(rightG);
 
-    // Left leaf anchored at doorLeft (retracts smoothly toward doorLeft)
+    // Left leaf anchored at doorLeft (retracts cleanly along wall plane toward doorLeft)
     this.doorLeafLeft.position.set(doorLeft.x, doorLeft.y);
+    this.doorLeafLeft.skew.y = wallSlopeAngle;
     const leftG = new Graphics();
-    const ldx = midX - doorLeft.x;
-    const ldy = midY - doorLeft.y;
-    leftG
-      .poly([0, -doorH, ldx, ldy - doorH, ldx, ldy, 0, 0])
-      .fill({ color: 0x5b6c82 })
-      .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
-    leftG
-      .moveTo(ldx * 0.25, ldy * 0.25 - doorH + 10)
-      .lineTo(ldx * 0.25, ldy * 0.25 - 10)
-      .stroke({ color: 0x475569, width: 1.8 });
-    leftG
-      .arc(ldx, ldy - 46, 8.5, Math.PI * 0.5, Math.PI * 1.5)
-      .fill({ color: PALETTE.computeBright })
-      .stroke({ color: PALETTE.outline, width: 2 });
+    drawSecurityLeaf(leftG, 1, 0x53657c, 0x5d7089);
     this.doorLeafLeft.addChild(leftG);
 
-    // Overhead status beacon light above blast door lintel
-    this.doorBeacon.position.set(midX, midY - doorH - 7);
+    // Static 3D industrial jambs + overhead lintel housing rendered ABOVE the sliding leaves
+    // so retracted leaves tuck neatly into the wall frame & sliding rail!
+    const frameG = new Graphics();
+    const jambDepthGx = -0.41;
+    const lintelDepthGx = -0.37;
+    const lintelTopH = doorH + 12;
+
+    const drawWallJamb = (
+      gyOuter: number,
+      gyInner: number,
+      sideReturnGy: number,
+    ): void => {
+      const bSideTop = isoToScreen(-0.5, sideReturnGy, doorH);
+      const bSideBot = isoToScreen(-0.5, sideReturnGy, 0);
+      const fSideTop = isoToScreen(jambDepthGx, sideReturnGy, doorH);
+      const fSideBot = isoToScreen(jambDepthGx, sideReturnGy, 0);
+      const fOutTop = isoToScreen(jambDepthGx, gyOuter, doorH);
+      const fOutBot = isoToScreen(jambDepthGx, gyOuter, 0);
+      const fInTop = isoToScreen(jambDepthGx, gyInner, doorH);
+      const fInBot = isoToScreen(jambDepthGx, gyInner, 0);
+
+      // Visible +gy depth return onto wall/recess
+      frameG
+        .poly([
+          bSideTop.x,
+          bSideTop.y,
+          fSideTop.x,
+          fSideTop.y,
+          fSideBot.x,
+          fSideBot.y,
+          bSideBot.x,
+          bSideBot.y,
+        ])
+        .fill({ color: 0x263244 })
+        .stroke({ color: PALETTE.outline, width: 1.8 });
+      // Front face of jamb pillar
+      frameG
+        .poly([
+          fOutTop.x,
+          fOutTop.y,
+          fInTop.x,
+          fInTop.y,
+          fInBot.x,
+          fInBot.y,
+          fOutBot.x,
+          fOutBot.y,
+        ])
+        .fill({ color: 0x3b4a62 })
+        .stroke({ color: PALETTE.outline, width: 2.1 });
+    };
+
+    // Left & right armored jamb pillars framing the sliding leaves
+    drawWallJamb(DOOR_WALL_GY + 0.74, DOOR_WALL_GY + 0.62, DOOR_WALL_GY + 0.74);
+    drawWallJamb(DOOR_WALL_GY - 0.74, DOOR_WALL_GY - 0.62, DOOR_WALL_GY - 0.62);
+
+    // 3D Industrial Overhead Lintel Header
+    const gyL = DOOR_WALL_GY + 0.76;
+    const gyR = DOOR_WALL_GY - 0.76;
+    const lBackLTop = isoToScreen(-0.5, gyL, lintelTopH);
+    const lBackRTop = isoToScreen(-0.5, gyR, lintelTopH);
+    const lFrontLTop = isoToScreen(lintelDepthGx, gyL, lintelTopH);
+    const lFrontRTop = isoToScreen(lintelDepthGx, gyR, lintelTopH);
+    const lFrontLBot = isoToScreen(lintelDepthGx, gyL, doorH - 1);
+    const lFrontRBot = isoToScreen(lintelDepthGx, gyR, doorH - 1);
+    const lBackLBot = isoToScreen(-0.5, gyL, doorH - 1);
+
+    // Soft cast shadow under lintel onto upper edge of doors
+    frameG
+      .poly([
+        lFrontRBot.x,
+        lFrontRBot.y,
+        lFrontLBot.x,
+        lFrontLBot.y,
+        lFrontLBot.x,
+        lFrontLBot.y + 4,
+        lFrontRBot.x,
+        lFrontRBot.y + 4,
+      ])
+      .fill({ color: PALETTE.outline, alpha: 0.3 });
+    // Left return cap of lintel
+    frameG
+      .poly([
+        lBackLTop.x,
+        lBackLTop.y,
+        lFrontLTop.x,
+        lFrontLTop.y,
+        lFrontLBot.x,
+        lFrontLBot.y,
+        lBackLBot.x,
+        lBackLBot.y,
+      ])
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 2 });
+    // Main front metallic fascia of industrial lintel
+    frameG
+      .poly([
+        lFrontRTop.x,
+        lFrontRTop.y,
+        lFrontLTop.x,
+        lFrontLTop.y,
+        lFrontLBot.x,
+        lFrontLBot.y,
+        lFrontRBot.x,
+        lFrontRBot.y,
+      ])
+      .fill({ color: 0x334155 })
+      .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
+    // Top lit metallic crown bevel
+    frameG
+      .poly([
+        lBackRTop.x,
+        lBackRTop.y,
+        lBackLTop.x,
+        lBackLTop.y,
+        lFrontLTop.x,
+        lFrontLTop.y,
+        lFrontRTop.x,
+        lFrontRTop.y,
+      ])
+      .fill({ color: 0x64748b })
+      .stroke({ color: PALETTE.outline, width: 2 });
+    // Subtle dark sliding track rail seam along lower fascia edge
+    frameG
+      .moveTo(lFrontRBot.x - 3, lFrontRBot.y - 1.5)
+      .lineTo(lFrontLBot.x + 3, lFrontLBot.y - 1.5)
+      .stroke({ color: 0x0f172a, width: 2.2 });
+
+    // Recessed central status-light bezel on the industrial lintel front face
+    const beaconPos = isoToScreen(lintelDepthGx, DOOR_WALL_GY, doorH + 5.6);
+    const bezelRTop = isoToScreen(lintelDepthGx, DOOR_WALL_GY - 0.24, doorH + 8.6);
+    const bezelLTop = isoToScreen(lintelDepthGx, DOOR_WALL_GY + 0.24, doorH + 8.6);
+    const bezelLBot = isoToScreen(lintelDepthGx, DOOR_WALL_GY + 0.24, doorH + 2.6);
+    const bezelRBot = isoToScreen(lintelDepthGx, DOOR_WALL_GY - 0.24, doorH + 2.6);
+    frameG
+      .poly([
+        bezelRTop.x,
+        bezelRTop.y,
+        bezelLTop.x,
+        bezelLTop.y,
+        bezelLBot.x,
+        bezelLBot.y,
+        bezelRBot.x,
+        bezelRBot.y,
+      ])
+      .fill({ color: 0x0f172a })
+      .stroke({ color: 0x64748b, width: 1.1 });
+
+    // Overhead status light glow & pill bar aligned to lintel plane
+    this.doorBeaconGlow.position.set(beaconPos.x, beaconPos.y);
+    this.doorBeaconGlow.skew.y = wallSlopeAngle;
+    this.doorBeaconGlow
+      .roundRect(-11, -5.5, 22, 11, 5)
+      .fill({ color: 0xffffff, alpha: 0.34 });
+    this.doorBeaconGlow.tint = PALETTE.ledGreen;
+
+    this.doorBeacon.position.set(beaconPos.x, beaconPos.y);
+    this.doorBeacon.skew.y = wallSlopeAngle;
     this.doorBeacon
-      .circle(0, 0, 5.2)
+      .roundRect(-7.5, -2.3, 15, 4.6, 2.2)
       .fill({ color: 0xffffff })
-      .stroke({ color: PALETTE.outline, width: 1.8 });
+      .stroke({ color: PALETTE.outline, width: 1.3 });
     this.doorBeacon.tint = PALETTE.ledGreen;
 
     this.doorLayer.addChild(
       this.doorLeafRight,
       this.doorLeafLeft,
+      frameG,
+      this.doorBeaconGlow,
       this.doorBeacon,
     );
 
@@ -539,14 +771,18 @@ export class ServerRoomScene {
 
   private updateDoorAnimation(openProgress: number): void {
     const clamped = Math.max(0, Math.min(1, openProgress));
-    const leafScale = Math.max(0.06, 1 - clamped * 0.94);
+    const leafScale = Math.max(0.05, 1 - clamped * 0.95);
     this.doorLeafLeft.scale.set(leafScale, 1);
     this.doorLeafRight.scale.set(leafScale, 1);
     if (clamped > 0.05) {
-      const flash = Math.sin(this.animClock * 12) > 0;
-      this.doorBeacon.tint = flash ? PALETTE.powerBright : PALETTE.ledGreen;
+      const flash = Math.sin(this.animClock * 13) > 0;
+      this.doorBeacon.tint = flash ? PALETTE.powerBright : 0x78350f;
+      this.doorBeaconGlow.tint = PALETTE.powerBright;
+      this.doorBeaconGlow.alpha = flash ? 0.9 : 0.18;
     } else {
       this.doorBeacon.tint = PALETTE.ledGreen;
+      this.doorBeaconGlow.tint = PALETTE.ledGreen;
+      this.doorBeaconGlow.alpha = 0.45;
     }
   }
 
@@ -2057,8 +2293,8 @@ export class ServerRoomScene {
       .stroke({ color: PALETTE.outline, width: 1.5 });
     this.fiberIngressPoint = fiberWall;
 
-    // Industrial CPD Access Blast Door recessed opening on Back-Left Wall (gy = DOOR_WALL_GY)
-    // (Animated twin sliding blast leaves render above this recess in this.doorLayer)
+    // High-Security CPD Double Sliding Door recessed opening on Back-Left Wall (gy = DOOR_WALL_GY)
+    // (Animated twin sliding leaves, 3D industrial jambs, lintel & beacon render above this in this.doorLayer)
     const doorLeft = isoToScreen(-0.5, DOOR_WALL_GY + 0.65);
     const doorRight = isoToScreen(-0.5, DOOR_WALL_GY - 0.65);
     const doorH = 74;
@@ -2075,7 +2311,7 @@ export class ServerRoomScene {
     ])
       .fill({ color: 0x0b1324 })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
-    // Subtle illuminated corridor floor strip inside the open doorway
+    // Subtle illuminated exterior hallway floor & ceiling light strip inside the open doorway
     g.poly([
       doorRight.x - 2,
       doorRight.y - 12,
@@ -2086,26 +2322,124 @@ export class ServerRoomScene {
       doorRight.x - 2,
       doorRight.y,
     ]).fill({ color: 0x1e3a5f, alpha: 0.72 });
-    // Chunky amber-black safety lintel header above the blast door
+    g.moveTo(doorRight.x - 4, doorRight.y - doorH + 5)
+      .lineTo(doorLeft.x + 4, doorLeft.y - doorH + 5)
+      .stroke({ color: PALETTE.computeBright, width: 1.6, alpha: 0.4 });
+
+    // Subtle metallic floor threshold sill plate flush along doorway base
+    const sillBL = isoToScreen(-0.5, DOOR_WALL_GY + 0.68);
+    const sillBR = isoToScreen(-0.5, DOOR_WALL_GY - 0.68);
+    const sillFL = isoToScreen(-0.32, DOOR_WALL_GY + 0.68);
+    const sillFR = isoToScreen(-0.32, DOOR_WALL_GY - 0.68);
     g.poly([
-      doorRight.x,
-      doorRight.y - doorH - 7,
-      doorLeft.x,
-      doorLeft.y - doorH - 7,
-      doorLeft.x,
-      doorLeft.y - doorH,
-      doorRight.x,
-      doorRight.y - doorH,
+      sillBR.x,
+      sillBR.y,
+      sillBL.x,
+      sillBL.y,
+      sillFL.x,
+      sillFL.y,
+      sillFR.x,
+      sillFR.y,
     ])
-      .fill({ color: PALETTE.hazardYellow })
-      .stroke({ color: PALETTE.outline, width: 2 });
-    // Keycard reader LED beside door
-    g.roundRect(doorRight.x + 5, doorRight.y - 42, 7, 11, 2)
-      .fill({ color: PALETTE.rackInner })
+      .fill({ color: 0x64748b, alpha: 0.85 })
       .stroke({ color: PALETTE.outline, width: 1.6 });
-    g.circle(doorRight.x + 8.5, doorRight.y - 38, 2.2).fill({
-      color: PALETTE.ledGreen,
-    });
+
+    // Clean 3D Isometric Biometric / RFID Reader mounted flush to the right of the security door
+    const rfidGyL = DOOR_WALL_GY - 0.82;
+    const rfidGyR = DOOR_WALL_GY - 1.04;
+    const rfidBot = 29;
+    const rfidTop = 48;
+    const rfidDepthGx = -0.43;
+
+    const rBLT = isoToScreen(-0.5, rfidGyL, rfidTop);
+    const rBRT = isoToScreen(-0.5, rfidGyR, rfidTop);
+    const rBLB = isoToScreen(-0.5, rfidGyL, rfidBot);
+    const rFLT = isoToScreen(rfidDepthGx, rfidGyL, rfidTop);
+    const rFRT = isoToScreen(rfidDepthGx, rfidGyR, rfidTop);
+    const rFLB = isoToScreen(rfidDepthGx, rfidGyL, rfidBot);
+    const rFRB = isoToScreen(rfidDepthGx, rfidGyR, rfidBot);
+
+    // Subtle wall shadow behind RFID reader
+    g.poly([
+      rBLT.x - 1,
+      rBLT.y + 2,
+      rBRT.x + 1,
+      rBRT.y + 2,
+      rFRB.x + 1,
+      rFRB.y + 3,
+      rBLB.x - 1,
+      rBLB.y + 3,
+    ]).fill({ color: PALETTE.outline, alpha: 0.28 });
+    // Left side depth face (+gy visible)
+    g.poly([
+      rBLT.x,
+      rBLT.y,
+      rFLT.x,
+      rFLT.y,
+      rFLB.x,
+      rFLB.y,
+      rBLB.x,
+      rBLB.y,
+    ])
+      .fill({ color: 0x0f172a })
+      .stroke({ color: PALETTE.outline, width: 1.6 });
+    // Top lit metallic bevel
+    g.poly([
+      rBRT.x,
+      rBRT.y,
+      rBLT.x,
+      rBLT.y,
+      rFLT.x,
+      rFLT.y,
+      rFRT.x,
+      rFRT.y,
+    ])
+      .fill({ color: 0x64748b })
+      .stroke({ color: PALETTE.outline, width: 1.6 });
+    // Front housing face aligned to Back-Left Wall plane
+    g.poly([
+      rFRT.x,
+      rFRT.y,
+      rFLT.x,
+      rFLT.y,
+      rFLB.x,
+      rFLB.y,
+      rFRB.x,
+      rFRB.y,
+    ])
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 1.9 });
+
+    // Glowing cyan biometric/RFID scan screen inset on front face
+    const rfidFacePt = (u: number, v: number): readonly [number, number] => {
+      const gy = rfidGyR + (rfidGyL - rfidGyR) * u;
+      const elev = rfidTop - (rfidTop - rfidBot) * v;
+      const pt = isoToScreen(rfidDepthGx, gy, elev);
+      return [pt.x, pt.y];
+    };
+    const [s0x, s0y] = rfidFacePt(0.18, 0.26);
+    const [s1x, s1y] = rfidFacePt(0.82, 0.26);
+    const [s2x, s2y] = rfidFacePt(0.82, 0.62);
+    const [s3x, s3y] = rfidFacePt(0.18, 0.62);
+    g.poly([s0x, s0y, s1x, s1y, s2x, s2y, s3x, s3y])
+      .fill({ color: 0x0284c7 })
+      .stroke({ color: 0x0f172a, width: 1 });
+    // Crisp cyan scan highlight line inside biometric pad
+    const [sl0x, sl0y] = rfidFacePt(0.26, 0.44);
+    const [sl1x, sl1y] = rfidFacePt(0.74, 0.44);
+    g.moveTo(sl0x, sl0y)
+      .lineTo(sl1x, sl1y)
+      .stroke({ color: 0xbae6fd, width: 1.3, alpha: 0.92 });
+    // Top green ready LED indicator on RFID reader
+    const [ledX, ledY] = rfidFacePt(0.5, 0.13);
+    g.circle(ledX, ledY, 1.55).fill({ color: PALETTE.ledGreen });
+    // Compact keypad indicator dots below scan pad
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 2; col++) {
+        const [kx, ky] = rfidFacePt(0.34 + col * 0.32, 0.74 + row * 0.13);
+        g.circle(kx, ky, 0.85).fill({ color: 0x94a3b8 });
+      }
+    }
 
     // Chunky 3D Isometric Industrial Wall Electrical Cabinet ("Cuadro Eléctrico")
     // Positioned on a clear stretch of the Back-Right Wall (gx = 1.58..2.20, elev = 50..90)
@@ -3815,6 +4149,15 @@ export class ServerRoomScene {
       } else {
         this.deskHandle.monitorGlow.visible = false;
       }
+    }
+    if (this.deskHandle?.coffeeSteam) {
+      const steamWave = Math.sin(this.visualClock * 2.4);
+      this.deskHandle.coffeeSteam.alpha = 0.44 + 0.32 * (0.5 + 0.5 * steamWave);
+      this.deskHandle.coffeeSteam.scale.set(
+        1 + steamWave * 0.06,
+        0.92 + (0.5 + 0.5 * Math.cos(this.visualClock * 2.4)) * 0.16,
+      );
+      this.deskHandle.coffeeSteam.skew.x = steamWave * 0.1;
     }
 
     const activeDelivery = this.resolveActiveDeliveryInstall();
