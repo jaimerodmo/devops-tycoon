@@ -7,6 +7,7 @@ import {
 import type {
   BurnoutBand,
   IncidentId,
+  IncidentRootCause,
   ThermalBand,
 } from '../data/index.ts';
 import {
@@ -183,6 +184,16 @@ export function evaluateIncidentsStep(params: {
         inc.targetHardwareId === targetHardwareId,
     );
 
+  const hasRootCauseOnTarget = (
+    rootCause: IncidentRootCause,
+    targetHardwareId: string | null,
+  ): boolean =>
+    activeIncidents.some(
+      (inc) =>
+        inc.rootCause === rootCause &&
+        inc.targetHardwareId === targetHardwareId,
+    );
+
   // 2. Trigger evaluation for Era 1 incidents (faults gated by globalIncidentCooldownTicks)
 
   // 2a. inc_disk_full_logs (DISK_FULL: server ON, RPS degraded 30-50%)
@@ -195,7 +206,8 @@ export function evaluateIncidentsStep(params: {
           unit.category === 'compute' &&
           isHardwareOperational(unit.status) &&
           unit.diskUsedRatio >= threshold &&
-          !hasIncidentOnTarget('inc_disk_full_logs', unit.id)
+          !hasIncidentOnTarget('inc_disk_full_logs', unit.id) &&
+          !hasRootCauseOnTarget('DISK_FULL', unit.id)
         ) {
           activeIncidents.push({
             id: `inc_${nextEntitySeq++}`,
@@ -254,8 +266,14 @@ export function evaluateIncidentsStep(params: {
       if (rng() < prob) {
         const targetServer =
           hardware.find(
-            (u) => u.category === 'compute' && isHardwareOperational(u.status),
+            (u) =>
+              u.category === 'compute' &&
+              isHardwareOperational(u.status) &&
+              !hasRootCauseOnTarget('OVERHEAT', u.id),
           ) ?? null;
+        if (targetServer === null && hasAnyOverheat) {
+          // Skip if no eligible compute server without OVERHEAT
+        }
         const isPowerOff =
           targetServer !== null &&
           room.temperatureC >= INCIDENT_CONFIG.overheatPowerOffTempC;
@@ -326,7 +344,8 @@ export function evaluateIncidentsStep(params: {
         if (
           unit.category !== 'compute' ||
           !isHardwareOperational(unit.status) ||
-          hasIncidentOnTarget('inc_psu_burnout', unit.id)
+          hasIncidentOnTarget('inc_psu_burnout', unit.id) ||
+          hasRootCauseOnTarget('HARDWARE_FAULT', unit.id)
         ) {
           continue;
         }
@@ -564,7 +583,8 @@ export function evaluateIncidentsStep(params: {
           unit.category !== 'compute' ||
           !isHardwareOperational(unit.status) ||
           unit.uptimeTicks < minUptime ||
-          hasIncidentOnTarget('inc_memory_leak_hang', unit.id)
+          hasIncidentOnTarget('inc_memory_leak_hang', unit.id) ||
+          hasRootCauseOnTarget('OOM', unit.id)
         ) {
           continue;
         }

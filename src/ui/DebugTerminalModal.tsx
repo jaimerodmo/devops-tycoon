@@ -202,12 +202,21 @@ export function DebugTerminalModal({
   onDispatch,
   onClose,
 }: DebugTerminalModalProps) {
+  const nodeIncidents = gameState.activeIncidents.filter(
+    (inc) => inc.targetHardwareId === hardwareId && inc.rootCause !== null,
+  );
   const incident =
-    gameState.activeIncidents.find((inc) => inc.id === incidentId) ?? null;
+    nodeIncidents.find((inc) => inc.id === incidentId) ??
+    nodeIncidents[0] ??
+    gameState.activeIncidents.find((inc) => inc.id === incidentId) ??
+    null;
+  const activeIncidentId = incident?.id ?? incidentId;
   const targetUnit =
     gameState.hardware.find((h) => h.id === hardwareId) ?? null;
   const hostname = targetUnit?.hostname ?? fallbackHostname;
-  const hostDown = isServerHostDown(incident, targetUnit);
+  const hostDown =
+    nodeIncidents.some((inc) => isServerHostDown(inc, targetUnit)) ||
+    isServerHostDown(incident, targetUnit);
   const engineerLockedOut = gameState.engineer.lockoutRemainingTicks > 0;
 
   const entryIdRef = useRef(1);
@@ -298,19 +307,37 @@ export function DebugTerminalModal({
     // APPLY_INCIDENT_FIX feedback
     const fixLabel = pending?.commandLabel ?? 'apply-fix';
     if (result.accepted) {
-      setResolvedByFix(true);
-      const okText =
-        result.terminalOutput ??
-        `✓ Incidente resuelto. ${hostname} vuelve a ONLINE.`;
-      setEntries((prev) => [
-        ...prev,
-        {
-          id: nextId,
-          tone: 'ok',
-          command: fixLabel,
-          lines: [`✓ ${okText}`],
-        },
-      ]);
+      const hasRemainingOnNode = gameState.activeIncidents.some(
+        (inc) => inc.targetHardwareId === hardwareId && inc.rootCause !== null,
+      );
+      if (hasRemainingOnNode) {
+        const warnText =
+          result.terminalOutput ??
+          `⚠️ Incidencia solventada, pero ${hostname} sigue DEGRADADO: quedan otras incidencias activas.`;
+        setEntries((prev) => [
+          ...prev,
+          {
+            id: nextId,
+            tone: 'warn',
+            command: fixLabel,
+            lines: [warnText],
+          },
+        ]);
+      } else {
+        setResolvedByFix(true);
+        const okText =
+          result.terminalOutput ??
+          `✓ Incidente resuelto. ${hostname} vuelve a ONLINE.`;
+        setEntries((prev) => [
+          ...prev,
+          {
+            id: nextId,
+            tone: 'ok',
+            command: fixLabel,
+            lines: [`✓ ${okText}`],
+          },
+        ]);
+      }
     } else {
       const errText =
         result.terminalOutput ??
@@ -326,11 +353,23 @@ export function DebugTerminalModal({
         },
       ]);
     }
-  }, [gameState.lastActionResult, gameState.room.temperatureC, hostname, targetUnit]);
+  }, [
+    gameState.activeIncidents,
+    gameState.lastActionResult,
+    gameState.room.temperatureC,
+    hardwareId,
+    hostname,
+    targetUnit,
+  ]);
 
-  // Detect if the incident cleared externally (e.g. target hardware was sold/removed)
+  // Detect if all incidents on this node cleared externally (e.g. target hardware was sold/removed)
   useEffect(() => {
-    if (incident === null && !resolvedByFix && !resolvedExternally) {
+    if (
+      nodeIncidents.length === 0 &&
+      incident === null &&
+      !resolvedByFix &&
+      !resolvedExternally
+    ) {
       setResolvedExternally(true);
       const nextId = ++entryIdRef.current;
       setEntries((prev) => [
@@ -344,15 +383,26 @@ export function DebugTerminalModal({
         },
       ]);
     }
-  }, [incident, resolvedByFix, resolvedExternally, hostname]);
+  }, [
+    incident,
+    nodeIncidents.length,
+    resolvedByFix,
+    resolvedExternally,
+    hostname,
+  ]);
 
   // Auto-scroll console log to latest line
   useEffect(() => {
     outputEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [entries.length]);
 
-  const isResolved = incident === null || resolvedByFix || resolvedExternally;
-  const discoveredClues = incident?.discoveredClues ?? [];
+  const isResolved =
+    nodeIncidents.length === 0 &&
+    (incident === null || resolvedByFix || resolvedExternally);
+  const discoveredClues =
+    nodeIncidents.length > 0
+      ? Array.from(new Set(nodeIncidents.flatMap((inc) => inc.discoveredClues)))
+      : (incident?.discoveredClues ?? []);
 
   const handleRunCmd = (cmd: DiagnosticCommand, cli: string): void => {
     if (isResolved || engineerLockedOut) return;
@@ -363,7 +413,7 @@ export function DebugTerminalModal({
     };
     onDispatch({
       type: 'RUN_DIAGNOSTIC_CMD',
-      incidentId,
+      incidentId: activeIncidentId,
       cmd,
     });
   };
@@ -377,7 +427,7 @@ export function DebugTerminalModal({
     };
     onDispatch({
       type: 'APPLY_INCIDENT_FIX',
-      incidentId,
+      incidentId: activeIncidentId,
       fixType,
     });
   };
@@ -403,15 +453,21 @@ export function DebugTerminalModal({
                 ? 'dbg-conn-ok'
                 : hostDown
                   ? 'dbg-conn-down'
-                  : 'dbg-conn-ok'
+                  : nodeIncidents.length > 1
+                    ? 'dbg-conn-warn'
+                    : 'dbg-conn-ok'
             }`}
           >
             <span className="dbg-conn-dot" aria-hidden="true" />
             {isResolved
               ? 'RESOLVED · ONLINE'
               : hostDown
-                ? 'CONNECTION TIMED OUT (HOST DOWN)'
-                : 'CONNECTED'}
+                ? nodeIncidents.length > 1
+                  ? `HOST DOWN · ${nodeIncidents.length} fallos`
+                  : 'CONNECTION TIMED OUT (HOST DOWN)'
+                : nodeIncidents.length > 1
+                  ? `DEGRADADO · ${nodeIncidents.length} fallos`
+                  : 'CONNECTED'}
           </span>
         </div>
 

@@ -103,6 +103,12 @@
   color: #86efac;
 }
 
+.dbg-conn-warn {
+  background: rgba(120, 53, 15, 0.7);
+  border: 1px solid #fbbf24;
+  color: #fde68a;
+}
+
 .dbg-conn-down {
   background: rgba(127, 29, 29, 0.72);
   border: 1px solid #f87171;

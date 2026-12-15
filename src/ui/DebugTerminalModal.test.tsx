@@ -303,4 +303,47 @@ describe('Blind Incident Alert Banner, >_ Debug Buttons & DebugTerminalModal', (
     expect(html).toContain('aria-label="Ejecutar [ ipmitool sel ]"');
     expect(html).not.toContain('disabled="" aria-label="Ejecutar [ ipmitool sel ]"');
   });
+
+  it('renders DEGRADADO · 2 fallos indicator in DebugTerminalModal header when server has 2 active incidents', () => {
+    const { state, server } = makeStateWithServerAndIncident({
+      serverHardwareId: 'hw_rack_1u',
+      hostname: 'srv-rack1u-03',
+      rackId: 'rack_1',
+      status: 'DEGRADED',
+      incident: makeIncident({
+        id: 'inc_multi_1',
+        incidentId: 'inc_memory_leak_hang',
+        rootCause: 'OOM',
+        isPowerOff: false,
+      }),
+    });
+    const multiState: GameState = {
+      ...state,
+      activeIncidents: [
+        ...state.activeIncidents,
+        makeIncident({
+          id: 'inc_multi_2',
+          incidentId: 'inc_disk_full_logs',
+          targetHardwareId: server.id,
+          rootCause: 'DISK_FULL',
+          isPowerOff: false,
+        }),
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <DebugTerminalModal
+        gameState={multiState}
+        incidentId="inc_multi_1"
+        hardwareId={server.id}
+        fallbackHostname={server.hostname}
+        onDispatch={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('DEGRADADO · 2 fallos');
+    expect(html).toContain('dbg-conn-warn');
+    expect(html).not.toContain('RESOLVED · ONLINE');
+  });
 });

@@ -154,7 +154,14 @@ export function HudOverlay({
     }
   }, [activeFocusKind, activeFocusId, onFocusChange]);
 
-  const activeIncident = gameState.activeIncidents[0] ?? null;
+  const activeIncident =
+    (debugSession !== null
+      ? gameState.activeIncidents.find(
+          (inc) => inc.targetHardwareId === debugSession.hardwareId,
+        )
+      : undefined) ??
+    gameState.activeIncidents[0] ??
+    null;
   const activeIncidentTarget =
     activeIncident === null
       ? null
