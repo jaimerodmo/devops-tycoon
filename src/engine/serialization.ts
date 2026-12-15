@@ -9,6 +9,8 @@ import {
   SLA_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
+  WORLD_EVENTS_BY_ID,
+  WORLD_EVENTS_CONFIG,
 } from '../data/index.ts';
 import type {
   BurnoutStateId,
@@ -24,6 +26,7 @@ import type {
   SlaTierId,
   TechId,
   ThermalStateId,
+  WorldEventId,
 } from '../data/index.ts';
 import {
   computeRoomResourceUsage,
@@ -33,17 +36,14 @@ import {
   getThermalBand,
   syncRacksUsage,
 } from './modifiers.ts';
-import {
-  computeThermalPue,
-  getElectricityTariffForTick,
-  getGridTierDefinition,
-} from './power.ts';
+import { computeThermalPue, getGridTierDefinition } from './power.ts';
 import { createInitialState } from './simulation.ts';
 import { CURRENT_SAVE_VERSION } from './types.ts';
 import type {
   ActionResult,
   ActiveIncident,
   ActiveResearch,
+  ActiveWorldEvent,
   DeliveryStatus,
   EconomyState,
   EngineerState,
@@ -68,7 +68,12 @@ import type {
   TrafficBottleneck,
   TrafficMetrics,
   TrafficState,
+  WorldEventHistoryEntry,
 } from './types.ts';
+import {
+  createInitialWorldEvent,
+  deriveTariffPeriodFromMultiplier,
+} from './worldEvents.ts';
 
 const VALID_ERAS = new Set<EraId>([1, 2, 3, 4]);
 const VALID_GAME_STATUSES = new Set<GameStatus>([
@@ -502,6 +507,13 @@ function deserializePendingDeliveries(raw: unknown): readonly PendingDelivery[] 
       totalInstallTicks,
     );
 
+    const paidCost =
+      typeof entry.paidCost === 'number' &&
+      Number.isFinite(entry.paidCost) &&
+      entry.paidCost >= 0
+        ? entry.paidCost
+        : undefined;
+
     sanitized.push({
       id: readString(entry.id, `deliv_${i + 1}`),
       hardwareId: entry.hardwareId,
@@ -515,9 +527,99 @@ function deserializePendingDeliveries(raw: unknown): readonly PendingDelivery[] 
       remainingTicks,
       totalInstallTicks,
       remainingInstallTicks,
+      ...(paidCost !== undefined ? { paidCost } : {}),
     });
   }
   return sanitized;
+}
+
+function isWorldEventId(value: unknown): value is WorldEventId {
+  return typeof value === 'string' && value in WORLD_EVENTS_BY_ID;
+}
+
+function deserializeActiveWorldEvent(
+  raw: unknown,
+  defaults: ActiveWorldEvent,
+): ActiveWorldEvent {
+  if (!isRecord(raw) || !isWorldEventId(raw.id)) {
+    return defaults;
+  }
+  const def = WORLD_EVENTS_BY_ID[raw.id];
+  const totalTicks = readPositiveInt(
+    raw.totalTicks,
+    WORLD_EVENTS_CONFIG.initialDurationTicks,
+  );
+  const remainingTicks = Math.max(
+    1,
+    Math.min(totalTicks, readPositiveInt(raw.remainingTicks, totalTicks)),
+  );
+  const electricityMultiplier =
+    typeof raw.electricityMultiplier === 'number' &&
+    Number.isFinite(raw.electricityMultiplier) &&
+    raw.electricityMultiplier > 0
+      ? raw.electricityMultiplier
+      : def.electricityMultiplier;
+  const hardwarePriceMultiplier =
+    typeof raw.hardwarePriceMultiplier === 'number' &&
+    Number.isFinite(raw.hardwarePriceMultiplier) &&
+    raw.hardwarePriceMultiplier > 0
+      ? raw.hardwarePriceMultiplier
+      : def.hardwarePriceMultiplier;
+
+  return {
+    id: def.id,
+    headline: readString(raw.headline, def.headline),
+    subheadline: readString(raw.subheadline, def.subheadline),
+    illustrationKey: def.illustrationKey,
+    electricityMultiplier,
+    hardwarePriceMultiplier,
+    remainingTicks,
+    totalTicks,
+  };
+}
+
+function deserializeWorldEventHistory(
+  raw: unknown,
+): readonly WorldEventHistoryEntry[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const sanitized: WorldEventHistoryEntry[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry) || !isWorldEventId(entry.id)) continue;
+    const def = WORLD_EVENTS_BY_ID[entry.id];
+    const totalTicks = readPositiveInt(
+      entry.totalTicks,
+      WORLD_EVENTS_CONFIG.minDurationTicks,
+    );
+    const startedAtTick = readNonNegInt(entry.startedAtTick, 0);
+    const endedAtTick = readNonNegInt(
+      entry.endedAtTick,
+      startedAtTick + totalTicks,
+    );
+    sanitized.push({
+      id: def.id,
+      headline: readString(entry.headline, def.headline),
+      subheadline: readString(entry.subheadline, def.subheadline),
+      illustrationKey: def.illustrationKey,
+      electricityMultiplier:
+        typeof entry.electricityMultiplier === 'number' &&
+        Number.isFinite(entry.electricityMultiplier) &&
+        entry.electricityMultiplier > 0
+          ? entry.electricityMultiplier
+          : def.electricityMultiplier,
+      hardwarePriceMultiplier:
+        typeof entry.hardwarePriceMultiplier === 'number' &&
+        Number.isFinite(entry.hardwarePriceMultiplier) &&
+        entry.hardwarePriceMultiplier > 0
+          ? entry.hardwarePriceMultiplier
+          : def.hardwarePriceMultiplier,
+      startedAtTick,
+      endedAtTick,
+      totalTicks,
+    });
+  }
+  return sanitized.slice(-WORLD_EVENTS_CONFIG.maxHistoryEntries);
 }
 
 function deserializeActiveIncidents(
@@ -693,7 +795,7 @@ function deserializeRoom(
   derivedMaxPowerWatts: number,
   derivedPowerZoneUnlocked: boolean,
   derivedColdAisleContainment: boolean,
-  tick: number,
+  activeWorldEventElectricityMultiplier: number,
 ): RoomState {
   const src = isRecord(raw) ? raw : {};
   const temperatureC = Math.max(
@@ -745,16 +847,16 @@ function deserializeRoom(
     src.itAndCoolingWatts,
     computedUsage.itAndCoolingWatts,
   );
-  const derivedTariff = getElectricityTariffForTick(tick);
+  const tariffMultiplier = readNonNegNumber(
+    src.tariffMultiplier,
+    activeWorldEventElectricityMultiplier,
+  );
+  const derivedTariffPeriod = deriveTariffPeriodFromMultiplier(tariffMultiplier);
   const tariffPeriod =
     typeof src.tariffPeriod === 'string' &&
     VALID_TARIFF_PERIODS.has(src.tariffPeriod as ElectricityTariffPeriod)
       ? (src.tariffPeriod as ElectricityTariffPeriod)
-      : derivedTariff.period;
-  const tariffMultiplier = readNonNegNumber(
-    src.tariffMultiplier,
-    derivedTariff.multiplier,
-  );
+      : derivedTariffPeriod;
 
   return {
     maxRackUnits: readNonNegInt(src.maxRackUnits, computedUsage.maxRackUnits),
@@ -1319,13 +1421,20 @@ export function deserializeGameState(raw: unknown): GameState {
       : unit,
   );
 
+  const activeWorldEvent = deserializeActiveWorldEvent(
+    parsed.activeWorldEvent,
+    createInitialWorldEvent(),
+  );
+  const worldEventHistory = deserializeWorldEventHistory(
+    parsed.worldEventHistory,
+  );
+
   const racks = syncRacksUsage(rawRacks, hardware, pendingDeliveries);
   const modifiers = getDerivedModifiers(completedTechIds);
   const hasExplicitRoomGridTier = isGridTierId(rawRoomRecord.gridTierId);
   const rawGridTierId: GridTierId = isGridTierId(rawRoomRecord.gridTierId)
     ? rawRoomRecord.gridTierId
     : POWER_CONFIG.initialGridTierId;
-  const rawTariff = getElectricityTariffForTick(tick);
   const computedUsage = computeRoomResourceUsage(
     hardware,
     pendingDeliveries,
@@ -1338,7 +1447,7 @@ export function deserializeGameState(raw: unknown): GameState {
       gridTierId: rawGridTierId,
       tariffMultiplier: readNonNegNumber(
         rawRoomRecord.tariffMultiplier,
-        rawTariff.multiplier,
+        activeWorldEvent.electricityMultiplier,
       ),
       isBreakerTripped: rawBreakerTripped,
     },
@@ -1356,7 +1465,7 @@ export function deserializeGameState(raw: unknown): GameState {
     modifiers.maxPowerWatts,
     modifiers.powerZoneUnlocked,
     derivedColdAisleContainment,
-    tick,
+    activeWorldEvent.electricityMultiplier,
   );
   const traffic = deserializeTraffic(parsed.traffic, defaults.traffic);
   const trafficMetrics = deserializeTrafficMetrics(
@@ -1421,6 +1530,8 @@ export function deserializeGameState(raw: unknown): GameState {
     },
     era2Progress,
     hasColdAisleContainment: room.hasColdAisleContainment,
+    activeWorldEvent,
+    worldEventHistory,
     logs,
     recentFeedback,
     lastActionResult,

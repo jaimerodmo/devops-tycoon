@@ -14,6 +14,8 @@ import type {
   SlaTierId,
   TechId,
   ThermalStateId,
+  WorldEventId,
+  WorldEventIllustrationKey,
 } from '../data/index.ts';
 
 export type { DiagnosticCommand, IncidentFixType, IncidentRootCause };
@@ -140,6 +142,7 @@ export interface PendingDelivery {
   readonly remainingTicks: number;
   readonly totalInstallTicks: number;
   readonly remainingInstallTicks: number;
+  readonly paidCost?: number;
 }
 
 /**
@@ -402,10 +405,39 @@ export interface ActionResult {
 }
 
 /**
+ * Active global news / world event governing live electricity and shop hardware price multipliers.
+ */
+export interface ActiveWorldEvent {
+  readonly id: WorldEventId;
+  readonly headline: string;
+  readonly subheadline: string;
+  readonly illustrationKey: WorldEventIllustrationKey;
+  readonly electricityMultiplier: number;
+  readonly hardwarePriceMultiplier: number;
+  readonly remainingTicks: number;
+  readonly totalTicks: number;
+}
+
+/**
+ * Completed world event record stored in the bounded recent news history.
+ */
+export interface WorldEventHistoryEntry {
+  readonly id: WorldEventId;
+  readonly headline: string;
+  readonly subheadline: string;
+  readonly illustrationKey: WorldEventIllustrationKey;
+  readonly electricityMultiplier: number;
+  readonly hardwarePriceMultiplier: number;
+  readonly startedAtTick: number;
+  readonly endedAtTick: number;
+  readonly totalTicks: number;
+}
+
+/**
  * Current schema version for serialized GameState snapshots.
  * Increment whenever breaking/additive save structure changes require migration defaults.
  */
-export const CURRENT_SAVE_VERSION = 5;
+export const CURRENT_SAVE_VERSION = 6;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
@@ -441,6 +473,8 @@ export interface GameState {
   readonly research: ResearchState;
   readonly era2Progress: Era2ProgressState;
   readonly hasColdAisleContainment: boolean;
+  readonly activeWorldEvent: ActiveWorldEvent;
+  readonly worldEventHistory: readonly WorldEventHistoryEntry[];
   readonly logs: readonly LogEntry[];
   readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly lastActionResult: ActionResult | null;

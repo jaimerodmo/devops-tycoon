@@ -35,13 +35,13 @@ import {
   syncRacksUsage,
 } from './modifiers.ts';
 import {
-  getElectricityTariffForTick,
   getGridTierDefinition,
   getNextGridTierDefinition,
   isServerInEcoMode,
 } from './power.ts';
 import type {
   ActiveIncident,
+  ActiveWorldEvent,
   EngineerState,
   EngineerTask,
   GameAction,
@@ -54,14 +54,20 @@ import type {
   RoomState,
   TrafficState,
 } from './types.ts';
+import {
+  deriveTariffPeriodFromMultiplier,
+  getEffectiveHardwarePrice,
+} from './worldEvents.ts';
 
-function buildUsageOptions(room: RoomState, tick: number) {
-  const tariff = getElectricityTariffForTick(tick);
+function buildUsageOptions(
+  room: RoomState,
+  activeWorldEvent: Pick<ActiveWorldEvent, 'electricityMultiplier'>,
+) {
   return {
     temperatureC: room.temperatureC,
     roomEcoModeActive: room.ecoModeActive,
     gridTierId: room.gridTierId,
-    tariffMultiplier: tariff.multiplier,
+    tariffMultiplier: activeWorldEvent.electricityMultiplier,
     isBreakerTripped: room.isBreakerTripped,
   };
 }
@@ -69,7 +75,10 @@ function buildUsageOptions(room: RoomState, tick: number) {
 function applyUsageToRoom(
   room: RoomState,
   usage: ReturnType<typeof computeRoomResourceUsage>,
+  activeWorldEvent?: Pick<ActiveWorldEvent, 'electricityMultiplier'>,
 ): RoomState {
+  const electricityMultiplier =
+    activeWorldEvent?.electricityMultiplier ?? room.tariffMultiplier;
   return {
     ...room,
     maxRackUnits: usage.maxRackUnits,
@@ -90,6 +99,8 @@ function applyUsageToRoom(
     upsBatteryWh: usage.upsBatteryWh,
     upsBatteryCapacityWh: usage.upsBatteryCapacityWh,
     upsBatteryPercent: usage.upsBatteryPercent,
+    tariffMultiplier: electricityMultiplier,
+    tariffPeriod: deriveTariffPeriodFromMultiplier(electricityMultiplier),
   };
 }
 
@@ -270,11 +281,15 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      if (state.money < cabinetSpec.purchaseCost) {
+      const effectiveCabinetCost = getEffectiveHardwarePrice(
+        cabinetSpec.purchaseCost,
+        state.activeWorldEvent,
+      );
+      if (state.money < effectiveCabinetCost) {
         return rejectAction(
           state,
           action,
-          `Insufficient funds ($${state.money.toFixed(0)} < $${cabinetSpec.purchaseCost})`,
+          `Insufficient funds ($${state.money.toFixed(0)} < $${effectiveCabinetCost})`,
         );
       }
 
@@ -294,7 +309,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -303,7 +318,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         state.tick,
         'ECON',
         'shop',
-        `Installed ${cabinetSpec.name} (${newRack.name}, -$$${cabinetSpec.purchaseCost})`.replace(
+        `Installed ${cabinetSpec.name} (${newRack.name}, -$$${effectiveCabinetCost})`.replace(
           '-$$',
           '-$',
         ),
@@ -312,18 +327,18 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       return acceptAction(
         {
           ...state,
-          money: state.money - cabinetSpec.purchaseCost,
+          money: state.money - effectiveCabinetCost,
           totalPowerWatts: updatedUsage.currentPowerWatts,
           maxPowerWatts: updatedUsage.contractedGridWatts,
           energyCostPerTick: updatedUsage.energyCostPerTick,
           nextEntitySeq: state.nextEntitySeq + 1,
           racks,
-          room: applyUsageToRoom(state.room, updatedUsage),
+          room: applyUsageToRoom(state.room, updatedUsage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: updatedUsage.energyCostPerTick,
             totalCapexSpent:
-              state.economy.totalCapexSpent + cabinetSpec.purchaseCost,
+              state.economy.totalCapexSpent + effectiveCabinetCost,
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -455,12 +470,33 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      if (state.money < item.purchaseCost) {
+      const effectiveCost = getEffectiveHardwarePrice(
+        item.purchaseCost,
+        state.activeWorldEvent,
+      );
+      if (state.money < effectiveCost) {
         return rejectAction(
           state,
           action,
-          `Insufficient funds ($${state.money.toFixed(0)} < $${item.purchaseCost})`,
+          `Insufficient funds ($${state.money.toFixed(0)} < $${effectiveCost})`,
         );
+      }
+
+      if (
+        item.specs.kind === 'compute' &&
+        item.mountType === 'floor' &&
+        item.specs.maxUnitsInRoom !== undefined
+      ) {
+        const existingFloorCompute =
+          state.hardware.filter((u) => u.hardwareId === item.id).length +
+          state.pendingDeliveries.filter((d) => d.hardwareId === item.id).length;
+        if (existingFloorCompute >= item.specs.maxUnitsInRoom) {
+          return rejectAction(
+            state,
+            action,
+            `Sin baldosas de suelo libres (máx. ${item.specs.maxUnitsInRoom} ${item.name} en sala)`,
+          );
+        }
       }
 
       if (item.specs.kind === 'cooling') {
@@ -592,6 +628,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           remainingTicks: item.deliveryTicks,
           totalInstallTicks: item.installTicks,
           remainingInstallTicks: item.installTicks,
+          paidCost: effectiveCost,
         },
       ];
 
@@ -606,7 +643,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const rackSuffix = targetRackId !== null ? ` -> ${targetRackId}` : '';
       const logRes = appendLog(
@@ -616,24 +653,24 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         state.tick,
         'ECON',
         'shop',
-        `Ordered ${item.name}${rackSuffix} (-$${item.purchaseCost}, ETA ${item.deliveryTicks}t)`,
+        `Ordered ${item.name}${rackSuffix} (-$${effectiveCost}, ETA ${item.deliveryTicks}t)`,
       );
 
       return acceptAction(
         {
           ...state,
-          money: state.money - item.purchaseCost,
+          money: state.money - effectiveCost,
           totalPowerWatts: updatedUsage.currentPowerWatts,
           maxPowerWatts: updatedUsage.contractedGridWatts,
           energyCostPerTick: updatedUsage.energyCostPerTick,
           nextEntitySeq: state.nextEntitySeq + 1,
           racks,
           pendingDeliveries,
-          room: applyUsageToRoom(state.room, updatedUsage),
+          room: applyUsageToRoom(state.room, updatedUsage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: updatedUsage.energyCostPerTick,
-            totalCapexSpent: state.economy.totalCapexSpent + item.purchaseCost,
+            totalCapexSpent: state.economy.totalCapexSpent + effectiveCost,
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -877,6 +914,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       const item = HARDWARE_BY_ID[target.hardwareId];
+      const refundAmount = target.paidCost ?? item.purchaseCost;
       const pendingDeliveries = state.pendingDeliveries.filter(
         (d) => d.id !== target.id,
       );
@@ -891,7 +929,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -900,25 +938,25 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         state.tick,
         'ECON',
         'shop',
-        `Cancelled ${item.name} order (+$${item.purchaseCost} refunded)`,
+        `Cancelled ${item.name} order (+$${refundAmount} refunded)`,
       );
 
       return acceptAction(
         {
           ...state,
-          money: state.money + item.purchaseCost,
+          money: state.money + refundAmount,
           totalPowerWatts: usage.currentPowerWatts,
           maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           racks,
           pendingDeliveries,
-          room: applyUsageToRoom(state.room, usage),
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
             totalCapexSpent: Math.max(
               0,
-              state.economy.totalCapexSpent - item.purchaseCost,
+              state.economy.totalCapexSpent - refundAmount,
             ),
           },
           logs: logRes.logs,
@@ -961,7 +999,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         activeIncidents,
         racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -983,7 +1021,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           racks,
           hardware,
           activeIncidents,
-          room: applyUsageToRoom(state.room, usage),
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1080,7 +1118,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -1227,7 +1265,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -1328,7 +1366,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         state.racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const profile = getOverclockProfile(action.tier);
       const logRes = appendLog(
@@ -1405,7 +1443,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         state.racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -1500,10 +1538,14 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
+      const effectiveTargetCost = getEffectiveHardwarePrice(
+        targetItem.purchaseCost,
+        state.activeWorldEvent,
+      );
       const salvageCredit = Math.round(
         currentItem.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
       );
-      const upgradeCost = Math.max(0, targetItem.purchaseCost - salvageCredit);
+      const upgradeCost = Math.max(0, effectiveTargetCost - salvageCredit);
       if (state.money < upgradeCost) {
         return rejectAction(
           state,
@@ -1532,7 +1574,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         state.racks,
-        buildUsageOptions(state.room, state.tick),
+        buildUsageOptions(state.room, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -1621,7 +1663,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
-        buildUsageOptions(nextRoomBase, state.tick),
+        buildUsageOptions(nextRoomBase, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -1697,7 +1739,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         racks,
-        buildUsageOptions(resetRoomBase, state.tick),
+        buildUsageOptions(resetRoomBase, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -1789,7 +1831,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         state.activeIncidents,
         state.racks,
-        buildUsageOptions(upgradedRoomBase, state.tick),
+        buildUsageOptions(upgradedRoomBase, state.activeWorldEvent),
       );
       const logRes = appendLog(
         state.logs,
@@ -2350,7 +2392,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         modifiers,
         nextActiveIncidents,
         state.racks,
-        buildUsageOptions(nextRoom, state.tick),
+        buildUsageOptions(nextRoom, state.activeWorldEvent),
       );
 
       const updatedTargetUnit = targetUnit
@@ -3064,7 +3106,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           modifiers,
           state.activeIncidents,
           state.racks,
-          buildUsageOptions(state.room, state.tick),
+          buildUsageOptions(state.room, state.activeWorldEvent),
         );
         room = applyUsageToRoom(state.room, usage);
         logMessage = `Test de baterías UPS (-${pctPower}% consumo por ${MAINTENANCE_CONFIG.powerBoostDurationTicks}t)`;

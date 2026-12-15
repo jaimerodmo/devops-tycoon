@@ -75,7 +75,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
   });
 
   it('orders hardware into a 5U cabinet, counts down deliveryTicks, waits as DELIVERED_AT_DOOR, and installs online via START_INSTALL_DELIVERY', () => {
-    let state = createInitialState();
+    let state = createInitialState({ initialBudget: 2000 });
     const rack1u = HARDWARE_BY_ID.hw_rack_1u;
 
     state = applyAction(state, {
@@ -84,7 +84,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     });
 
     expect(state.lastActionResult?.accepted).toBe(true);
-    expect(state.money).toBe(ECONOMY_CONFIG.initialBudget - rack1u.purchaseCost);
+    expect(state.money).toBe(2000 - rack1u.purchaseCost);
     expect(state.pendingDeliveries.length).toBe(1);
     expect(state.pendingDeliveries[0].status).toBe('IN_TRANSIT');
     expect(state.pendingDeliveries[0].remainingTicks).toBe(rack1u.deliveryTicks);

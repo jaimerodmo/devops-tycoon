@@ -57,6 +57,7 @@ export interface ComputeSpecs {
   readonly diskGb: number;
   readonly baseDiskUsedRatio: number;
   readonly nicMbps: number;
+  readonly maxUnitsInRoom?: number;
 }
 
 export interface NetworkSpecs {
@@ -584,4 +585,56 @@ export interface EraDefinition {
   readonly name: string;
   readonly summary: string;
   readonly unlockRequirement: EraUnlockRequirement | null;
+}
+
+export type WorldEventId =
+  | 'evt_oil_roundabout'
+  | 'evt_record_rainfall'
+  | 'evt_intern_cold_fusion'
+  | 'evt_extreme_heatwave'
+  | 'evt_churrocoin_mining'
+  | 'evt_goat_substation'
+  | 'evt_ai_bubble_pop'
+  | 'evt_cargo_ship_drift'
+  | 'evt_microwave_recycle'
+  | 'evt_rack_screw_fire'
+  | 'evt_quiet_day'
+  | 'evt_metaverse_auction';
+
+export type WorldEventIllustrationKey =
+  | 'oil_roundabout'
+  | 'hydro_reservoirs'
+  | 'solar_cold_fusion'
+  | 'extreme_heatwave'
+  | 'churrocoin_airfryer'
+  | 'goat_substation'
+  | 'ai_bubble_sale'
+  | 'cargo_ship_canal'
+  | 'microwave_motherboards'
+  | 'rack_screw_fire'
+  | 'quiet_datacenter'
+  | 'metaverse_liquidation';
+
+export type WorldEventCategory =
+  | 'energy_drop'
+  | 'energy_spike'
+  | 'hardware_shift'
+  | 'neutral';
+
+export interface WorldEventDefinition {
+  readonly id: WorldEventId;
+  readonly category: WorldEventCategory;
+  readonly headline: string;
+  readonly subheadline: string;
+  readonly illustrationKey: WorldEventIllustrationKey;
+  readonly electricityMultiplier: number;
+  readonly hardwarePriceMultiplier: number;
+}
+
+export interface WorldEventsConfig {
+  readonly minDurationTicks: number;
+  readonly maxDurationTicks: number;
+  readonly initialEventId: WorldEventId;
+  readonly initialDurationTicks: number;
+  readonly maxHistoryEntries: number;
 }

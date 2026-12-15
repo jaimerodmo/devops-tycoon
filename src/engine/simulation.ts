@@ -29,7 +29,7 @@ import {
   isHardwareInstalled,
   syncRacksUsage,
 } from './modifiers.ts';
-import { getElectricityTariffForTick, simulatePowerStep } from './power.ts';
+import { simulatePowerStep } from './power.ts';
 import { DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 import { simulateThermalStep } from './thermal.ts';
 import {
@@ -52,6 +52,11 @@ import type {
   Rng,
   TrafficBottleneck,
 } from './types.ts';
+import {
+  createInitialWorldEvent,
+  deriveTariffPeriodFromMultiplier,
+  stepWorldEvent,
+} from './worldEvents.ts';
 
 const DEFAULT_MAX_LOG_ENTRIES = 200;
 
@@ -168,12 +173,12 @@ export function createInitialState(config?: EngineInitConfig): GameState {
   const completedTechIds: readonly TechId[] = [];
   const modifiers = getDerivedModifiers(completedTechIds);
   const initialGridTierId = POWER_CONFIG.initialGridTierId;
-  const initialTariff = getElectricityTariffForTick(0);
+  const activeWorldEvent = createInitialWorldEvent();
   const usage = computeRoomResourceUsage(hardware, [], modifiers, [], racks, {
     temperatureC: THERMAL_CONFIG.ambientTempC,
     roomEcoModeActive: false,
     gridTierId: initialGridTierId,
-    tariffMultiplier: initialTariff.multiplier,
+    tariffMultiplier: activeWorldEvent.electricityMultiplier,
     isBreakerTripped: false,
   });
   const thermalBand = getThermalBand(THERMAL_CONFIG.ambientTempC, false);
@@ -326,8 +331,10 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       isBreakerTripped: false,
       gridOutageRemainingTicks: 0,
       gridOutageCooldownTicks: 0,
-      tariffPeriod: initialTariff.period,
-      tariffMultiplier: initialTariff.multiplier,
+      tariffPeriod: deriveTariffPeriodFromMultiplier(
+        activeWorldEvent.electricityMultiplier,
+      ),
+      tariffMultiplier: activeWorldEvent.electricityMultiplier,
       temperatureC: THERMAL_CONFIG.ambientTempC,
       thermalState: thermalBand.id,
       thermalShutdownActive: false,
@@ -402,6 +409,8 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       completedTechIds,
     }),
     hasColdAisleContainment: false,
+    activeWorldEvent,
+    worldEventHistory: [],
     logs: initialLog.logs,
     recentFeedback: [],
     lastActionResult: null,
@@ -652,7 +661,24 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   // =========================================================================
-  // STEP 4b: Electrical grid, thermal PUE, UPS Peak Shaving, breaker & tariff
+  // STEP 4a: World Event / News rotation & countdown
+  // =========================================================================
+  const worldEventRes = stepWorldEvent({
+    tick: nextTick,
+    activeWorldEvent: state.activeWorldEvent,
+    worldEventHistory: state.worldEventHistory,
+    rng,
+    logs,
+    nextLogId,
+    maxLogEntries,
+  });
+  const activeWorldEvent = worldEventRes.activeWorldEvent;
+  const worldEventHistory = worldEventRes.worldEventHistory;
+  logs = worldEventRes.logs;
+  nextLogId = worldEventRes.nextLogId;
+
+  // =========================================================================
+  // STEP 4b: Electrical grid, thermal PUE, UPS Peak Shaving, breaker & news multiplier
   // =========================================================================
   const syncedRacks = syncRacksUsage(racks, hardware, pendingDeliveries);
   const powerRes = simulatePowerStep({
@@ -666,6 +692,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     pendingDeliveries,
     activeIncidents,
     modifiers,
+    electricityMultiplier: activeWorldEvent.electricityMultiplier,
     logs,
     nextLogId,
     maxLogEntries,
@@ -918,6 +945,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     },
     era2Progress,
     hasColdAisleContainment: room.hasColdAisleContainment,
+    activeWorldEvent,
+    worldEventHistory,
     logs,
     recentFeedback,
   };

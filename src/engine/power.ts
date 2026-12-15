@@ -27,6 +27,7 @@ import type {
   Rng,
   RoomState,
 } from './types.ts';
+import { deriveTariffPeriodFromMultiplier } from './worldEvents.ts';
 
 export interface TariffSnapshot {
   readonly period: ElectricityTariffPeriod;
@@ -70,8 +71,8 @@ export function computeThermalPue(temperatureC: number): number {
 }
 
 /**
- * Resolves the periodic electrical tariff phase (TARIFF_FLAT / TARIFF_PEAK / TARIFF_VALLEY)
- * for any non-negative tick in the deterministic cycle.
+ * @deprecated Kept solely as a UI compatibility shim for PowerPanelSheet until UI migrates to activeWorldEvent.
+ * The simulation engine uses activeWorldEvent.electricityMultiplier instead of fixed cyclic tariffs.
  */
 export function getElectricityTariffForTick(tick: number): TariffSnapshot {
   const cycleLength = Math.max(1, POWER_CONFIG.tariffCycleTicks);
@@ -215,7 +216,7 @@ function tripServersToPowerOutage(
  * 2. Active UPS battery Peak Shaving (overload) & micro-outage ride-through
  * 3. Gradual UPS recharge when grid headroom is available
  * 4. Sustained overload countdown & Breaker Trip (isBreakerTripped = true)
- * 5. Valley / Flat / Peak electricity tariff & contracted grid fixed fee
+ * 5. World Event electricity multiplier & contracted grid fixed fee
  */
 export function simulatePowerStep(params: {
   readonly tick: number;
@@ -225,6 +226,7 @@ export function simulatePowerStep(params: {
   readonly pendingDeliveries: readonly PendingDelivery[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly modifiers: DerivedModifiers;
+  readonly electricityMultiplier?: number;
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
   readonly maxLogEntries: number;
@@ -245,7 +247,8 @@ export function simulatePowerStep(params: {
   let nextLogId = params.nextLogId;
   let hardware = [...params.hardware];
 
-  const tariff = getElectricityTariffForTick(tick);
+  const electricityMultiplier = Math.max(0, params.electricityMultiplier ?? 1.0);
+  const tariffPeriod = deriveTariffPeriodFromMultiplier(electricityMultiplier);
   const gridTier = getGridTierDefinition(room.gridTierId);
   const contractedGridWatts = Math.max(
     gridTier.contractedGridWatts,
@@ -377,8 +380,8 @@ export function simulatePowerStep(params: {
         isBreakerTripped: true,
         gridOutageRemainingTicks,
         gridOutageCooldownTicks,
-        tariffPeriod: tariff.period,
-        tariffMultiplier: tariff.multiplier,
+        tariffPeriod,
+        tariffMultiplier: electricityMultiplier,
       },
       hardware,
       variableElectricityCost: 0,
@@ -631,7 +634,7 @@ export function simulatePowerStep(params: {
   const variableElectricityCost =
     (gridPowerDrawWatts / 1000) *
     POWER_CONFIG.electricityCostPerKwTick *
-    tariff.multiplier *
+    electricityMultiplier *
     overloadTariffMult;
   const totalElectricityCost = variableElectricityCost + gridFixedCostPerTick;
   const upsTotals = computeUpsBatteryTotals(hardware);
@@ -666,8 +669,8 @@ export function simulatePowerStep(params: {
       isBreakerTripped,
       gridOutageRemainingTicks,
       gridOutageCooldownTicks,
-      tariffPeriod: tariff.period,
-      tariffMultiplier: tariff.multiplier,
+      tariffPeriod,
+      tariffMultiplier: electricityMultiplier,
     },
     hardware,
     variableElectricityCost,

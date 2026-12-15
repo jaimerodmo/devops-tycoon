@@ -211,7 +211,7 @@ describe('GameState serialization & safe deserialization', () => {
     expect(roundTripped.room.gridTierId).toBe('grid_tier_2_tri');
     expect(roundTripped.room.contractedGridWatts).toBe(8000);
     expect(roundTripped.room.ecoModeActive).toBe(true);
-    expect(roundTripped.room.tariffPeriod).toBe('TARIFF_PEAK');
+    expect(roundTripped.room.tariffPeriod).toBe('TARIFF_FLAT');
 
     // Simulate a legacy v1 Supabase snapshot (3000W old limit, none of the new electrical fields)
     const legacyV1 = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
@@ -277,8 +277,8 @@ describe('GameState serialization & safe deserialization', () => {
     expect(migrated.room.overloadTicks).toBe(0);
     expect(migrated.room.pue).toBeGreaterThanOrEqual(1.15);
     expect(migrated.room.pue).toBeLessThanOrEqual(1.5);
-    expect(migrated.room.tariffPeriod).toBe('TARIFF_PEAK');
-    expect(migrated.room.tariffMultiplier).toBe(2.3);
+    expect(migrated.room.tariffPeriod).toBe('TARIFF_FLAT');
+    expect(migrated.room.tariffMultiplier).toBe(1.0);
 
     // Legacy UPS without batteryWh defaults to 100% charged
     const migratedUps = migrated.hardware.find((h) => h.id === 'hw_legacy_ups')!;

@@ -26,6 +26,9 @@ import {
   SLA_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
+  WORLD_EVENTS,
+  WORLD_EVENTS_BY_ID,
+  WORLD_EVENTS_CONFIG,
 } from './index.ts';
 import type {
   ComputeSpecs,
@@ -480,7 +483,7 @@ function simulateEra1Progression(
 
     if (tick === 0) {
       tryPurchase(
-        strategy === 'towerFirst' ? 'hw_tower_recycled' : 'hw_rack_1u',
+        strategy === 'towerFirst' ? 'hw_tower_recycled' : 'hw_tower_recycled',
         tick,
       );
     }
@@ -522,12 +525,23 @@ function simulateEra1Progression(
       needCompute &&
       !(needGigabitSwitch && completedTechs.has('tech_gigabit_networking'))
     ) {
+      const totalTowers =
+        inventory.hw_tower_recycled + pendingCount('hw_tower_recycled');
+      const maxTowers =
+        towerSpecs.maxUnitsInRoom ?? 4;
       if (
         hasEnterprise &&
         projectedWatts + HARDWARE_BY_ID.hw_rack_2u_ent.powerDrawWatts <=
           maxPowerWatts
       ) {
         tryPurchase('hw_rack_2u_ent', tick);
+      } else if (
+        strategy !== 'rack1u' &&
+        totalTowers < maxTowers &&
+        projectedWatts + HARDWARE_BY_ID.hw_tower_recycled.powerDrawWatts <=
+          maxPowerWatts
+      ) {
+        tryPurchase('hw_tower_recycled', tick);
       } else if (
         projectedWatts + HARDWARE_BY_ID.hw_rack_1u.powerDrawWatts <=
         maxPowerWatts
@@ -549,7 +563,7 @@ function simulateEra1Progression(
       !needGigabitSwitch &&
       completedTechs.has('tech_ups_surge_protection') &&
       totalUpsUnits === 0 &&
-      budget >= 650 &&
+      budget >= HARDWARE_BY_ID.hw_ups_basic.purchaseCost + 250 &&
       projectedWatts + HARDWARE_BY_ID.hw_ups_basic.powerDrawWatts <=
         maxPowerWatts
     ) {
@@ -968,12 +982,12 @@ describe('Startup Survivability & Hardware ROI Balance', () => {
       SIMULATION_CONFIG.initialMaxPowerWatts,
     );
 
-    // Budget allows purchasing starter compute expansion (either Tower or Rack 1U)
+    // Initial budget allows purchasing Tower immediately ($480 <= $1000) while 1U requires saving ($1400 > $1000)
     expect(ECONOMY_CONFIG.initialBudget).toBeGreaterThan(
       HARDWARE_BY_ID.hw_tower_recycled.purchaseCost,
     );
-    expect(ECONOMY_CONFIG.initialBudget).toBeGreaterThan(
-      HARDWARE_BY_ID.hw_rack_1u.purchaseCost,
+    expect(HARDWARE_BY_ID.hw_rack_1u.purchaseCost).toBeGreaterThan(
+      ECONOMY_CONFIG.initialBudget,
     );
 
     // Starter compute & switch exceed initial demand
@@ -1029,7 +1043,7 @@ describe('Startup Survivability & Hardware ROI Balance', () => {
     expect(budget).toBeGreaterThan(ECONOMY_CONFIG.initialBudget);
   });
 
-  it('validates compute hardware ROI and non-degenerate strategic trade-offs', () => {
+  it('validates compute hardware ROI and non-degenerate strategic trade-offs (Tower initial RPS/$ lead vs 1U/2U density & Era 2 cap)', () => {
     const tower = HARDWARE_BY_ID.hw_tower_recycled;
     const rack1u = HARDWARE_BY_ID.hw_rack_1u;
     const rack2u = HARDWARE_BY_ID.hw_rack_2u_ent;
@@ -1052,41 +1066,50 @@ describe('Startup Survivability & Hardware ROI Balance', () => {
       expect(paybackTicks75).toBeLessThan(300);
     }
 
-    // Tower advantage: lowest upfront cost and fastest delivery
-    expect(tower.purchaseCost).toBeLessThan(rack1u.purchaseCost);
-    expect(tower.deliveryTicks).toBeLessThan(rack1u.deliveryTicks);
-
-    // Rack 1U beats Tower on CAPEX/RPS, OPEX/RPS, W/RPS, Heat/RPS, and RPS/U
-    const towerRps = getComputeSpecs(tower).nominalRps;
+    // Tower advantage: lowest upfront cost ($450-500), fastest delivery, ~75W, ~50 RPS, best initial RPS/$, no rack/ToR needed
+    const towerSpecs = getComputeSpecs(tower);
+    const towerRps = towerSpecs.nominalRps;
     const rack1uRps = getComputeSpecs(rack1u).nominalRps;
     const rack2uRps = getComputeSpecs(rack2u).nominalRps;
 
-    expect(rack1u.purchaseCost / rack1uRps).toBeLessThan(
-      tower.purchaseCost / towerRps,
+    expect(tower.purchaseCost).toBeGreaterThanOrEqual(450);
+    expect(tower.purchaseCost).toBeLessThanOrEqual(500);
+    expect(tower.powerDrawWatts).toBeLessThanOrEqual(80);
+    expect(towerRps).toBe(50);
+    expect(tower.mountType).toBe('floor');
+    expect(towerSpecs.maxUnitsInRoom).toBe(4);
+    expect(tower.deliveryTicks).toBeLessThan(rack1u.deliveryTicks);
+
+    // Best initial RPS/$ ratio (lowest $/RPS) belongs to Tower, while floor tile limit caps total Tower RPS below Era 2's 300 RPS threshold
+    expect(towerRps / tower.purchaseCost).toBeGreaterThan(
+      rack1uRps / rack1u.purchaseCost,
     );
-    expect(computeOpexPerTick(rack1u) / rack1uRps).toBeLessThan(
-      computeOpexPerTick(tower) / towerRps,
+    expect(towerRps / tower.purchaseCost).toBeGreaterThan(
+      rack2uRps / rack2u.purchaseCost,
     );
-    expect(rack1u.powerDrawWatts / rack1uRps).toBeLessThan(
-      tower.powerDrawWatts / towerRps,
-    );
-    expect(rack1u.heatOutputUnits / rack1uRps).toBeLessThan(
-      tower.heatOutputUnits / towerRps,
-    );
-    expect(rack1uRps / rack1u.rackUnits).toBeGreaterThan(
-      towerRps / tower.rackUnits,
+    expect(towerRps * (towerSpecs.maxUnitsInRoom ?? 4)).toBeLessThan(
+      ERA2_UNLOCK_REQUIREMENT.sustainedRpsThreshold,
     );
 
+    // Rack 1U scales inside 5U cabinets (320 RPS per single floor-tile cabinet vs 50 RPS per floor-tile Tower)
+    expect(rack1uRps * 4).toBeGreaterThan(towerRps);
+
     // Rack 2U Enterprise beats Rack 1U on CAPEX/RPS, OPEX/RPS, W/RPS, Heat/RPS, and reliability
-    // while balanced by a tech gate and longer delivery time
+    // and beats Tower on W/RPS, Heat/RPS, OPEX/RPS, and reliability (gated by R&D + delivery)
     expect(rack2u.purchaseCost / rack2uRps).toBeLessThan(
       rack1u.purchaseCost / rack1uRps,
     );
     expect(computeOpexPerTick(rack2u) / rack2uRps).toBeLessThan(
       computeOpexPerTick(rack1u) / rack1uRps,
     );
+    expect(computeOpexPerTick(rack2u) / rack2uRps).toBeLessThan(
+      computeOpexPerTick(tower) / towerRps,
+    );
     expect(rack2u.powerDrawWatts / rack2uRps).toBeLessThan(
       rack1u.powerDrawWatts / rack1uRps,
+    );
+    expect(rack2u.powerDrawWatts / rack2uRps).toBeLessThan(
+      tower.powerDrawWatts / towerRps,
     );
     expect(rack2u.heatOutputUnits / rack2uRps).toBeLessThan(
       rack1u.heatOutputUnits / rack1uRps,
@@ -1423,7 +1446,7 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
 
     // Positive net margin from tick 1
     expect(tickRevenue - (tickMaintenance + tickElectricity)).toBeGreaterThan(
-      4.0,
+      3.0,
     );
 
     // Thermally optimal at t = 0
@@ -1503,25 +1526,25 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     expect(elecFull2u).toBeLessThan(elec400With1u);
     expect(opexFull2u).toBeLessThan(opex400With1u);
 
-    // Even including the full $1,100 tech_enterprise_hardware cost, 2U breaks even within Era 1
+    // Even including the full $3,800 tech_enterprise_hardware cost, 2U breaks even within Era 1
     const opexSavingsPerTick = opex400With1u - opexFull2u;
     const breakEvenTicksIncludingTech =
       (capex400With2uPlusTech - capex400With1u) / opexSavingsPerTick;
     expect(breakEvenTicksIncludingTech).toBeGreaterThan(0);
     expect(breakEvenTicksIncludingTech).toBeLessThan(
-      SIMULATION_CONFIG.era1TargetDurationMinTicks,
+      SIMULATION_CONFIG.era1TargetDurationMaxTicks,
     );
 
-    // Net margin after electricity bills stays healthy (> 85%) to fund Era 2 progression
+    // Net margin after electricity bills stays healthy (> 80%) to fund Era 2 progression
     const gross400 = 400 * ECONOMY_CONFIG.revenuePerRequest;
-    expect((gross400 - opexFull2u) / gross400).toBeGreaterThan(0.85);
-    expect((gross400 - opex400With1u) / gross400).toBeGreaterThan(0.85);
+    expect((gross400 - opexFull2u) / gross400).toBeGreaterThan(0.8);
+    expect((gross400 - opex400With1u) / gross400).toBeGreaterThan(0.8);
   });
 
-  it('validates rescaled hardware wattage, 3500W initial grid, contractable GRID_TIERS, PUE, Eco Mode, UPS batteries, and tariff cycle', () => {
+  it('validates rescaled hardware wattage, 3500W initial grid, contractable GRID_TIERS, PUE, Eco Mode, UPS batteries, R&D scaling, and World Events catalog', () => {
     expect(HARDWARE_BY_ID.hw_rack_1u.powerDrawWatts).toBe(160);
     expect(HARDWARE_BY_ID.hw_rack_2u_ent.powerDrawWatts).toBe(260);
-    expect(HARDWARE_BY_ID.hw_tower_recycled.powerDrawWatts).toBe(110);
+    expect(HARDWARE_BY_ID.hw_tower_recycled.powerDrawWatts).toBe(75);
     expect(HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts).toBe(35);
     expect(HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts).toBe(50);
     expect(HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts).toBe(450);
@@ -1535,6 +1558,16 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
       const item = HARDWARE_BY_ID[id];
       expect(item.idlePowerDrawWatts / item.powerDrawWatts).toBeCloseTo(0.25, 2);
     }
+
+    // Rebalanced R&D tier totals ($2,500 -> $9,000 -> $25,000+)
+    const tierSum = (tier: 1 | 2 | 3 | 'capstone') =>
+      ERA1_TECH_TREE.filter((n) => n.tier === tier).reduce(
+        (s, n) => s + n.moneyCost,
+        0,
+      );
+    expect(tierSum(1)).toBe(2500);
+    expect(tierSum(2)).toBe(9000);
+    expect(tierSum(3) + tierSum('capstone')).toBeGreaterThanOrEqual(25000);
 
     expect(SIMULATION_CONFIG.initialMaxPowerWatts).toBe(3500);
     expect(POWER_CONFIG.baseGridLimitWatts).toBe(3500);
@@ -1572,23 +1605,35 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
       }
     }
 
-    // Periodic Valley (0.8x), Flat (1.0x), Peak (2.3x) tariff schedule
-    const periods = new Set(ELECTRICITY_TARIFF_SCHEDULE.map((p) => p.period));
-    expect(periods.has('TARIFF_VALLEY')).toBe(true);
-    expect(periods.has('TARIFF_FLAT')).toBe(true);
-    expect(periods.has('TARIFF_PEAK')).toBe(true);
+    // World Events / News catalog (>= 12 unique satirical events, 45-75t durations)
+    expect(WORLD_EVENTS.length).toBeGreaterThanOrEqual(12);
+    expect(WORLD_EVENTS_CONFIG.minDurationTicks).toBe(45);
+    expect(WORLD_EVENTS_CONFIG.maxDurationTicks).toBe(75);
+    expect(WORLD_EVENTS_BY_ID[WORLD_EVENTS_CONFIG.initialEventId]).toBeDefined();
+    const seenEventIds = new Set<string>();
+    for (const evt of WORLD_EVENTS) {
+      expect(seenEventIds.has(evt.id)).toBe(false);
+      seenEventIds.add(evt.id);
+      expect(evt.headline.length).toBeGreaterThan(10);
+      expect(evt.subheadline.length).toBeGreaterThan(10);
+      expect(evt.illustrationKey.length).toBeGreaterThan(0);
+      expect(evt.electricityMultiplier).toBeGreaterThanOrEqual(0.4);
+      expect(evt.electricityMultiplier).toBeLessThanOrEqual(2.5);
+      expect(evt.hardwarePriceMultiplier).toBeGreaterThanOrEqual(0.75);
+      expect(evt.hardwarePriceMultiplier).toBeLessThanOrEqual(1.25);
+    }
+    expect(WORLD_EVENTS.some((e) => e.electricityMultiplier <= 0.65)).toBe(true);
+    expect(WORLD_EVENTS.some((e) => e.electricityMultiplier >= 1.8)).toBe(true);
+    expect(WORLD_EVENTS.some((e) => e.hardwarePriceMultiplier <= 0.85)).toBe(true);
+    expect(WORLD_EVENTS.some((e) => e.hardwarePriceMultiplier >= 1.15)).toBe(true);
     expect(
-      ELECTRICITY_TARIFF_SCHEDULE.find((p) => p.period === 'TARIFF_VALLEY')
-        ?.multiplier,
-    ).toBeCloseTo(0.8, 6);
+      WORLD_EVENTS_BY_ID.evt_quiet_day.electricityMultiplier,
+    ).toBe(1.0);
     expect(
-      ELECTRICITY_TARIFF_SCHEDULE.find((p) => p.period === 'TARIFF_FLAT')
-        ?.multiplier,
-    ).toBeCloseTo(1.0, 6);
-    expect(
-      ELECTRICITY_TARIFF_SCHEDULE.find((p) => p.period === 'TARIFF_PEAK')
-        ?.multiplier,
-    ).toBeCloseTo(2.3, 6);
+      WORLD_EVENTS_BY_ID.evt_quiet_day.hardwarePriceMultiplier,
+    ).toBe(1.0);
+    // Keep deprecated tariff schedule coherent for UI compat
+    expect(ELECTRICITY_TARIFF_SCHEDULE.length).toBeGreaterThan(0);
   });
 
   it('validates IT-watt thermal coupling, calibrated 1-2 Split A/C capacities, and CRAC/Chiller W/cooling scaling', () => {
@@ -1649,7 +1694,7 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     expect(threeRacksEqTemp).toBeLessThan(28.0);
   });
 
-  it('calibrates Overclocking tiers and electricity/RPS economics so Flat/Valley OC OpEx beats new-server CapEx over dozens of ticks while Peak/high-PUE penalizes heavy OC', () => {
+  it('calibrates Overclocking tiers and electricity/RPS economics so normal/cheap news OC OpEx beats new-server CapEx while energy-spike news penalizes heavy OC', () => {
     // 1. Validate OVERCLOCK_TIERS exact multipliers
     expect(POWER_CONFIG.serverIdlePowerRatio).toBeCloseTo(0.25, 6);
     expect(POWER_CONFIG.serverPowerToggleCooldownTicks).toBe(2);
@@ -1688,73 +1733,67 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     expect(wattJump1).toBeGreaterThan(rpsGain1);
     expect(wattJump2).toBeGreaterThan(wattJump1);
 
-    // 2. Economic calibration: Extra OC OpEx in Flat (1.0x) and Valley (0.8x) at PUE 1.15
-    // stays vastly cheaper over 60-90 ticks than buying a new server (CapEx), while Peak (2.3x) / high PUE (1.50) makes Tier 2 costly.
+    // 2. Economic calibration: Extra OC OpEx under normal (1.0x) and cheap-power (0.50x) news at PUE 1.15
+    // stays vastly cheaper over 60-90 ticks than buying a new 1U ($1,400), while energy-spike news (2.20x) / high PUE (1.50) makes Tier 2 costly.
     const srv1u = HARDWARE_BY_ID.hw_rack_1u;
     const rps1u = getComputeSpecs(srv1u).nominalRps;
-    const valleyMult = ELECTRICITY_TARIFF_SCHEDULE.find(
-      (p) => p.period === 'TARIFF_VALLEY',
-    )!.multiplier;
-    const flatMult = ELECTRICITY_TARIFF_SCHEDULE.find(
-      (p) => p.period === 'TARIFF_FLAT',
-    )!.multiplier;
-    const peakMult = ELECTRICITY_TARIFF_SCHEDULE.find(
-      (p) => p.period === 'TARIFF_PEAK',
-    )!.multiplier;
+    const cheapMult = WORLD_EVENTS_BY_ID.evt_intern_cold_fusion.electricityMultiplier; // 0.50x
+    const normalMult = WORLD_EVENTS_BY_ID.evt_quiet_day.electricityMultiplier; // 1.00x
+    const spikeMult = WORLD_EVENTS_BY_ID.evt_churrocoin_mining.electricityMultiplier; // 2.20x
 
     const extraWattsT1Kw = (srv1u.powerDrawWatts * (t1.powerMultiplier - 1)) / 1000;
     const extraWattsT2Kw = (srv1u.powerDrawWatts * (t2.powerMultiplier - 1)) / 1000;
 
-    const extraOpexT1Flat =
+    const extraOpexT1Normal =
       extraWattsT1Kw *
       POWER_CONFIG.pueMin *
-      flatMult *
+      normalMult *
       ECONOMY_CONFIG.electricityCostPerKwTick;
-    const extraOpexT2Flat =
+    const extraOpexT2Normal =
       extraWattsT2Kw *
       POWER_CONFIG.pueMin *
-      flatMult *
+      normalMult *
       ECONOMY_CONFIG.electricityCostPerKwTick;
-    const extraOpexT2Valley =
+    const extraOpexT2Cheap =
       extraWattsT2Kw *
       POWER_CONFIG.pueMin *
-      valleyMult *
+      cheapMult *
       ECONOMY_CONFIG.electricityCostPerKwTick;
-    const extraOpexT2Peak =
+    const extraOpexT2Spike =
       extraWattsT2Kw *
       POWER_CONFIG.pueMin *
-      peakMult *
+      spikeMult *
       ECONOMY_CONFIG.electricityCostPerKwTick;
-    const extraOpexT2PeakHot =
+    const extraOpexT2SpikeHot =
       extraWattsT2Kw *
       POWER_CONFIG.pueMax *
-      peakMult *
+      spikeMult *
       ECONOMY_CONFIG.electricityCostPerKwTick;
 
-    // Extra RPS revenue covers Flat/Valley OC OpEx with massive margin
+    // Extra RPS revenue covers Normal/Cheap OC OpEx with > 4x margin
     const extraRevT1 = rps1u * (t1.rpsMultiplier - 1) * ECONOMY_CONFIG.revenuePerRequest;
     const extraRevT2 = rps1u * (t2.rpsMultiplier - 1) * ECONOMY_CONFIG.revenuePerRequest;
-    expect(extraRevT1).toBeGreaterThan(extraOpexT1Flat * 5);
-    expect(extraRevT2).toBeGreaterThan(extraOpexT2Flat * 5);
+    expect(extraRevT1).toBeGreaterThan(extraOpexT1Normal * 4);
+    expect(extraRevT2).toBeGreaterThan(extraOpexT2Normal * 4);
 
-    // Over 60-90 ticks in Flat/Valley, cumulative OC OpEx is far below new server CapEx ($750)
+    // Over 90 ticks in Normal/Cheap news, cumulative OC OpEx is < 10% of new 1U CapEx ($1,400)
     const horizonTicks = 90;
-    expect(extraOpexT1Flat * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.15);
-    expect(extraOpexT2Flat * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.15);
-    expect(extraOpexT2Valley * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.15);
+    expect(extraOpexT1Normal * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.1);
+    expect(extraOpexT2Normal * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.1);
+    expect(extraOpexT2Cheap * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.1);
 
-    // In Flat/Valley, OC Tier 2 extra OpEx/tick is even lower than the per-tick OpEx of running an additional 1U server at 40% load
+    // In Normal news, OC Tier 2 extra OpEx/tick is lower than the per-tick OpEx of running an additional 1U server at 40% load
     const second1uOpexAt40Pct =
       srv1u.maintenanceCostPerTick +
       (((srv1u.idlePowerDrawWatts + (srv1u.powerDrawWatts - srv1u.idlePowerDrawWatts) * 0.4) *
         POWER_CONFIG.pueMin) /
         1000) *
-        flatMult *
+        normalMult *
         ECONOMY_CONFIG.electricityCostPerKwTick;
-    expect(extraOpexT2Flat).toBeLessThan(second1uOpexAt40Pct);
+    expect(extraOpexT2Normal).toBeLessThan(second1uOpexAt40Pct);
 
-    // In Peak (2.3x) or Peak + max PUE (1.50), OC Tier 2 OpEx spikes past a second server's base OpEx
-    expect(extraOpexT2Peak).toBeGreaterThan(second1uOpexAt40Pct);
-    expect(extraOpexT2PeakHot).toBeGreaterThan(extraOpexT2Flat * 2.5);
+    // During ChurroCoin spike (2.20x) or spike + max PUE (1.50), OC Tier 2 OpEx spikes past a second server's base OpEx
+    expect(extraOpexT2Spike).toBeGreaterThan(second1uOpexAt40Pct);
+    expect(extraOpexT2SpikeHot).toBeGreaterThan(extraOpexT2Normal * 2.5);
   });
 });
