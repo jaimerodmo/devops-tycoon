@@ -2,13 +2,16 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  POWER_CONFIG,
   RACK_CABINETS_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type { ThermalBand } from '../data/index.ts';
 import {
   appendLog,
+  getEffectiveOverclockTier,
   getHardwarePowerWatts,
+  getOverclockProfile,
   getThermalBand,
   isHardwareOperational,
 } from './modifiers.ts';
@@ -90,6 +93,7 @@ export function simulateThermalStep(params: {
 
   const nextHardware = params.hardware.map((unit) => {
     if (
+      !unit.isPoweredOn ||
       unit.status === 'AWAITING_INSTALL' ||
       unit.status === 'INSTALLING' ||
       unit.status === 'OFFLINE_MANUAL' ||
@@ -149,7 +153,9 @@ export function simulateThermalStep(params: {
       if (unit.status === 'THERMAL_SHUTDOWN') {
         // Standby residual heat during thermal shutdown so room cools smoothly across hysteresis band.
         heatOutputUnits +=
-          spec.idlePowerDrawWatts * THERMAL_CONFIG.itWattsToHeatFactor;
+          spec.powerDrawWatts *
+          POWER_CONFIG.serverIdlePowerRatio *
+          THERMAL_CONFIG.itWattsToHeatFactor;
         return unit;
       }
 
@@ -159,6 +165,13 @@ export function simulateThermalStep(params: {
         activeIncidents,
         ecoActive,
       );
+      const effectiveOcTier = getEffectiveOverclockTier(unit, ecoActive);
+      const ocProfile = getOverclockProfile(effectiveOcTier);
+      const thermalEquivalentWatts =
+        ocProfile.powerMultiplier > 0
+          ? (liveWatts / ocProfile.powerMultiplier) * ocProfile.heatMultiplier
+          : liveWatts;
+
       const unitIncidents = activeIncidents.filter(
         (inc) => inc.targetHardwareId === unit.id,
       );
@@ -171,11 +184,12 @@ export function simulateThermalStep(params: {
           );
         }
         heatOutputUnits +=
-          liveWatts *
+          thermalEquivalentWatts *
           incidentHeatMultiplier *
           THERMAL_CONFIG.itWattsToHeatFactor;
       } else {
-        heatOutputUnits += liveWatts * THERMAL_CONFIG.itWattsToHeatFactor;
+        heatOutputUnits +=
+          thermalEquivalentWatts * THERMAL_CONFIG.itWattsToHeatFactor;
       }
     } else {
       // Non-compute active IT hardware (ToR switches, Edge FW, Rack/Floor UPS)

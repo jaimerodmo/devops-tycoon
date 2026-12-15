@@ -93,8 +93,8 @@ $$\text{incomingRps}(t) = \max\Biggl(R_{\text{floor}},\; R_{\text{base}}(t, \tex
    $$\text{networkDroppedRps} = \text{incomingRps} - \text{routedRps}$$
 
 2. **Capacidad efectiva por servidor $i$:**
-   $$\text{effectiveRps}_i = \text{nominalRps}_i \cdot (1 - \text{cpuOverhead}) \cdot F_{\text{ram}, i} \cdot F_{\text{thermal}} \cdot F_{\text{incident}, i}$$
-   donde `cpuOverhead = 0.02` si `tech_bash_logrotate` está activo (`0.00` en caso contrario).
+   $$\text{effectiveRps}_i = \begin{cases} 0 & \text{si } \neg\text{isPoweredOn}_i \\[4pt] \text{nominalRps}_i \cdot M_{\text{oc}}^{\text{rps}}(k_i^{\text{eff}}) \cdot (1 - \text{cpuOverhead}) \cdot F_{\text{ram}, i} \cdot F_{\text{thermal}} \cdot F_{\text{incident}, i} \cdot M_{\text{eco}}^{\text{rps}} & \text{si } \text{isPoweredOn}_i \end{cases}$$
+   donde `cpuOverhead = 0.02` si `tech_bash_logrotate` está activo (`0.00` en caso contrario) y $k_i^{\text{eff}} = 0$ si el Modo Eco está activo.
 
 3. **Peticiones servidas y disponibilidad del tick:**
    $$\text{servedRps} = \min\biggl(\text{routedRps},\; \sum_i \text{effectiveRps}_i\biggr), \qquad \text{droppedRps} = \text{incomingRps} - \text{servedRps}$$
@@ -113,53 +113,67 @@ $$\text{netTickIncome} = \text{tickRevenue} - \text{tickOpex}$$
 | Parámetro (`ECONOMY_CONFIG`) | Valor | Calibración vs. GDD Semilla |
 | :--- | :---: | :--- |
 | `initialBudget` | `$1,000` | Igual al GDD (`INITIAL_STATE.budget = 1000`). |
-| `baseContractRevenuePerTick` ($R_{\text{contract}}$) | `$3.50` / tick | **Calibración clave**: cuota fija de contrato SLA proporcional a `tickAvailability * M_sla(t)`. Resuelve el muro de liquidez de los minutos 3–5 (`~$3,500` de CAPEX obligatorio para superar `120 req/s`) sin inflar el tramo final (donde representa `< 6%` del ingreso) y se contrae orgánicamente cuando el SLA bajo provoca fuga de clientes. |
-| `revenuePerRequest` ($P_{\text{req}}$) | `$0.16` / req·tick | Ajustado `+6.7%` desde la semilla `$0.15` para garantizar viabilidad simultánea de las aperturas *Rack 1U*, *Torre* y *Logrotate-first* con `minBudget > $0`. |
-| `electricityCostPerKwTick` ($C_{\text{kW}}$) | `$1.10` / kW·tick | Recalibrado para los consumos realistas reescalados (`110–260 W` por servidor) de modo que el PUE térmico (`1.15–1.50`), el Modo Eco (`-30%`) y la tarifa Punta (`2.3x`) tengan impacto estratégico real. |
+| `baseContractRevenuePerTick` ($R_{\text{contract}}$) | `$3.50` / tick | **Calibración clave**: cuota fija de contrato SLA proporcional a `tickAvailability * M_sla(t)`. Resuelve el muro de liquidez de los minutos 3–5 (`~$3,500` de CAPEX obligatorio para superar `120 req/s`) sin inflar el tramo final y se contrae orgánicamente cuando el SLA bajo provoca fuga de clientes. |
+| `revenuePerRequest` ($P_{\text{req}}$) | `$0.17` / req·tick | Calibrado junto a `electricityCostPerKwTick` para sostener márgenes sanos en arranque/expansión y hacer rentable el overclocking en tarifa Llana/Valle. |
+| `electricityCostPerKwTick` ($C_{\text{kW}}$) | `$2.50` / kW·tick | Calibrado para que el sobrecoste eléctrico de overclockear en tarifa Llana (`1.0x`) y Valle (`0.8x`) sea muy inferior al CapEx de un servidor nuevo durante decenas de ticks, volviéndose costoso únicamente en Hora Punta (`2.3x`) o con PUE térmico elevado (`1.50`). |
 | `salvageRefundRate` | `40%` (`0.40`) | Reembolso al desmontar hardware obsoleto (p. ej. vender torre inicial recupera `$120`). |
 | `overdraftLimit` | `-$500` | Límite de deuda operativa; excederlo `30 ticks` consecutivos dispara **Bancarrota** (única condición de Game Over). |
 
 **Verificación en $t = 0$ — Arranque con Firewall Perimetral + Armario 5U (1U ToR + 4U Payload) + Servidor 1U (`ERA1_RACK_INITIAL_SETUP`, $M_{\text{sla}}(0) = 1.0$, Tarifa Llano `1.0x`, PUE `1.15` a `22 °C`):**
 - Zona de entrada: `1× hw_firewall_edge` (`0U`, `600 req/s` techo perimetral).
 - Espacio en Armario #1 (`5U`): bahía superior ToR `1/1U` (`hw_switch_basic`) + bahías inferiores `1/4U` (`hw_rack_1u`) = **`2U / 5U`** (`3U` libres inmediatos para servidores o SAI de Rack `2U`).
-- Potencia IT en `t = 0` (`15 req/s`, carga CPU `18.75%`): `25 W` (Armario 5U) + `50 W` (`hw_firewall_edge`) + `82.0 W` (`hw_rack_1u` dinámico: `64 + 96 * 0.1875`) + `35 W` (`hw_switch_basic` ToR) = **`192.0 W`** → con **PUE `1.15`** = **`220.8 W`** (`310.5 W` a pico).
-- Ingreso bruto: `($3.50 * 1.0 * 1.0 + 15 * $0.16) * 1.0 = $5.90 / tick` (`$354 / min`).
-- OPEX: `$1.05` (mantenimiento) + `$0.15` (fijo acometida `3.5 kW`) + `$0.243` (electricidad variable `0.2208 kW * $1.10 * 1.0x`) = **`$1.443 / tick`**.
-- **Flujo neto inicial:** **`+$4.46 / tick`** (`+$267 / min`) y calor en `t = 0` de `4.22 heatUnits <= 4.5` (`22.0 °C` Óptimo).
+- Potencia IT en `t = 0` (`15 req/s`, carga CPU `18.75%`): `25 W` (Armario 5U) + `50 W` (`hw_firewall_edge`) + `62.5 W` (`hw_rack_1u` dinámico: `40 + 120 * 0.1875`) + `35 W` (`hw_switch_basic` ToR) = **`172.5 W`** → con **PUE `1.15`** = **`198.4 W`** (`310.5 W` a pico, `overprovisionRatio = 0.089`).
+- Ingreso bruto: `($3.50 * 1.0 * 1.0 + 15 * $0.17) * 1.0 = $6.05 / tick` (`$363 / min`).
+- OPEX: `$1.05` (mantenimiento) + `$0.15` (fijo acometida `3.5 kW`) + `$0.496` (electricidad variable `0.1984 kW * $2.50 * 1.0x`) = **`$1.696 / tick`**.
+- **Flujo neto inicial:** **`+$4.35 / tick`** (`+$261 / min`) y calor en `t = 0` de `3.78 heatUnits <= 4.5` (`22.0 °C` Óptimo).
 
-### 3.3B Sistema Eléctrico Estratégico: Consumo Dinámico, Modo Eco, PUE Térmico, SAIs, Plomos, Acometidas y Tarifas (`POWER_CONFIG` & `GRID_TIERS`)
+### 3.3B Sistema Eléctrico Estratégico: Consumo Proporcional, Infraprovisionamiento, Encendido/Apagado, Overclocking, Modo Eco, PUE, SAIs y Tarifas (`POWER_CONFIG` & `GRID_TIERS`)
 
-1. **Consumo dinámico por servidor (Idle ~40% vs. Carga 100%) + Modo Eco (`TOGGLE_ECO_MODE`):**
-   $$P_{\text{srv}, i}(t) = \Bigl(P_{\text{idle}, i} + \bigl(P_{\text{peak}, i} - P_{\text{idle}, i}\bigr) \cdot \text{cpuLoad}_i(t)\Bigr) \cdot M_{\text{eco}, i}$$
-   - Cuando el **Modo Eco** está activo (global en sala o por armario `rackId`), $M_{\text{eco}} = 0.70$ (**`-30%` consumo eléctrico**) a cambio de limitar la capacidad máxima de cada servidor afectado a `0.75x` (**`-25%` RPS máximos**).
+1. **Consumo proporcional al % de uso e Encendido/Apagado (`TOGGLE_SERVER_POWER`, cooldown `2 ticks`):**
+   - Si `isPoweredOn === false`: el servidor consume **`0 W`**, aporta **`0 RPS`**, genera `0` calor y **no dispara nuevos incidentes** mientras permanezca apagado; el tráfico entrante se redistribuye entre los servidores encendidos.
+   - Si `isPoweredOn === true`: sus vatios efectivos máximos son $P_{\text{effMax}, i} = P_{\text{peak}, i} \cdot M_{\text{oc}}^{\text{power}}(k_i^{\text{eff}}) \cdot M_{\text{eco}, i}$, y su consumo real escala linealmente desde un reposo del **25%** ($P_{\text{idle}, i} = 0.25 \cdot P_{\text{effMax}, i}$) hasta el **100%** según su ratio de carga real (`assignedRps / effectiveMaxRps`):
+     $$P_{\text{srv}, i}(t) = P_{\text{idle}, i} + \bigl(P_{\text{effMax}, i} - P_{\text{idle}, i}\bigr) \cdot \text{cpuLoad}_i(t)$$
+   - Cuando el **Modo Eco** está activo (global en sala o por armario `rackId`), $M_{\text{eco}} = 0.70$ (**`-30%` consumo eléctrico**), la capacidad máxima se limita a `0.75x` (**`-25%` RPS máximos**) y **el overclocking queda suspendido** ($k_i^{\text{eff}} = 0$).
 
-2. **PUE térmico dinámico (acoplamiento Temperatura → Vatios):**
+2. **Infraprovisionamiento eléctrico (`installedMaxWatts` y `overprovisionRatio`):**
+   - Está permitido comprar e instalar equipos aunque `installedMaxWatts` supere la acometida contratada (`contractedGridWatts`, i.e., `overprovisionRatio > 1.0`), evaluando la sobrecarga únicamente frente a los vatios reales consumidos en cada tick ($P_{\text{total}}(t) > P_{\text{grid,max}}$).
+   $$\text{overprovisionRatio} = \frac{\text{installedMaxWatts}}{\text{contractedGridWatts}}$$
+
+3. **Overclocking con rendimiento lineal y consumo no lineal (`SET_SERVER_OVERCLOCK`):**
+
+| Tier (`overclockTier`) | Perfil | RPS (`rpsMultiplier`) | Vatios (`powerMultiplier`) | Calor (`heatMultiplier`) | Riesgo Incidente (`incidentRiskMultiplier`) |
+| :---: | :--- | :---: | :---: | :---: | :---: |
+| **`0`** | **Stock** (por defecto) | `1.00x` | `1.00x` | `1.00x` | `1.00x` (`+0%`) |
+| **`1`** | **OC +20%** | `1.20x` (`+20%` lineal) | `1.45x` (`+45%` no lineal) | `1.30x` (`+30%`) | `1.15x` (`+15%` relativo) |
+| **`2`** | **OC Extremo +40%** | `1.40x` (`+40%` lineal) | `2.10x` (`+110%` no lineal) | `1.75x` (`+75%`) | `1.35x` (`+35%` relativo) |
+
+4. **PUE térmico dinámico (acoplamiento Temperatura → Vatios):**
    $$\text{PUE}(T) = \begin{cases} 1.15 & \text{si } T \le 24\,^\circ\text{C} \\ 1.15 + 0.35 \cdot \dfrac{T - 24}{10} & \text{si } 24\,^\circ\text{C} < T < 34\,^\circ\text{C} \\ 1.50 & \text{si } T \ge 34\,^\circ\text{C} \end{cases}$$
    $$P_{\text{total}}(t) = P_{\text{IT+Cooling}}(t) \cdot \text{PUE}(T_t)$$
 
 | Equipo (`ID`) | Montaje (`U`) | $P_{\text{idle}}$ (`W`) | $P_{\text{peak}}$ (`W`) | `W / RPS` (Pico) | Factura Elec. Pico Base (`$/tick` @ `1.0x`) | Factura Elec. Pico Base (`$/ciclo 60t`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`hw_rack_cabinet_5u`** (Armario 5U) | Suelo (`1U ToR + 4U`) | `25 W` | `25 W` | — (`0 req/s`) | `$0.0275` | `$1.65` |
-| **`hw_rack_1u`** (Servidor 1U) | Rack Payload (`1U`) | `64 W` (`40%`) | `160 W` | **`2.00 W/RPS`** | `$0.1760` | `$10.56` |
-| **`hw_rack_2u_ent`** (Servidor 2U) | Rack Payload (`2U`) | `104 W` (`40%`) | `260 W` | **`1.30 W/RPS`** (`-35.0%`) | `$0.2860` | `$17.16` |
-| **`hw_tower_recycled`** (Torre) | Suelo (`4U` eq.) | `44 W` (`40%`) | `110 W` | `4.40 W/RPS` | `$0.1210` | `$7.26` |
-| **`hw_firewall_edge`** (Firewall Perimetral) | Entrada (`0U`) | `30 W` | `50 W` | `0.08 W/RPS` | `$0.0550` | `$3.30` |
-| **`hw_switch_basic`** (Switch ToR FE) | Rack ToR (`1U`) | `20 W` | `35 W` | `0.10 W/RPS` (`350 req/s`) | `$0.0385` | `$2.31` |
-| **`hw_switch_gigabit`** (Switch ToR GbE) | Rack ToR (`1U`) | `35 W` | `65 W` | `0.08 W/RPS` (`800 req/s`) | `$0.0715` | `$4.29` |
-| **`hw_cooling_ac_basic`** (A/C Split) | Pared (`0U`) | `180 W` | `450 W` (`382.5 W` Hot/Cold) | — | `$0.4950` | `$29.70` |
-| **`hw_ups_basic`** (SAI de Rack 2000VA) | Rack Payload (`2U`) | `25 W` | `40 W` (`1,000 Wh` / `2,000 W` desc.) | — | `$0.0440` | `$2.64` |
-| **`hw_ups_floor`** (SAI de Suelo 4000VA) | Zona Energía (`0U`) | `45 W` | `75 W` (`3,000 Wh` / `4,000 W` desc.) | — | `$0.0825` | `$4.95` |
+| **`hw_rack_cabinet_5u`** (Armario 5U) | Suelo (`1U ToR + 4U`) | `25 W` | `25 W` | — (`0 req/s`) | `$0.0625` | `$3.75` |
+| **`hw_rack_1u`** (Servidor 1U) | Rack Payload (`1U`) | `40 W` (`25%`) | `160 W` | **`2.00 W/RPS`** | `$0.4000` | `$24.00` |
+| **`hw_rack_2u_ent`** (Servidor 2U) | Rack Payload (`2U`) | `65 W` (`25%`) | `260 W` | **`1.30 W/RPS`** (`-35.0%`) | `$0.6500` | `$39.00` |
+| **`hw_tower_recycled`** (Torre) | Suelo (`4U` eq.) | `27.5 W` (`25%`) | `110 W` | `4.40 W/RPS` | `$0.2750` | `$16.50` |
+| **`hw_firewall_edge`** (Firewall Perimetral) | Entrada (`0U`) | `30 W` | `50 W` | `0.08 W/RPS` | `$0.1250` | `$7.50` |
+| **`hw_switch_basic`** (Switch ToR FE) | Rack ToR (`1U`) | `20 W` | `35 W` | `0.10 W/RPS` (`350 req/s`) | `$0.0875` | `$5.25` |
+| **`hw_switch_gigabit`** (Switch ToR GbE) | Rack ToR (`1U`) | `35 W` | `65 W` | `0.08 W/RPS` (`800 req/s`) | `$0.1625` | `$9.75` |
+| **`hw_cooling_ac_basic`** (A/C Split) | Pared (`0U`) | `180 W` | `450 W` (`382.5 W` Hot/Cold) | — | `$1.1250` | `$67.50` |
+| **`hw_ups_basic`** (SAI de Rack 2000VA) | Rack Payload (`2U`) | `25 W` | `40 W` (`1,000 Wh` / `2,000 W` desc.) | — | `$0.1000` | `$6.00` |
+| **`hw_ups_floor`** (SAI de Suelo 4000VA) | Zona Energía (`0U`) | `45 W` | `75 W` (`3,000 Wh` / `4,000 W` desc.) | — | `$0.1875` | `$11.25` |
 
-3. **SAIs (UPS) como baterías activas de *Peak Shaving* y microcortes (`upsWhPerWattTick = 1/60`):**
+5. **SAIs (UPS) como baterías activas de *Peak Shaving* y microcortes (`upsWhPerWattTick = 1/60`):**
    - `hw_ups_basic` (`2U`): **`1,000 Wh`**, descarga máx. **`2,000 W`** (`30 ticks` a plena descarga), recarga máx. **`600 W`**.
    - `hw_ups_floor` (`0U`, Zona Energía): **`3,000 Wh`**, descarga máx. **`4,000 W`** (`45 ticks` a plena descarga), recarga máx. **`1,200 W`**.
    - Si $P_{\text{total}} > P_{\text{grid,max}}$ (sobrecarga) o durante un **microcorte eléctrico** ($P_{\text{grid,avail}} = 0$), los SAIs descargan automáticamente su batería para cubrir el déficit y evitar el apagón. Cuando $P_{\text{total}} < P_{\text{grid,max}}$, se recargan gradualmente respetando el margen disponible de la acometida.
 
-4. **Sobrecarga y Salto de Plomos (*Breaker Trip*):**
-   - Si $P_{\text{total}} > P_{\text{grid,max}}$ y las baterías SAI no cubren el exceso (o se agotan), se activa el recargo `overloadTariffMultiplier = 1.5x`, el riesgo `overloadPsuFailureMultiplier = 2.5x` y una cuenta atrás de **`4 ticks`** (`breakerTripDelayTicks = 4`).
-   - Al agotarse, salta el cuadro (`isBreakerTripped = true`): los servidores pasan a `POWER_OUTAGE` (`0 RPS`, caída de SLA) hasta reducir carga / activar Modo Eco / ampliar acometida y pulsar **`RESET_BREAKER`**.
+6. **Sobrecarga y Salto de Plomos (*Breaker Trip*):**
+   - Si $P_{\text{total}} > P_{\text{grid,max}}$ (evaluado sobre vatios reales consumidos, nunca sobre `installedMaxWatts`) y las baterías SAI no cubren el exceso (o se agotan), se activa el recargo `overloadTariffMultiplier = 1.5x`, el riesgo `overloadPsuFailureMultiplier = 2.5x` y una cuenta atrás de **`4 ticks`** (`breakerTripDelayTicks = 4`).
+   - Al agotarse, salta el cuadro (`isBreakerTripped = true`): los servidores pasan a `POWER_OUTAGE` (`0 RPS`, caída de SLA) hasta reducir carga / activar Modo Eco / apagar servidores / ampliar acometida y pulsar **`RESET_BREAKER`**.
 
-5. **Acometidas contratables (`UPGRADE_GRID_TIER` / `GRID_TIERS`) y Ciclo Tarifario (`ELECTRICITY_TARIFF_SCHEDULE`):**
+7. **Acometidas contratables (`UPGRADE_GRID_TIER` / `GRID_TIERS`) y Ciclo Tarifario (`ELECTRICITY_TARIFF_SCHEDULE`):**
 
 | Tier (`GridTierId`) | Acometida | Potencia Contratada (`W`) | Coste Upgrade (`$`) | Coste Fijo (`$/tick`) |
 | :--- | :--- | :---: | :---: | :---: |
@@ -294,27 +308,27 @@ donde $p_{\text{base}} = 0.0004$, $M_{\text{fail}, i} \in \{1.4\text{ (Torre)},\
 
 ## 6. Análisis de ROI y Payback Time (Hardware de Era 1)
 
-Evaluado en condiciones nominales neutras (`reputation = 50`, `revenuePerRequest = $0.16`, `electricity = $1.10 / kW·tick` tarifa Llano `1.0x`, sin bono SLA de `+15%`).
+Evaluado en condiciones nominales neutras (`reputation = 50`, `revenuePerRequest = $0.17`, `electricity = $2.50 / kW·tick` tarifa Llano `1.0x`, sin bono SLA de `+15%`).
 
 ### 6.1 Hardware de Cómputo (Ingresos Directos)
 
 | Hardware | Coste (`$`) | Entrega + Montaje | OPEX (`$/t`) | Neto `100%` (`$/t`) | Payback `100%` (Puro / Total) | Neto `75%` (`$/t`) | Payback `75%` (Puro / Total) | `$/RPS` | `OPEX/RPS` | `W/RPS` | `Heat/RPS` | Rol Táctico |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`hw_tower_recycled`** (`25 req/s`, `4U`) | `$300` | `19 t` | `$0.521` | `$3.48` | `86.2 t` / **`105.2 t`** | `$2.48` | `121.0 t` / **`140.0 t`** | `$12.00` | `$0.0208` | `4.40` | `0.140` | **Puente rápido y barato** en minutos 0–3 o parche de emergencia (`15t` envío). Obsoleta por espacio (`4U`), disco (`120 GB`) y fallos (`1.4x`); vendible al `40%` (`$120`). |
-| **`hw_rack_1u`** (`80 req/s`, `1U`) | `$750` | `39 t` | `$0.826` | `$11.97` | `62.6 t` / **`101.6 t`** | `$8.77` | `85.5 t` / **`124.5 t`** | `$9.38` | `$0.0103` | `2.00` | `0.069` | **Pilar de Era 1**. Reduce a menos de la mitad el OPEX, calor y vatios por RPS respecto a la torre y cabe en `1U`, exigiendo anticipar sus `35t` de envío. |
-| **`hw_rack_2u_ent`** (`200 req/s`, `2U`) | `$1,800` | `64 t` | `$1.636` | `$30.36` | `59.3 t` / **`123.3 t`** | `$22.36` | `80.5 t` / **`144.5 t`** | `$9.00` | `$0.0082` | `1.30` | `0.045` | **Escala final de Era 1 y base de Era 2**. Mejor eficiencia en todo eje (`-35%` W/RPS vs 1U) y `0.65x` fallos, pero exige `tech_enterprise_hardware` (`$1,100`) y `64t` de espera total. |
+| **`hw_tower_recycled`** (`25 req/s`, `4U`) | `$300` | `19 t` | `$0.675` | `$3.58` | `83.9 t` / **`102.9 t`** | `$2.51` | `119.4 t` / **`138.4 t`** | `$12.00` | `$0.0270` | `4.40` | `0.140` | **Puente rápido y barato** en minutos 0–3 o parche de emergencia (`15t` envío). Obsoleta por espacio (`4U`), disco (`120 GB`) y fallos (`1.4x`); vendible al `40%` (`$120`). |
+| **`hw_rack_1u`** (`80 req/s`, `1U`) | `$750` | `39 t` | `$1.050` | `$12.55` | `59.8 t` / **`98.8 t`** | `$9.15` | `82.0 t` / **`121.0 t`** | `$9.38` | `$0.0131` | `2.00` | `0.069` | **Pilar de Era 1**. Reduce a menos de la mitad el OPEX, calor y vatios por RPS respecto a la torre y cabe en `1U`, exigiendo anticipar sus `35t` de envío. |
+| **`hw_rack_2u_ent`** (`200 req/s`, `2U`) | `$1,800` | `64 t` | `$2.000` | `$32.00` | `56.3 t` / **`120.3 t`** | `$23.50` | `76.6 t` / **`140.6 t`** | `$9.00` | `$0.0100` | `1.30` | `0.045` | **Escala final de Era 1 y base de Era 2**. Mejor eficiencia en todo eje (`-35%` W/RPS vs 1U) y `0.65x` fallos, pero exige `tech_enterprise_hardware` (`$1,100`) y `64t` de espera total. |
 
 ### 6.2 Hardware de Soporte (Red, Climatización y Energía — ROI por Capacidad Desbloqueada / Pérdida Evitada)
 
 | Hardware | Coste (`$`) | Entrega + Montaje | OPEX (`$/t`) | Mecanismo de Retorno | Payback Estimado | Rol Táctico |
 | :--- | :---: | :---: | :---: | :--- | :---: | :--- |
-| **`hw_rack_cabinet_5u`** (`5U`: `1U ToR + 4U`) | `$350` | `19 t` | `$0.178` | Habilita `1U` superior reservada para Switch ToR + `4U` inferiores para servidores `1U`/`2U` o SAI `2U` (`0 req/s` propios). | Incluido #1; #2 se amortiza en `< 10 t` al montarle carga | Estructura obligatoria para escalar servidores `1U`/`2U` en el suelo técnico. |
-| **`hw_firewall_edge`** (`600 req/s`, `0U`) | `$400` | `19 t` | `$0.205` | Gestiona el tráfico entrante global de Internet, aplica Rate Limiting y filtra `-20%` incidentes de red sin consumir Us. | Incluido en `t=0` | Frontera de red del CPD; protege toda la sala frente a picos y fallos de enlace. |
-| **`hw_switch_basic`** (ToR FE `350 req/s`, `1U`) | `$200` | `14 t` | `$0.139` | Incluido en Armario #1 (`1U ToR`). Soporta hasta `4× hw_rack_1u` (`320 req/s`) sin cuello de botella. Salvage: `+$80`. | Incluido en `t=0` | Switch ToR de arranque hasta `350 req/s` por armario. |
-| **`hw_switch_gigabit`** (ToR GbE `800 req/s`, `1U`) | `$650` (`$570` neto tras salvage) | `29 t` | `$0.372` (`+$0.233` delta) | Desbloquea tráfico `> 350 req/s` en su armario (imprescindible para racks `2U Enterprise` de `400+ req/s` o mejoras) y reduce `-35%` fallos de enlace. | **`~93 t` puro** (`122 t` total) | Mejora clave para racks de alta densidad (`2× 2U Enterprise = 400 req/s` o mejoras avanzadas). |
-| **`hw_cooling_ac_basic`** (`-14.0 heat`, `0U`) | `$500` | `34 t` | `$0.945` (`$0.871` con Hot/Cold) | Evita degradación térmica (`-15%` en *Warm*, `-45%` en *Throttling*), `1.5x–3.0x` desgaste PSU y mantiene el **PUE en `1.15`** frente a `1.50`. | **`35 – 220 t` puro** (según carga) | Imprescindible a partir del 2.º servidor; vigila sus `450 W` en el circuito eléctrico. |
-| **`hw_ups_basic`** (SAI Rack `2000 VA`, `2U`) | `$450` | `24 t` | `$0.294` | Batería activa de **`1,000 Wh` / `2,000 W`** para *Peak Shaving* y microcortes; reduce `-70%` `inc_psu_burnout`. | **`~160 – 230 t`** | Protección eléctrica inicial; ocupa `2U` en el armario hasta migrar a Zona de Energía. |
-| **`hw_ups_floor`** (SAI Suelo `4000 VA`, `0U`) | `$700` (+ `$550` mejora) | `30 t` | `$0.433` | Banco de **`3,000 Wh` / `4,000 W`** en Zona de Energía externa (`0U`), reduce `-80%` fallos PSU y libera `2U` por armario. | **`~140 – 200 t`** | Escalado energético definitivo: máxima autonomía ante picos y microcortes. |
+| **`hw_rack_cabinet_5u`** (`5U`: `1U ToR + 4U`) | `$350` | `19 t` | `$0.213` | Habilita `1U` superior reservada para Switch ToR + `4U` inferiores para servidores `1U`/`2U` o SAI `2U` (`0 req/s` propios). | Incluido #1; #2 se amortiza en `< 10 t` al montarle carga | Estructura obligatoria para escalar servidores `1U`/`2U` en el suelo técnico. |
+| **`hw_firewall_edge`** (`600 req/s`, `0U`) | `$400` | `19 t` | `$0.275` | Gestiona el tráfico entrante global de Internet, aplica Rate Limiting y filtra `-20%` incidentes de red sin consumir Us. | Incluido en `t=0` | Frontera de red del CPD; protege toda la sala frente a picos y fallos de enlace. |
+| **`hw_switch_basic`** (ToR FE `350 req/s`, `1U`) | `$200` | `14 t` | `$0.188` | Incluido en Armario #1 (`1U ToR`). Soporta hasta `4× hw_rack_1u` (`320 req/s`) sin cuello de botella. Salvage: `+$80`. | Incluido en `t=0` | Switch ToR de arranque hasta `350 req/s` por armario. |
+| **`hw_switch_gigabit`** (ToR GbE `800 req/s`, `1U`) | `$650` (`$570` neto tras salvage) | `29 t` | `$0.463` (`+$0.275` delta) | Desbloquea tráfico `> 350 req/s` en su armario (imprescindible para racks `2U Enterprise` de `400+ req/s` o mejoras) y reduce `-35%` fallos de enlace. | **`~85 t` puro** (`114 t` total) | Mejora clave para racks de alta densidad (`2× 2U Enterprise = 400 req/s` o mejoras avanzadas). |
+| **`hw_cooling_ac_basic`** (`-18.0 heat`, `0U`) | `$500` | `34 t` | `$1.575` (`$1.406` con Hot/Cold) | Evita degradación térmica (`-15%` en *Warm*, `-45%` en *Throttling*), `1.5x–3.0x` desgaste PSU y mantiene el **PUE en `1.15`** frente a `1.50`. | **`35 – 220 t` puro** (según carga) | Imprescindible a partir del 2.º servidor; vigila sus `450 W` en el circuito eléctrico. |
+| **`hw_ups_basic`** (SAI Rack `2000 VA`, `2U`) | `$450` | `24 t` | `$0.350` | Batería activa de **`1,000 Wh` / `2,000 W`** para *Peak Shaving* y microcortes; reduce `-70%` `inc_psu_burnout`. | **`~160 – 230 t`** | Protección eléctrica inicial; ocupa `2U` en el armario hasta migrar a Zona de Energía. |
+| **`hw_ups_floor`** (SAI Suelo `4000 VA`, `0U`) | `$700` (+ `$550` mejora) | `30 t` | `$0.538` | Banco de **`3,000 Wh` / `4,000 W`** en Zona de Energía externa (`0U`), reduce `-80%` fallos PSU y libera `2U` por armario. | **`~140 – 200 t`** | Escalado energético definitivo: máxima autonomía ante picos y microcortes. |
 
 ### 6.2B ROI Comparativo: Servidores 1U vs. 2U en Armarios 5U (4U Inferiores de Carga)
 
@@ -322,16 +336,28 @@ La siguiente tabla demuestra por qué **consolidar en servidores 2U (`hw_rack_2u
 
 | Configuración (incluyendo Armarios 5U) | Espacio Payload | Capacidad | CAPEX Total | Potencia Pico (`75%` carga) | Calor Pico | Factura Elec. (`$/t` pico / `$/ciclo`) | OPEX Total (`$/t` pico) | Neto `100%` (`$/t`) | Coste Elec. / `1,000 req` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1 Armario lleno de 1U:** `1× Armario + 4× 1U` | `4U / 4U` | `320 req/s` | `$3,350` | `665 W` (`569 W`) | `22.3` | `$0.732` (`$43.89`) | `$3.482` | `$47.72` | `$2.29` |
-| **1 Armario mixto:** `1× Armario + 1× 2U + 2× 1U` | `4U / 4U` | `360 req/s` | `$3,650` | `605 W` (`518 W`) | `20.3` | `$0.666` (`$39.93`) | `$3.466` | `$54.13` | `$1.85` |
-| **1 Armario lleno de 2U:** `1× Armario + 2× 2U` | `4U / 4U` | `400 req/s` | `$3,950` | `545 W` (`467 W`) | `18.3` | **`$0.600` (`$35.97`)** | **`$3.450`** | **`$60.55`** | **`$1.50` (`-34.5%`)** |
-| **Equivalente `400 req/s` en 1U:** `2× Armarios + 5× 1U` | `5U / 8U` | `400 req/s` | `$4,450` | `850 W` (`730 W`) | `28.1` | `$0.935` (`$56.10`) | `$4.485` | `$59.52` | `$2.34` |
+| **1 Armario lleno de 1U:** `1× Armario + 4× 1U` | `4U / 4U` | `320 req/s` | `$3,350` | `665 W` (`545 W`) | `22.3` | `$1.663` (`$99.75`) | `$4.413` | `$49.99` | `$5.20` |
+| **1 Armario mixto:** `1× Armario + 1× 2U + 2× 1U` | `4U / 4U` | `360 req/s` | `$3,650` | `605 W` (`496 W`) | `20.3` | `$1.513` (`$90.75`) | `$4.313` | `$56.89` | `$4.20` |
+| **1 Armario lleno de 2U:** `1× Armario + 2× 2U` | `4U / 4U` | `400 req/s` | `$3,950` | `545 W` (`448 W`) | `18.3` | **`$1.363` (`$81.75`)** | **`$4.213`** | **`$63.79`** | **`$3.41` (`-34.5%`)** |
+| **Equivalente `400 req/s` en 1U:** `2× Armarios + 5× 1U` | `5U / 8U` | `400 req/s` | `$4,450` | `850 W` (`699 W`) | `28.1` | `$2.125` (`$127.50`) | `$5.675` | `$62.33` | `$5.31` |
 
 **Conclusiones de Break-Even (por qué 2U gana a medio plazo):**
-1. **A igualdad de armario (`4U`: `2× 2U` vs `4× 1U`):** `2× 2U` cuesta `$600` más de entrada (`$3,950` vs `$3,350`), pero entrega **`+25%` más tráfico (`+80 req/s`) consumiendo `-120 W` menos** (`-$0.132/t` en factura eléctrica base, hasta `-$0.455/t` con PUE `1.50` y Tarifa Punta `2.3x`) y generando `+$12.83/t` de flujo neto adicional. El diferencial de `$600` se amortiza en solo **`46.8 ticks`** a plena carga.
+1. **A igualdad de armario (`4U`: `2× 2U` vs `4× 1U`):** `2× 2U` cuesta `$600` más de entrada (`$3,950` vs `$3,350`), pero entrega **`+25%` más tráfico (`+80 req/s`) consumiendo `-120 W` menos** (`-$0.300/t` en factura eléctrica base, hasta `-$1.035/t` con PUE `1.50` y Tarifa Punta `2.3x`) y generando `+$13.80/t` de flujo neto adicional. El diferencial de `$600` se amortiza en solo **`43.5 ticks`** a plena carga.
 2. **A igualdad de capacidad (`400 req/s`: `1× Armario + 2× 2U` vs `2× Armarios + 5× 1U`):**
-   - Ahorra **`305 W`** a plena carga (`-35.9%` de potencia) → **`-$0.336/t` (`-$20.13/ciclo`) solo en factura eléctrica base**, y **`-$1.036/t` (`-$62.13/ciclo`)** en OPEX total (electricidad + mantenimiento + 1 armario menos).
-   - Incluso sumando el coste completo de investigar `tech_enterprise_hardware` (`$1,100`), el sobreprecio neto (`$5,050 - $4,450 = +$600`) se amortiza en **`579 ticks` (`~9.7 min`)** solo con el ahorro operativo base de cómputo, y aún más rápido bajo tarifa Punta (`2.3x`) y PUE térmico (`1.15–1.50`).
+   - Ahorra **`305 W`** a plena carga (`-35.9%` de potencia) → **`-$0.763/t` (`-$45.75/ciclo`) solo en factura eléctrica base**, y **`-$1.463/t` (`-$87.75/ciclo`)** en OPEX total (electricidad + mantenimiento + 1 armario menos).
+   - Incluso sumando el coste completo de investigar `tech_enterprise_hardware` (`$1,100`), el sobreprecio neto (`$5,050 - $4,450 = +$600`) se amortiza en **`410 ticks` (`~6.8 min`)** solo con el ahorro operativo base de cómputo, y aún más rápido bajo tarifa Punta (`2.3x`) y PUE térmico (`1.15–1.50`).
+
+### 6.2C ROI del Overclocking (OpEx Eléctrico) frente a Comprar Hardware Nuevo (CapEx)
+
+Con `electricityCostPerKwTick = $2.50/kW·t` y `revenuePerRequest = $0.17/req·t`, overclockear un `hw_rack_1u` (`$750` CapEx, `80 req/s`, `160 W` stock) frente a comprar un segundo `hw_rack_1u` (`$750` CapEx + `$0.893/t` OpEx al 40% de carga en Llana/PUE 1.15):
+
+| Escenario (`hw_rack_1u`, 100% carga) | RPS Extra | Ingreso Extra (`$/t`) | $\Delta W_{\text{IT}}$ | OpEx OC Valle `0.8x` (PUE `1.15`) | OpEx OC Llana `1.0x` (PUE `1.15`) | OpEx OC en `60t` Llana | OpEx OC Punta `2.3x` (PUE `1.15`) | OpEx OC Punta `2.3x` + PUE `1.50` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **OC Tier 1 (`+20%` RPS / `1.45x` W)** | `+16` | `+$2.72/t` | `+72 W` | `+$0.166/t` | `+$0.207/t` | **`$12.42`** (`1.7%` CapEx) | `+$0.476/t` | `+$0.621/t` |
+| **OC Tier 2 (`+40%` RPS / `2.10x` W)** | `+32` | `+$5.44/t` | `+176 W` | `+$0.405/t` | `+$0.506/t` | **`$30.36`** (`4.0%` CapEx) | `+$1.164/t` | `+$1.518/t` |
+
+- **Ventaja táctica en Valle/Llana:** Durante decenas de ticks (60–120+ ticks), el sobrecoste eléctrico acumulado (`$12–$30` por ciclo de 60t) es **entre 25x y 60x más barato** que desembolsar `$750` de CapEx en un servidor nuevo (y en Llana `$0.506/t` sigue siendo inferior al `$0.893/t` de OpEx fijo+eléctrico de mantener encendido un segundo `1U`).
+- **Riesgo en Hora Punta (`2.3x`) o Calor (`PUE 1.50`):** En Punta o sala caliente, OC Tier 2 salta a **`$1.16–$1.52/t`** (superando el OpEx de un servidor adicional y hasta el `61%` del ingreso marginal en `hw_tower_recycled`), además de generar **`1.75x` calor** y **`+35%` riesgo relativo de fallos**, incentivando alternar **OC en Llana/Valle** y **Modo Eco en Punta**.
 
 ### 6.3 Validación Anti-Estrategias Rotas
 - **¿Por qué no spamear Torres Recicladas?** Ocupan `4U` (máximo 2–3 en un rack de `12U` con switch/UPS = solo `50–75 req/s`), duplican el OPEX y calor por RPS, saturan disco en `~2 min` y tienen `1.4x` tasa de averías. Solo ganan en liquidez inicial y velocidad de envío (`19t`).

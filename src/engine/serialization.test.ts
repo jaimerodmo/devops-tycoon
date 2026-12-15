@@ -429,4 +429,70 @@ describe('GameState serialization & safe deserialization', () => {
       'ONLINE',
     );
   });
+
+  it('assigns isPoweredOn: true and overclockTier: 0 to servers from prior saves and round-trips OC/power/overprovision fields', () => {
+    let state = createInitialState({ seed: 515, initialBudget: 15000 });
+    const srv1 = state.hardware.find((h) => h.category === 'compute')!;
+    const srv2 = {
+      ...srv1,
+      id: 'hw_srv_oc',
+      hostname: 'srv-rack1u-04',
+    };
+    state = {
+      ...state,
+      hardware: [...state.hardware, srv2],
+    };
+
+    // Set srv1 OFF and srv2 to OC Tier 2, then round-trip
+    state = applyAction(state, { type: 'TOGGLE_SERVER_POWER', nodeId: srv1.id });
+    state = applyAction(state, {
+      type: 'SET_SERVER_OVERCLOCK',
+      nodeId: srv2.id,
+      tier: 2,
+    });
+    state = stepTick(state);
+
+    const roundTripped = deserializeGameState(serializeGameState(state));
+    expect(roundTripped).toEqual(state);
+    expect(roundTripped.hardware.find((h) => h.id === srv1.id)?.isPoweredOn).toBe(
+      false,
+    );
+    expect(roundTripped.hardware.find((h) => h.id === srv2.id)?.overclockTier).toBe(
+      2,
+    );
+    expect(roundTripped.room.installedMaxWatts).toBeGreaterThan(0);
+    expect(roundTripped.room.overprovisionRatio).toBeGreaterThan(0);
+
+    // Strip v5 fields to simulate a v4 save
+    const legacyV4 = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+    legacyV4.saveVersion = 4;
+    const legacyRoom = legacyV4.room as Record<string, unknown>;
+    delete legacyRoom.installedMaxWatts;
+    delete legacyRoom.overprovisionRatio;
+
+    const legacyHardware = legacyV4.hardware as Array<Record<string, unknown>>;
+    for (const hw of legacyHardware) {
+      // Force ONLINE status on srv1 to test default isPoweredOn: true for prior active servers
+      if (hw.id === srv1.id) {
+        hw.status = 'ONLINE';
+      }
+      delete hw.isPoweredOn;
+      delete hw.overclockTier;
+      delete hw.powerToggleCooldownRemaining;
+    }
+
+    const hydrated = deserializeGameState(legacyV4);
+    assertAllFinite(hydrated);
+    expect(hydrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
+    for (const hw of hydrated.hardware) {
+      expect(hw.isPoweredOn).toBe(true);
+      expect(hw.overclockTier).toBe(0);
+      expect(hw.powerToggleCooldownRemaining).toBe(0);
+    }
+    expect(hydrated.room.installedMaxWatts).toBeGreaterThan(0);
+    expect(hydrated.room.overprovisionRatio).toBeGreaterThan(0);
+
+    const stepped = stepTick(hydrated);
+    assertAllFinite(stepped);
+  });
 });

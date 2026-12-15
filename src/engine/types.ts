@@ -9,6 +9,7 @@ import type {
   IncidentFixType,
   IncidentId,
   IncidentRootCause,
+  OverclockTier,
   RackCabinetId,
   SlaTierId,
   TechId,
@@ -112,6 +113,9 @@ export interface HardwareInstance {
   readonly batteryChargeRatio: number;
   readonly filterHealth: number;
   readonly turboMode: boolean;
+  readonly isPoweredOn: boolean;
+  readonly overclockTier: OverclockTier;
+  readonly powerToggleCooldownRemaining: number;
 }
 
 /**
@@ -214,6 +218,8 @@ export interface RoomState {
   readonly powerZoneUnlocked: boolean;
   readonly gridTierId: GridTierId;
   readonly contractedGridWatts: number;
+  readonly installedMaxWatts: number;
+  readonly overprovisionRatio: number;
   readonly gridFixedCostPerTick: number;
   readonly pue: number;
   readonly itAndCoolingWatts: number;
@@ -399,7 +405,7 @@ export interface ActionResult {
  * Current schema version for serialized GameState snapshots.
  * Increment whenever breaking/additive save structure changes require migration defaults.
  */
-export const CURRENT_SAVE_VERSION = 4;
+export const CURRENT_SAVE_VERSION = 5;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
@@ -492,6 +498,16 @@ export type GameAction =
   | { readonly type: 'CANCEL_DELIVERY'; readonly deliveryId: string }
   | { readonly type: 'SELL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'TOGGLE_HARDWARE_POWER'; readonly instanceId: string }
+  | {
+      readonly type: 'TOGGLE_SERVER_POWER';
+      readonly nodeId: string;
+      readonly enabled?: boolean;
+    }
+  | {
+      readonly type: 'SET_SERVER_OVERCLOCK';
+      readonly nodeId: string;
+      readonly tier: OverclockTier;
+    }
   | {
       readonly type: 'TOGGLE_AC_TURBO';
       readonly instanceId: string;

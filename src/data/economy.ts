@@ -7,6 +7,8 @@ import type {
   InitialHardwarePlacement,
   InitialRackSetup,
   MaintenanceConfig,
+  OverclockTier,
+  OverclockTierProfile,
   PowerGridConfig,
   PowerZoneConfig,
   RackArchitectureConfig,
@@ -90,18 +92,17 @@ export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
 
 /**
  * Calibrated Era 1 economic constants.
- * Combines an uptime-scaled hosting retainer ($3.50/tick) with per-request revenue ($0.16/req/tick)
- * to eliminate the minute 4-5 Gigabit/compute CAPEX cliff while preventing late-Era hyper-inflation.
- * electricityCostPerKwTick ($1.10/kW·t) is calibrated to the rescaled realistic server wattages (110W-260W)
- * so PUE heat penalties and Valley/Peak tariff cycles create real strategic pressure.
+ * Combines an uptime-scaled hosting retainer ($3.50/tick) with per-request revenue ($0.17/req/tick)
+ * and electricityCostPerKwTick ($2.50/kW·t) calibrated so overclocking extra OpEx in Flat/Valley tariffs
+ * stays far cheaper than new-server CapEx over dozens of ticks, turning expensive only in Peak (2.3x) or high PUE.
  */
 export const ECONOMY_CONFIG: EconomyConfig = {
   initialBudget: 1000,
   baseContractRevenuePerTick: 3.5,
-  revenuePerRequest: 0.16,
+  revenuePerRequest: 0.17,
   reputationRevenueBonusMax: 0.3,
   neutralReputation: 50,
-  electricityCostPerKwTick: 1.1,
+  electricityCostPerKwTick: 2.5,
   salvageRefundRate: 0.4,
   overdraftLimit: -500,
   bankruptcyGraceTicks: 30,
@@ -203,8 +204,49 @@ const TARIFF_CYCLE_TICKS = ELECTRICITY_TARIFF_SCHEDULE.reduce(
 );
 
 /**
+ * Non-linear CPU Overclocking profiles (linear RPS gain vs non-linear power/heat/incident risk):
+ * - Tier 0 (Stock):   1.00x RPS · 1.00x Watts · 1.00x Heat · 1.00x Incident Risk
+ * - Tier 1 (OC +20%): 1.20x RPS · 1.45x Watts · 1.30x Heat · 1.15x Incident Risk (+15%)
+ * - Tier 2 (OC +40%): 1.40x RPS · 2.10x Watts · 1.75x Heat · 1.35x Incident Risk (+35%)
+ */
+export const OVERCLOCK_TIERS: readonly OverclockTierProfile[] = [
+  {
+    tier: 0,
+    label: 'Stock',
+    rpsMultiplier: 1.0,
+    powerMultiplier: 1.0,
+    heatMultiplier: 1.0,
+    incidentRiskMultiplier: 1.0,
+  },
+  {
+    tier: 1,
+    label: 'OC +20%',
+    rpsMultiplier: 1.2,
+    powerMultiplier: 1.45,
+    heatMultiplier: 1.3,
+    incidentRiskMultiplier: 1.15,
+  },
+  {
+    tier: 2,
+    label: 'OC Extremo +40%',
+    rpsMultiplier: 1.4,
+    powerMultiplier: 2.1,
+    heatMultiplier: 1.75,
+    incidentRiskMultiplier: 1.35,
+  },
+] as const;
+
+export const OVERCLOCK_TIERS_BY_TIER: Readonly<
+  Record<OverclockTier, OverclockTierProfile>
+> = {
+  0: OVERCLOCK_TIERS[0],
+  1: OVERCLOCK_TIERS[1],
+  2: OVERCLOCK_TIERS[2],
+} as const;
+
+/**
  * Era 1 electrical power grid limits, PUE thermal coupling, Eco Mode, UPS battery scale,
- * breaker trip countdown, micro-outages, and Valley/Flat/Peak tariff schedule.
+ * breaker trip countdown, micro-outages, Valley/Flat/Peak tariff schedule, and overclocking.
  */
 export const POWER_CONFIG: PowerGridConfig = {
   electricityCostPerKwTick: ECONOMY_CONFIG.electricityCostPerKwTick,
@@ -218,6 +260,8 @@ export const POWER_CONFIG: PowerGridConfig = {
   upsPeakShavingEnabled: true,
   ecoModePowerMultiplier: 0.7,
   ecoModeRpsMultiplier: 0.75,
+  serverIdlePowerRatio: 0.25,
+  serverPowerToggleCooldownTicks: 2,
   pueMin: 1.15,
   pueMax: 1.5,
   pueOptimalTempC: 24.0,
@@ -231,6 +275,7 @@ export const POWER_CONFIG: PowerGridConfig = {
   microOutageDurationTicksMax: 6,
   tariffSchedule: ELECTRICITY_TARIFF_SCHEDULE,
   tariffCycleTicks: TARIFF_CYCLE_TICKS,
+  overclockTiers: OVERCLOCK_TIERS,
 } as const;
 
 /**

@@ -309,6 +309,8 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       powerZoneUnlocked: modifiers.powerZoneUnlocked,
       gridTierId: initialGridTierId,
       contractedGridWatts: usage.contractedGridWatts,
+      installedMaxWatts: usage.installedMaxWatts,
+      overprovisionRatio: usage.overprovisionRatio,
       gridFixedCostPerTick: usage.gridFixedCostPerTick,
       pue: usage.pue,
       itAndCoolingWatts: usage.itAndCoolingWatts,
@@ -618,6 +620,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   const incidentRes = evaluateIncidentsStep({
     tick: nextTick,
     hardware,
+    racks,
     activeIncidents,
     incidentCooldowns,
     globalIncidentCooldownTicks,

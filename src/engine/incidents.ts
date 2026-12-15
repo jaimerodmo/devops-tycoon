@@ -13,13 +13,17 @@ import type {
 import {
   appendLog,
   deriveHardwareStatus,
+  getEffectiveOverclockTier,
+  getOverclockProfile,
   isHardwareOperational,
 } from './modifiers.ts';
+import { isServerInEcoMode } from './power.ts';
 import type {
   ActiveIncident,
   DerivedModifiers,
   HardwareInstance,
   LogEntry,
+  RackCabinetInstance,
   Rng,
   RoomState,
 } from './types.ts';
@@ -43,6 +47,7 @@ export interface IncidentsStepResult {
 export function evaluateIncidentsStep(params: {
   readonly tick: number;
   readonly hardware: readonly HardwareInstance[];
+  readonly racks?: readonly RackCabinetInstance[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
   readonly globalIncidentCooldownTicks: number;
@@ -60,6 +65,7 @@ export function evaluateIncidentsStep(params: {
 }): IncidentsStepResult {
   const {
     tick,
+    racks = [],
     room,
     thermalBand,
     burnoutBand,
@@ -204,6 +210,7 @@ export function evaluateIncidentsStep(params: {
       for (const unit of hardware) {
         if (
           unit.category === 'compute' &&
+          unit.isPoweredOn &&
           isHardwareOperational(unit.status) &&
           unit.diskUsedRatio >= threshold &&
           !hasIncidentOnTarget('inc_disk_full_logs', unit.id) &&
@@ -268,6 +275,7 @@ export function evaluateIncidentsStep(params: {
           hardware.find(
             (u) =>
               u.category === 'compute' &&
+              u.isPoweredOn &&
               isHardwareOperational(u.status) &&
               !hasRootCauseOnTarget('OVERHEAT', u.id),
           ) ?? null;
@@ -343,6 +351,7 @@ export function evaluateIncidentsStep(params: {
       for (const unit of hardware) {
         if (
           unit.category !== 'compute' ||
+          !unit.isPoweredOn ||
           !isHardwareOperational(unit.status) ||
           hasIncidentOnTarget('inc_psu_burnout', unit.id) ||
           hasRootCauseOnTarget('HARDWARE_FAULT', unit.id)
@@ -353,6 +362,10 @@ export function evaluateIncidentsStep(params: {
         const overloadPsuMult = room.powerOverloadActive
           ? POWER_CONFIG.overloadPsuFailureMultiplier
           : 1.0;
+        const ecoActive = isServerInEcoMode(unit, room.ecoModeActive, racks);
+        const ocRiskMult = getOverclockProfile(
+          getEffectiveOverclockTier(unit, ecoActive),
+        ).incidentRiskMultiplier;
         const prob = Math.min(
           1,
           def.trigger.baseProbPerTick *
@@ -360,7 +373,8 @@ export function evaluateIncidentsStep(params: {
             wearMultiplier *
             upsMultiplier *
             modifiers.psuFailureMultiplier *
-            overloadPsuMult,
+            overloadPsuMult *
+            ocRiskMult,
         );
         if (rng() < prob) {
           activeIncidents.push({
@@ -463,6 +477,7 @@ export function evaluateIncidentsStep(params: {
         (unit.category === 'compute' ||
           unit.category === 'network' ||
           unit.category === 'power') &&
+        unit.isPoweredOn &&
         isHardwareOperational(unit.status),
     );
     const onlineCompute = onlineEquipment.filter(
@@ -581,6 +596,7 @@ export function evaluateIncidentsStep(params: {
       for (const unit of hardware) {
         if (
           unit.category !== 'compute' ||
+          !unit.isPoweredOn ||
           !isHardwareOperational(unit.status) ||
           unit.uptimeTicks < minUptime ||
           hasIncidentOnTarget('inc_memory_leak_hang', unit.id) ||
@@ -589,11 +605,17 @@ export function evaluateIncidentsStep(params: {
           continue;
         }
 
+        const ecoActive = isServerInEcoMode(unit, room.ecoModeActive, racks);
+        const ocRiskMult = getOverclockProfile(
+          getEffectiveOverclockTier(unit, ecoActive),
+        ).incidentRiskMultiplier;
+        const oomProb = Math.min(1, def.trigger.baseProbPerTick * ocRiskMult);
+
         let triggered = false;
         if (unit.ramUsedRatio >= guaranteedThreshold) {
           triggered = true;
         } else if (unit.ramUsedRatio >= swapThreshold) {
-          triggered = rng() < def.trigger.baseProbPerTick;
+          triggered = rng() < oomProb;
         }
 
         if (triggered) {

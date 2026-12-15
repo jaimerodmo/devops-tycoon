@@ -19,6 +19,7 @@ import type {
   HardwareId,
   IncidentId,
   IncidentRootCause,
+  OverclockTier,
   RackCabinetId,
   SlaTierId,
   TechId,
@@ -169,6 +170,8 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'CANCEL_DELIVERY',
   'SELL_HARDWARE',
   'TOGGLE_HARDWARE_POWER',
+  'TOGGLE_SERVER_POWER',
+  'SET_SERVER_OVERCLOCK',
   'TOGGLE_AC_TURBO',
   'UPGRADE_COOLING_UNIT',
   'TOGGLE_ECO_MODE',
@@ -397,6 +400,21 @@ function deserializeHardware(
       ? readClampedNumber(entry.filterHealth, 100, 0, 100)
       : 0;
     const turboMode = isCooling ? readBoolean(entry.turboMode, false) : false;
+    const isPoweredOn = readBoolean(
+      entry.isPoweredOn,
+      status !== 'OFFLINE_MANUAL',
+    );
+    const overclockTier: OverclockTier =
+      isCompute &&
+      (entry.overclockTier === 0 ||
+        entry.overclockTier === 1 ||
+        entry.overclockTier === 2)
+        ? entry.overclockTier
+        : 0;
+    const powerToggleCooldownRemaining = readNonNegInt(
+      entry.powerToggleCooldownRemaining,
+      0,
+    );
 
     sanitized.push({
       id: readString(entry.id, `hw_${i + 1}`),
@@ -439,6 +457,9 @@ function deserializeHardware(
       batteryChargeRatio,
       filterHealth,
       turboMode,
+      isPoweredOn,
+      overclockTier,
+      powerToggleCooldownRemaining,
     });
   }
 
@@ -766,6 +787,14 @@ function deserializeRoom(
     ),
     gridTierId,
     contractedGridWatts,
+    installedMaxWatts: readNonNegNumber(
+      src.installedMaxWatts,
+      computedUsage.installedMaxWatts,
+    ),
+    overprovisionRatio: readNonNegNumber(
+      src.overprovisionRatio,
+      computedUsage.overprovisionRatio,
+    ),
     gridFixedCostPerTick,
     pue,
     itAndCoolingWatts,

@@ -13,6 +13,7 @@ import type {
 } from '../data/index.ts';
 import {
   appendLog,
+  computeInstalledMaxWatts,
   getHardwarePowerWatts,
   isHardwareOperational,
 } from './modifiers.ts';
@@ -187,6 +188,7 @@ function tripServersToPowerOutage(
       return unit;
     }
     if (
+      !unit.isPoweredOn ||
       unit.status === 'AWAITING_INSTALL' ||
       unit.status === 'INSTALLING' ||
       unit.status === 'OFFLINE_MANUAL' ||
@@ -251,6 +253,14 @@ export function simulatePowerStep(params: {
   );
   const gridFixedCostPerTick = gridTier.gridFixedCostPerTick;
   const pue = computeThermalPue(room.temperatureC);
+  const { installedMaxWatts, overprovisionRatio } = computeInstalledMaxWatts({
+    hardware,
+    racks,
+    modifiers,
+    roomEcoModeActive: room.ecoModeActive,
+    pue,
+    contractedGridWatts,
+  });
 
   // Pending rack/power telemetry
   let usedRackUnits = 0;
@@ -345,6 +355,8 @@ export function simulatePowerStep(params: {
         pendingRackUnits,
         maxPowerWatts: contractedGridWatts,
         contractedGridWatts,
+        installedMaxWatts,
+        overprovisionRatio,
         gridTierId: gridTier.id,
         gridFixedCostPerTick,
         pue,
@@ -632,6 +644,8 @@ export function simulatePowerStep(params: {
       pendingRackUnits,
       maxPowerWatts: contractedGridWatts,
       contractedGridWatts,
+      installedMaxWatts,
+      overprovisionRatio,
       gridTierId: gridTier.id,
       gridFixedCostPerTick,
       pue,

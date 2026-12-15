@@ -6,6 +6,7 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  OVERCLOCK_TIERS_BY_TIER,
   POWER_CONFIG,
   RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
@@ -17,6 +18,7 @@ import type {
   BurnoutBand,
   GridTierId,
   HardwareId,
+  OverclockTier,
   RackCabinetId,
   SlaBand,
   TechId,
@@ -293,8 +295,35 @@ export function isHardwareOperational(status: HardwareStatus): boolean {
 }
 
 /**
+ * Resolves the overclocking tier profile from src/data with safe fallback to Tier 0 (Stock).
+ */
+export function getOverclockProfile(tier: OverclockTier) {
+  return OVERCLOCK_TIERS_BY_TIER[tier] ?? OVERCLOCK_TIERS_BY_TIER[0];
+}
+
+/**
+ * Resolves the physically active overclocking tier for a compute server.
+ * Overclocking is suspended (Tier 0) when powered off or when Eco Mode is active.
+ */
+export function getEffectiveOverclockTier(
+  instance: Pick<HardwareInstance, 'category' | 'isPoweredOn' | 'status' | 'overclockTier'>,
+  ecoModeActive: boolean,
+): OverclockTier {
+  if (
+    instance.category !== 'compute' ||
+    !instance.isPoweredOn ||
+    instance.status === 'OFFLINE_MANUAL' ||
+    ecoModeActive
+  ) {
+    return 0;
+  }
+  return instance.overclockTier;
+}
+
+/**
  * Calculates live electrical power draw (watts) for a hardware instance.
- * Compute servers scale dynamically between idlePowerDrawWatts (0% CPU) and powerDrawWatts (100% CPU).
+ * Compute servers consume 0W when powered off, and when ON scale linearly from
+ * 25% of their effective max watts (idle) up to 100% at full load (assignedRps / effectiveMaxRps).
  */
 export function getHardwarePowerWatts(
   instance: HardwareInstance,
@@ -303,6 +332,7 @@ export function getHardwarePowerWatts(
   ecoModeActive = false,
 ): number {
   if (
+    !instance.isPoweredOn ||
     instance.status === 'AWAITING_INSTALL' ||
     instance.status === 'INSTALLING' ||
     instance.status === 'OFFLINE_MANUAL' ||
@@ -322,10 +352,8 @@ export function getHardwarePowerWatts(
         (instance.turboMode ? THERMAL_CONFIG.acTurboPowerMultiplier : 1.0)
       : 1.0;
 
-  let hasUnitIncident = false;
   for (const incident of activeIncidents) {
     if (incident.targetHardwareId === instance.id) {
-      hasUnitIncident = true;
       const def = INCIDENTS_BY_ID[incident.incidentId];
       powerMultiplier *= def.effects.powerDrawMultiplier;
     }
@@ -336,12 +364,15 @@ export function getHardwarePowerWatts(
       ? POWER_CONFIG.ecoModePowerMultiplier
       : 1.0;
 
-  if (spec.category === 'compute' && !hasUnitIncident) {
+  if (spec.category === 'compute') {
+    const effectiveOcTier = getEffectiveOverclockTier(instance, ecoModeActive);
+    const ocPowerMultiplier =
+      getOverclockProfile(effectiveOcTier).powerMultiplier;
+    const effectiveMaxWatts =
+      spec.powerDrawWatts * ocPowerMultiplier * powerMultiplier * ecoMultiplier;
+    const idleWatts = effectiveMaxWatts * POWER_CONFIG.serverIdlePowerRatio;
     const clampedLoad = Math.max(0, Math.min(1, instance.cpuLoadRatio));
-    const dynamicWatts =
-      spec.idlePowerDrawWatts +
-      (spec.powerDrawWatts - spec.idlePowerDrawWatts) * clampedLoad;
-    return dynamicWatts * powerMultiplier * ecoMultiplier;
+    return idleWatts + (effectiveMaxWatts - idleWatts) * clampedLoad;
   }
 
   return spec.powerDrawWatts * powerMultiplier * ecoMultiplier;
@@ -533,8 +564,71 @@ function computePueFactor(temperatureC: number): number {
 }
 
 /**
+ * Computes total installed maximum facility Watts (including thermal PUE, active OC tiers,
+ * Eco Mode caps, A/C Turbo/tech modifiers, and rack cabinets) and overprovisionRatio vs contractedGridWatts.
+ */
+export function computeInstalledMaxWatts(params: {
+  readonly hardware: readonly HardwareInstance[];
+  readonly racks: readonly RackCabinetInstance[];
+  readonly modifiers: DerivedModifiers;
+  readonly roomEcoModeActive: boolean;
+  readonly pue: number;
+  readonly contractedGridWatts: number;
+}): {
+  readonly installedMaxWatts: number;
+  readonly overprovisionRatio: number;
+} {
+  const {
+    hardware,
+    racks,
+    modifiers,
+    roomEcoModeActive,
+    pue,
+    contractedGridWatts,
+  } = params;
+
+  let installedItAndCoolingMaxWatts = 0;
+  for (const rack of racks) {
+    installedItAndCoolingMaxWatts +=
+      RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts;
+  }
+
+  for (const unit of hardware) {
+    if (!isHardwareInstalled(unit.status)) {
+      continue;
+    }
+    const item = HARDWARE_BY_ID[unit.hardwareId];
+    if (item.category === 'compute') {
+      const hostRack =
+        unit.rackId !== null ? racks.find((r) => r.id === unit.rackId) : undefined;
+      const ecoActive = roomEcoModeActive || (hostRack?.ecoModeActive ?? false);
+      const ecoMult = ecoActive ? POWER_CONFIG.ecoModePowerMultiplier : 1.0;
+      const effectiveOcTier: OverclockTier = ecoActive ? 0 : unit.overclockTier;
+      const ocMult = getOverclockProfile(effectiveOcTier).powerMultiplier;
+      installedItAndCoolingMaxWatts += item.powerDrawWatts * ocMult * ecoMult;
+    } else if (item.category === 'cooling') {
+      const coolingMult =
+        modifiers.coolingPowerDrawMultiplier *
+        (unit.turboMode ? THERMAL_CONFIG.acTurboPowerMultiplier : 1.0);
+      installedItAndCoolingMaxWatts += item.powerDrawWatts * coolingMult;
+    } else {
+      installedItAndCoolingMaxWatts += item.powerDrawWatts;
+    }
+  }
+
+  const installedMaxWatts = installedItAndCoolingMaxWatts * pue;
+  const overprovisionRatio =
+    contractedGridWatts > 0 ? installedMaxWatts / contractedGridWatts : 0;
+
+  return {
+    installedMaxWatts,
+    overprovisionRatio,
+  };
+}
+
+/**
  * Computes room rack unit usage, active/pending electrical load (with thermal PUE & Eco Mode),
- * UPS battery totals, contracted grid limit, and live energy cost per tick.
+ * installedMaxWatts/overprovisionRatio, UPS battery totals, contracted grid limit, and live energy cost per tick.
  * Floor/wall/power_zone hardware (Perimeter Firewall, Wall A/C, Floor UPS) consumes 0U.
  */
 export function computeRoomResourceUsage(
@@ -552,6 +646,8 @@ export function computeRoomResourceUsage(
   readonly itAndCoolingWatts: number;
   readonly currentPowerWatts: number;
   readonly ratedPowerWatts: number;
+  readonly installedMaxWatts: number;
+  readonly overprovisionRatio: number;
   readonly pendingPowerWatts: number;
   readonly contractedGridWatts: number;
   readonly gridFixedCostPerTick: number;
@@ -618,9 +714,13 @@ export function computeRoomResourceUsage(
         item.category === 'cooling'
           ? modifiers.coolingPowerDrawMultiplier *
             (unit.turboMode ? THERMAL_CONFIG.acTurboPowerMultiplier : 1.0)
-          : 1.0;
+          : item.category === 'compute'
+            ? getOverclockProfile(getEffectiveOverclockTier(unit, ecoActive))
+                .powerMultiplier
+            : 1.0;
       const ratedEcoMult = ecoActive ? POWER_CONFIG.ecoModePowerMultiplier : 1.0;
       if (
+        unit.isPoweredOn &&
         unit.status !== 'AWAITING_INSTALL' &&
         unit.status !== 'OFFLINE_MANUAL' &&
         unit.status !== 'POWER_OUTAGE'
@@ -649,6 +749,14 @@ export function computeRoomResourceUsage(
   }
 
   const currentPowerWatts = isBreakerTripped ? 0 : itAndCoolingWatts * pue;
+  const { installedMaxWatts, overprovisionRatio } = computeInstalledMaxWatts({
+    hardware,
+    racks,
+    modifiers,
+    roomEcoModeActive,
+    pue,
+    contractedGridWatts,
+  });
 
   let pendingRackUnits = 0;
   let pendingPowerWatts = 0;
@@ -703,6 +811,8 @@ export function computeRoomResourceUsage(
     itAndCoolingWatts: isBreakerTripped ? 0 : itAndCoolingWatts,
     currentPowerWatts,
     ratedPowerWatts,
+    installedMaxWatts,
+    overprovisionRatio,
     pendingPowerWatts,
     contractedGridWatts,
     gridFixedCostPerTick,
@@ -796,6 +906,9 @@ export function createHardwareInstance(
     batteryChargeRatio,
     filterHealth,
     turboMode: false,
+    isPoweredOn: status !== 'OFFLINE_MANUAL',
+    overclockTier: 0,
+    powerToggleCooldownRemaining: 0,
   };
 }
 
@@ -885,6 +998,10 @@ export function deriveHardwareStatus(
     instance.status === 'REBOOTING'
   ) {
     return instance.status;
+  }
+
+  if (!instance.isPoweredOn) {
+    return 'OFFLINE_MANUAL';
   }
 
   const unitIncidents = activeIncidents.filter(
