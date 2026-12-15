@@ -18,6 +18,7 @@ interface PixiCanvasProps {
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onSmartMaintain: (target: SmartTapTarget) => void;
   readonly onStartInstallDelivery?: (deliveryId: string) => void;
+  readonly onOpenPowerPanel?: () => void;
 }
 
 interface RendererFailure {
@@ -38,6 +39,7 @@ export function PixiCanvas({
   onSelectRack,
   onSmartMaintain,
   onStartInstallDelivery,
+  onOpenPowerPanel,
 }: PixiCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ServerRoomScene | null>(null);
@@ -53,6 +55,7 @@ export function PixiCanvas({
   const onStartInstallDeliveryRef = useRef<((deliveryId: string) => void) | undefined>(
     onStartInstallDelivery,
   );
+  const onOpenPowerPanelRef = useRef<(() => void) | undefined>(onOpenPowerPanel);
 
   const [initError, setInitError] = useState<RendererFailure | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -68,6 +71,7 @@ export function PixiCanvas({
     onSelectRackRef.current = onSelectRack;
     onSmartMaintainRef.current = onSmartMaintain;
     onStartInstallDeliveryRef.current = onStartInstallDelivery;
+    onOpenPowerPanelRef.current = onOpenPowerPanel;
   }, [
     gameState,
     selectedHardwareId,
@@ -78,6 +82,7 @@ export function PixiCanvas({
     onSelectRack,
     onSmartMaintain,
     onStartInstallDelivery,
+    onOpenPowerPanel,
   ]);
 
   useEffect(() => {
@@ -178,6 +183,9 @@ export function PixiCanvas({
           },
           (deliveryId) => {
             onStartInstallDeliveryRef.current?.(deliveryId);
+          },
+          () => {
+            onOpenPowerPanelRef.current?.();
           },
         );
         sceneRef.current = scene;

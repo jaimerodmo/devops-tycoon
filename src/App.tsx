@@ -211,6 +211,7 @@ export function App({
     () => gameState.racks[0]?.id ?? null,
   );
   const [nodeInspectNonce, setNodeInspectNonce] = useState(0);
+  const [powerPanelNonce, setPowerPanelNonce] = useState(0);
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
 
   const applyHydratedState = useCallback((next: GameState) => {
@@ -505,6 +506,11 @@ export function App({
     }
   }, []);
 
+  const handleOpenPowerPanel = useCallback(() => {
+    setFocusTarget(null);
+    setPowerPanelNonce((prev) => prev + 1);
+  }, []);
+
   const handleHudSelectHardware = useCallback((hardwareId: string | null) => {
     setSelectedHardwareId(hardwareId);
     if (hardwareId !== null) {
@@ -699,12 +705,14 @@ export function App({
         onSelectRack={handleCanvasSelectRack}
         onSmartMaintain={handleSmartMaintain}
         onStartInstallDelivery={handleStartInstallDelivery}
+        onOpenPowerPanel={handleOpenPowerPanel}
       />
       <HudOverlay
         gameState={gameState}
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
         nodeInspectNonce={nodeInspectNonce}
+        powerPanelNonce={powerPanelNonce}
         authUser={authUser}
         syncStatus={syncStatus}
         lastCloudSaveAt={lastCloudSaveAt}

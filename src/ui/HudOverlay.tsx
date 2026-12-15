@@ -37,6 +37,7 @@ interface HudOverlayProps {
   readonly selectedHardwareId: string | null;
   readonly selectedRackId: string | null;
   readonly nodeInspectNonce?: number;
+  readonly powerPanelNonce?: number;
   readonly authUser: AuthUserSummary | null;
   readonly syncStatus: CloudSyncStatus;
   readonly lastCloudSaveAt: string | null;
@@ -63,6 +64,7 @@ export function HudOverlay({
   selectedHardwareId,
   selectedRackId,
   nodeInspectNonce = 0,
+  powerPanelNonce = 0,
   authUser,
   syncStatus,
   lastCloudSaveAt,
@@ -93,6 +95,13 @@ export function HudOverlay({
       setOpenTab('node');
     }
   }, [debugSession, nodeInspectNonce, selectedRackId, selectedHardwareId]);
+
+  // Open the Power & Electrical Panel Bottom Sheet when the user taps the wall electrical cabinet
+  useEffect(() => {
+    if (debugSession === null && powerPanelNonce > 0) {
+      setOpenTab('power');
+    }
+  }, [debugSession, powerPanelNonce]);
 
   const selectedUnit =
     gameState.hardware.find((h) => h.id === selectedHardwareId) ??
