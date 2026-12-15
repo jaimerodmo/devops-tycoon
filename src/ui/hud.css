@@ -149,6 +149,18 @@
   font-size: 13px;
 }
 
+.hud-alert-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.hud-alert-action {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .hud-bottom-stack {
   pointer-events: none;
   display: flex;

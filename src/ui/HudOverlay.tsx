@@ -5,7 +5,6 @@ import {
   ERA1_RACK_CABINETS,
   ERA1_TECH_TREE,
   HARDWARE_BY_ID,
-  INCIDENTS_BY_ID,
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
   SIMULATION_CONFIG,
@@ -15,8 +14,13 @@ import {
 import type {
   GameAction,
   GameState,
+  HardwareInstance,
   SimulationSpeed,
 } from '../engine/index.ts';
+import {
+  DebugTerminalModal,
+  isServerHostDown,
+} from './DebugTerminalModal.tsx';
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
 import { PowerPanelSheet } from './PowerPanelSheet.tsx';
 import { getTariffUiMeta } from './tariffMeta.ts';
@@ -73,13 +77,22 @@ export function HudOverlay({
   const [openTab, setOpenTab] = useState<DrawerTab>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [tempBreakdownOpen, setTempBreakdownOpen] = useState(false);
+  const [debugSession, setDebugSession] = useState<{
+    readonly incidentId: string;
+    readonly hardwareId: string;
+    readonly hostname: string;
+  } | null>(null);
 
   // Automatically open the interactive front view when the user taps any rack or floor/wall equipment on the canvas
   useEffect(() => {
-    if (nodeInspectNonce > 0 && (selectedRackId !== null || selectedHardwareId !== null)) {
+    if (
+      debugSession === null &&
+      nodeInspectNonce > 0 &&
+      (selectedRackId !== null || selectedHardwareId !== null)
+    ) {
       setOpenTab('node');
     }
-  }, [nodeInspectNonce, selectedRackId, selectedHardwareId]);
+  }, [debugSession, nodeInspectNonce, selectedRackId, selectedHardwareId]);
 
   const selectedUnit =
     gameState.hardware.find((h) => h.id === selectedHardwareId) ??
@@ -100,34 +113,92 @@ export function HudOverlay({
   const selectedRack =
     selectedRackIndex >= 0 ? gameState.racks[selectedRackIndex] : null;
 
-  // Keep canvas smooth camera zoom synchronized with whichever front-view panel is open (5U rack or floor/wall unit)
+  // Keep canvas smooth camera zoom synchronized with Debug Terminal (DevOps Desk) or open front-view panel
   const activeFocusKind: CameraFocusTarget['kind'] | null =
-    openTab !== 'node'
-      ? null
-      : selectedRack !== null
-        ? 'rack'
-        : selectedUnit !== null
-          ? 'hardware'
-          : null;
+    debugSession !== null
+      ? 'desk'
+      : openTab !== 'node'
+        ? null
+        : selectedRack !== null
+          ? 'rack'
+          : selectedUnit !== null
+            ? 'hardware'
+            : null;
   const activeFocusId: string | null =
-    activeFocusKind === 'rack'
-      ? (selectedRack?.id ?? null)
-      : activeFocusKind === 'hardware'
-        ? (selectedUnit?.id ?? null)
-        : null;
+    activeFocusKind === 'desk'
+      ? 'devops_desk'
+      : activeFocusKind === 'rack'
+        ? (selectedRack?.id ?? null)
+        : activeFocusKind === 'hardware'
+          ? (selectedUnit?.id ?? null)
+          : null;
 
   useEffect(() => {
-    onFocusChange?.(
-      activeFocusKind !== null && activeFocusId !== null
-        ? { kind: activeFocusKind, id: activeFocusId }
-        : null,
-    );
+    if (activeFocusKind === 'desk') {
+      onFocusChange?.({ kind: 'desk', id: 'devops_desk' });
+    } else if (activeFocusKind === 'rack' && activeFocusId !== null) {
+      onFocusChange?.({ kind: 'rack', id: activeFocusId });
+    } else if (activeFocusKind === 'hardware' && activeFocusId !== null) {
+      onFocusChange?.({ kind: 'hardware', id: activeFocusId });
+    } else {
+      onFocusChange?.(null);
+    }
   }, [activeFocusKind, activeFocusId, onFocusChange]);
 
   const activeIncident = gameState.activeIncidents[0] ?? null;
-  const activeIncidentDef = activeIncident
-    ? INCIDENTS_BY_ID[activeIncident.incidentId]
-    : null;
+  const activeIncidentTarget =
+    activeIncident === null
+      ? null
+      : activeIncident.targetHardwareId !== null
+        ? (gameState.hardware.find(
+            (h) => h.id === activeIncident.targetHardwareId,
+          ) ?? null)
+        : activeIncident.rootCause !== null
+          ? (gameState.hardware.find((h) => h.category === 'compute') ?? null)
+          : null;
+  const activeIncidentHostDown =
+    activeIncident !== null &&
+    isServerHostDown(activeIncident, activeIncidentTarget);
+  const blindAlertLabel =
+    activeIncident === null
+      ? ''
+      : activeIncident.rootCause !== null
+        ? activeIncidentHostDown
+          ? activeIncidentTarget
+            ? `🔴 ${activeIncidentTarget.hostname} no responde`
+            : '🔴 Host inaccesible (0 RPS)'
+          : activeIncidentTarget
+            ? `⚠️ Caída de RPS en ${activeIncidentTarget.hostname}`
+            : `⚠️ ${activeIncident.symptomText}`
+        : activeIncidentTarget
+          ? `⚠️ ${activeIncident.symptomText} en ${activeIncidentTarget.hostname}`
+          : `⚠️ ${activeIncident.symptomText}`;
+
+  const handleGoToIncidentNode = (unit: HardwareInstance): void => {
+    setDebugSession(null);
+    setTempBreakdownOpen(false);
+    if (unit.rackId !== null) {
+      onSelectRack(unit.rackId);
+    } else {
+      onSelectHardware(unit.id);
+    }
+    setOpenTab('node');
+  };
+
+  const handleOpenDebug = (incidentId: string, unit: HardwareInstance): void => {
+    setTempBreakdownOpen(false);
+    setOpenTab(null);
+    setDebugSession({
+      incidentId,
+      hardwareId: unit.id,
+      hostname: unit.hostname,
+    });
+  };
+
+  const handleCloseDebug = (): void => {
+    setDebugSession(null);
+    setOpenTab(null);
+  };
 
   const slaPct = gameState.sla.rollingSla * 100;
   const slaClass =
@@ -649,25 +720,36 @@ export function HudOverlay({
               ⚡ Rearmar Cuadro
             </button>
           </div>
-        ) : activeIncident && activeIncidentDef ? (
+        ) : activeIncident ? (
           <div className="hud-alert-banner" role="alert">
-            <span>
-              <strong>⚠ {activeIncidentDef.name}</strong> (
-              {gameState.activeIncidents.length} activo
-              {gameState.activeIncidents.length > 1 ? 's' : ''})
+            <span className="hud-alert-text">
+              <strong>{blindAlertLabel}</strong>
+              {gameState.activeIncidents.length > 1
+                ? ` (+${gameState.activeIncidents.length - 1})`
+                : ''}
             </span>
-            <button
-              type="button"
-              className="hud-btn hud-btn-danger"
-              onClick={() =>
-                onDispatch({
-                  type: 'RESOLVE_INCIDENT',
-                  incidentInstanceId: activeIncident.id,
-                })
-              }
-            >
-              Resolver
-            </button>
+            {activeIncidentTarget !== null ? (
+              <button
+                type="button"
+                className="hud-btn hud-btn-danger hud-alert-action"
+                onClick={() => handleGoToIncidentNode(activeIncidentTarget)}
+              >
+                Ir al nodo
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="hud-btn hud-btn-danger hud-alert-action"
+                onClick={() =>
+                  onDispatch({
+                    type: 'RESOLVE_INCIDENT',
+                    incidentInstanceId: activeIncident.id,
+                  })
+                }
+              >
+                Resolver
+              </button>
+            )}
           </div>
         ) : null}
 
@@ -700,18 +782,30 @@ export function HudOverlay({
       </div>
 
       <div className="hud-bottom-stack">
-        {gameState.engineer.activeTask ? (
+        {debugSession === null && gameState.engineer.activeTask ? (
           <div className="hud-feedback-toast" role="status">
             Tarea: {gameState.engineer.activeTask.label} (
             {gameState.engineer.activeTask.remainingTicks}t)
           </div>
-        ) : gameState.lastActionResult && !gameState.lastActionResult.accepted ? (
+        ) : debugSession === null &&
+          gameState.lastActionResult &&
+          !gameState.lastActionResult.accepted ? (
           <div className="hud-feedback-toast" role="status">
             {gameState.lastActionResult.reason ?? 'Acción no disponible'}
           </div>
         ) : null}
 
-        {openTab === 'power' ? (
+        {debugSession !== null ? (
+          <DebugTerminalModal
+            key={debugSession.incidentId}
+            gameState={gameState}
+            incidentId={debugSession.incidentId}
+            hardwareId={debugSession.hardwareId}
+            fallbackHostname={debugSession.hostname}
+            onDispatch={onDispatch}
+            onClose={handleCloseDebug}
+          />
+        ) : openTab === 'power' ? (
           <PowerPanelSheet
             gameState={gameState}
             onClose={() => setOpenTab(null)}
@@ -726,6 +820,7 @@ export function HudOverlay({
             onSelectRack={(rackId) => onSelectRack(rackId)}
             onClose={() => setOpenTab(null)}
             onOpenTech={() => setOpenTab('tech')}
+            onOpenDebug={handleOpenDebug}
             onDispatch={onDispatch}
           />
         ) : openTab === 'node' && selectedUnit !== null ? (
@@ -734,6 +829,7 @@ export function HudOverlay({
             unit={selectedUnit}
             onSelectHardware={(id) => onSelectHardware(id)}
             onClose={() => setOpenTab(null)}
+            onOpenDebug={handleOpenDebug}
             onDispatch={onDispatch}
           />
         ) : openTab !== null && openTab !== 'node' ? (
@@ -1555,48 +1651,50 @@ export function HudOverlay({
           </section>
         ) : null}
 
-        <nav className="hud-dock" aria-label="Acciones rápidas">
-          <button
-            type="button"
-            className={`hud-btn hud-dock-btn ${openTab === 'node' ? 'hud-btn-active' : ''}`}
-            onClick={() => toggleTab('node')}
-          >
-            Nodo
-          </button>
-          <button
-            type="button"
-            className={`hud-btn hud-dock-btn ${openTab === 'shop' ? 'hud-btn-active' : ''}`}
-            onClick={() => toggleTab('shop')}
-          >
-            Tienda
-          </button>
-          <button
-            type="button"
-            className={`hud-btn hud-dock-btn ${openTab === 'tech' ? 'hud-btn-active' : ''}`}
-            onClick={() => toggleTab('tech')}
-          >
-            {gameState.research.activeResearch
-              ? `I+D (${gameState.research.activeResearch.remainingTicks}t)`
-              : 'I+D'}
-          </button>
-          <button
-            type="button"
-            className={`hud-btn hud-dock-btn ${openTab === 'logs' ? 'hud-btn-active' : ''}`}
-            onClick={() => toggleTab('logs')}
-          >
-            Logs ({gameState.logs.length})
-          </button>
-          <button
-            type="button"
-            className="hud-btn hud-dock-btn"
-            disabled={gameState.engineer.microBreakCooldownRemaining > 0}
-            onClick={() => onDispatch({ type: 'TAKE_MICRO_BREAK' })}
-          >
-            {gameState.engineer.microBreakCooldownRemaining > 0
-              ? `Café (${gameState.engineer.microBreakCooldownRemaining}t)`
-              : 'Café'}
-          </button>
-        </nav>
+        {debugSession === null ? (
+          <nav className="hud-dock" aria-label="Acciones rápidas">
+            <button
+              type="button"
+              className={`hud-btn hud-dock-btn ${openTab === 'node' ? 'hud-btn-active' : ''}`}
+              onClick={() => toggleTab('node')}
+            >
+              Nodo
+            </button>
+            <button
+              type="button"
+              className={`hud-btn hud-dock-btn ${openTab === 'shop' ? 'hud-btn-active' : ''}`}
+              onClick={() => toggleTab('shop')}
+            >
+              Tienda
+            </button>
+            <button
+              type="button"
+              className={`hud-btn hud-dock-btn ${openTab === 'tech' ? 'hud-btn-active' : ''}`}
+              onClick={() => toggleTab('tech')}
+            >
+              {gameState.research.activeResearch
+                ? `I+D (${gameState.research.activeResearch.remainingTicks}t)`
+                : 'I+D'}
+            </button>
+            <button
+              type="button"
+              className={`hud-btn hud-dock-btn ${openTab === 'logs' ? 'hud-btn-active' : ''}`}
+              onClick={() => toggleTab('logs')}
+            >
+              Logs ({gameState.logs.length})
+            </button>
+            <button
+              type="button"
+              className="hud-btn hud-dock-btn"
+              disabled={gameState.engineer.microBreakCooldownRemaining > 0}
+              onClick={() => onDispatch({ type: 'TAKE_MICRO_BREAK' })}
+            >
+              {gameState.engineer.microBreakCooldownRemaining > 0
+                ? `Café (${gameState.engineer.microBreakCooldownRemaining}t)`
+                : 'Café'}
+            </button>
+          </nav>
+        ) : null}
       </div>
 
       <ProfileSheet
@@ -1608,7 +1706,10 @@ export function HudOverlay({
         onClose={() => setProfileOpen(false)}
         onSignOut={onSignOut}
         onManualSave={onManualSave}
-        onReset={onReset}
+        onReset={() => {
+          setDebugSession(null);
+          onReset();
+        }}
       />
     </div>
   );

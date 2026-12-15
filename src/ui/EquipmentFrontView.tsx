@@ -7,11 +7,16 @@ import {
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type {
+  ActiveIncident,
   GameAction,
   GameState,
   HardwareInstance,
 } from '../engine/index.ts';
-import { estimateUnitDisplayWatts } from './RackFrontView.tsx';
+import { isServerHostDown } from './DebugTerminalModal.tsx';
+import {
+  estimateUnitDisplayWatts,
+  findServerDiagnosticIncident,
+} from './RackFrontView.tsx';
 import './equipmentFrontView.css';
 
 interface EquipmentFrontViewProps {
@@ -19,6 +24,7 @@ interface EquipmentFrontViewProps {
   readonly unit: HardwareInstance;
   readonly onSelectHardware: (id: string) => void;
   readonly onClose: () => void;
+  readonly onOpenDebug?: (incidentId: string, unit: HardwareInstance) => void;
   readonly onDispatch: (action: GameAction) => void;
 }
 
@@ -36,6 +42,8 @@ function getLedState(
   if (
     hasIncident ||
     unit.status === 'OFFLINE_BROKEN' ||
+    unit.status === 'OFFLINE_FAULT' ||
+    unit.status === 'POWER_OUTAGE' ||
     unit.status === 'THERMAL_SHUTDOWN' ||
     unit.status === 'DISK_FULL' ||
     unit.status === 'NETWORK_ISOLATED'
@@ -56,10 +64,18 @@ function getLedState(
 function getShortStatusTag(
   unit: HardwareInstance,
   hasIncident: boolean,
+  diagnosticIncident: ActiveIncident | null = null,
 ): string | null {
   if (unit.status === 'AWAITING_INSTALL') return 'SIN INSTALAR';
   if (unit.status === 'INSTALLING') return 'INSTALANDO';
   if (unit.status === 'REBOOTING') return `REBOOT ${unit.rebootRemainingTicks}t`;
+  if (diagnosticIncident !== null) {
+    return isServerHostDown(diagnosticIncident, unit)
+      ? 'SIN RESP.'
+      : 'DEGRADADO';
+  }
+  if (unit.status === 'OFFLINE_FAULT') return 'SIN RESP.';
+  if (unit.status === 'POWER_OUTAGE') return 'APAGÓN';
   if (unit.status === 'DISK_FULL') return 'DISCO 100%';
   if (unit.status === 'HUNG') return 'COLGADO';
   if (unit.status === 'OFFLINE_BROKEN') return 'AVERÍA';
@@ -123,6 +139,7 @@ export function EquipmentFrontView({
   unit,
   onSelectHardware,
   onClose,
+  onOpenDebug,
   onDispatch,
 }: EquipmentFrontViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -143,17 +160,28 @@ export function EquipmentFrontView({
     spec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
   );
 
-  const hasRelevantIncident = gameState.activeIncidents.some(
-    (inc) =>
-      inc.targetHardwareId === unit.id ||
-      (unit.category === 'cooling' && inc.incidentId === 'inc_overheating') ||
-      (unit.category === 'network' &&
-        gameState.traffic.rateLimitRemainingTicks === 0 &&
-        inc.incidentId === 'inc_traffic_spike'),
-  );
+  const diagnosticIncident = findServerDiagnosticIncident(gameState, unit);
+  const hasRelevantIncident =
+    diagnosticIncident !== null ||
+    gameState.activeIncidents.some(
+      (inc) =>
+        inc.targetHardwareId === unit.id ||
+        (unit.category === 'cooling' && inc.incidentId === 'inc_overheating') ||
+        (unit.category === 'network' &&
+          gameState.traffic.rateLimitRemainingTicks === 0 &&
+          inc.incidentId === 'inc_traffic_spike'),
+    );
   const ledState = getLedState(unit, hasRelevantIncident);
-  const statusTag = getShortStatusTag(unit, hasRelevantIncident);
-  const isRunning = ledState !== 'off' && unit.status !== 'OFFLINE_BROKEN';
+  const statusTag = getShortStatusTag(
+    unit,
+    hasRelevantIncident,
+    diagnosticIncident,
+  );
+  const isRunning =
+    ledState !== 'off' &&
+    unit.status !== 'OFFLINE_BROKEN' &&
+    unit.status !== 'OFFLINE_FAULT' &&
+    unit.status !== 'POWER_OUTAGE';
 
   const isBusy =
     gameState.engineer.activeTask?.targetHardwareId === unit.id ||
@@ -201,6 +229,20 @@ export function EquipmentFrontView({
 
   const renderActionDock = (maintainLabel: string) => (
     <div className="efv-action-dock">
+      {diagnosticIncident !== null && onOpenDebug ? (
+        <button
+          type="button"
+          className="efv-action-btn efv-btn-debug"
+          aria-label={`Abrir terminal de diagnóstico en ${unit.hostname}`}
+          onClick={() => {
+            setConfirmDeleteId(null);
+            onOpenDebug(diagnosticIncident.id, unit);
+          }}
+        >
+          <span>&gt;_ Debug</span>
+        </button>
+      ) : null}
+
       {unit.status === 'AWAITING_INSTALL' ? (
         <button
           type="button"

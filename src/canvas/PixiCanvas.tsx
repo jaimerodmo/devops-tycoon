@@ -13,6 +13,7 @@ interface PixiCanvasProps {
   readonly selectedHardwareId: string | null;
   readonly selectedRackId: string | null;
   readonly focusTarget?: CameraFocusTarget | null;
+  readonly isDebugging?: boolean;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onSmartMaintain: (target: SmartTapTarget) => void;
@@ -32,6 +33,7 @@ export function PixiCanvas({
   selectedHardwareId,
   selectedRackId,
   focusTarget = null,
+  isDebugging = false,
   onSelectHardware,
   onSelectRack,
   onSmartMaintain,
@@ -43,6 +45,7 @@ export function PixiCanvas({
   const latestSelectedRef = useRef<string | null>(selectedHardwareId);
   const latestSelectedRackRef = useRef<string | null>(selectedRackId);
   const latestFocusTargetRef = useRef<CameraFocusTarget | null>(focusTarget);
+  const latestIsDebuggingRef = useRef<boolean>(isDebugging);
   const onSelectRef = useRef<(id: string | null) => void>(onSelectHardware);
   const onSelectRackRef = useRef<(rackId: string | null) => void>(onSelectRack);
   const onSmartMaintainRef =
@@ -60,6 +63,7 @@ export function PixiCanvas({
     latestSelectedRef.current = selectedHardwareId;
     latestSelectedRackRef.current = selectedRackId;
     latestFocusTargetRef.current = focusTarget;
+    latestIsDebuggingRef.current = isDebugging;
     onSelectRef.current = onSelectHardware;
     onSelectRackRef.current = onSelectRack;
     onSmartMaintainRef.current = onSmartMaintain;
@@ -69,6 +73,7 @@ export function PixiCanvas({
     selectedHardwareId,
     selectedRackId,
     focusTarget,
+    isDebugging,
     onSelectHardware,
     onSelectRack,
     onSmartMaintain,
@@ -183,6 +188,7 @@ export function PixiCanvas({
           latestSelectedRackRef.current,
         );
         scene.setFocusTarget(latestFocusTargetRef.current);
+        scene.setDebugMode(latestIsDebuggingRef.current);
 
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver(() => {
@@ -238,6 +244,10 @@ export function PixiCanvas({
   useEffect(() => {
     sceneRef.current?.setFocusTarget(focusTarget);
   }, [focusTarget]);
+
+  useEffect(() => {
+    sceneRef.current?.setDebugMode(isDebugging);
+  }, [isDebugging]);
 
   if (initError) {
     return (

@@ -6,12 +6,14 @@ import {
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type {
+  ActiveIncident,
   GameAction,
   GameState,
   HardwareInstance,
   PendingDelivery,
   RackCabinetInstance,
 } from '../engine/index.ts';
+import { isServerHostDown } from './DebugTerminalModal.tsx';
 import './rackFrontView.css';
 
 interface RackFrontViewProps {
@@ -21,6 +23,7 @@ interface RackFrontViewProps {
   readonly onSelectRack: (rackId: string) => void;
   readonly onClose: () => void;
   readonly onOpenTech: () => void;
+  readonly onOpenDebug?: (incidentId: string, unit: HardwareInstance) => void;
   readonly onDispatch: (action: GameAction) => void;
 }
 
@@ -47,12 +50,31 @@ type PayloadBayItem =
       readonly contiguousFreeU: number;
     };
 
+export function findServerDiagnosticIncident(
+  gameState: GameState,
+  unit: HardwareInstance,
+): ActiveIncident | null {
+  if (unit.category !== 'compute') return null;
+  const firstComputeId =
+    gameState.hardware.find((h) => h.category === 'compute')?.id ?? null;
+  return (
+    gameState.activeIncidents.find(
+      (inc) =>
+        inc.rootCause !== null &&
+        (inc.targetHardwareId === unit.id ||
+          (inc.targetHardwareId === null && firstComputeId === unit.id)),
+    ) ?? null
+  );
+}
+
 export function estimateUnitDisplayWatts(unit: HardwareInstance): number {
   if (
     unit.status === 'AWAITING_INSTALL' ||
     unit.status === 'INSTALLING' ||
     unit.status === 'OFFLINE_MANUAL' ||
     unit.status === 'OFFLINE_BROKEN' ||
+    unit.status === 'OFFLINE_FAULT' ||
+    unit.status === 'POWER_OUTAGE' ||
     unit.status === 'REBOOTING' ||
     unit.status === 'THERMAL_SHUTDOWN'
   ) {
@@ -86,6 +108,8 @@ function getStatusLedClass(
   if (
     hasIncident ||
     unit.status === 'OFFLINE_BROKEN' ||
+    unit.status === 'OFFLINE_FAULT' ||
+    unit.status === 'POWER_OUTAGE' ||
     unit.status === 'THERMAL_SHUTDOWN' ||
     unit.status === 'DISK_FULL' ||
     unit.status === 'NETWORK_ISOLATED'
@@ -106,10 +130,19 @@ function getStatusLedClass(
 function getShortStatusTag(
   unit: HardwareInstance,
   hasIncident: boolean,
+  diagnosticIncident: ActiveIncident | null = null,
 ): string | null {
   if (unit.status === 'AWAITING_INSTALL') return 'SIN INSTALAR';
   if (unit.status === 'INSTALLING') return 'INSTALANDO';
   if (unit.status === 'REBOOTING') return `REBOOT ${unit.rebootRemainingTicks}t`;
+  // Keep blind symptom tags when a server diagnostic incident is active (do not leak root cause)
+  if (diagnosticIncident !== null) {
+    return isServerHostDown(diagnosticIncident, unit)
+      ? 'SIN RESP.'
+      : 'DEGRADADO';
+  }
+  if (unit.status === 'OFFLINE_FAULT') return 'SIN RESP.';
+  if (unit.status === 'POWER_OUTAGE') return 'APAGÓN';
   if (unit.status === 'DISK_FULL') return 'DISCO 100%';
   if (unit.status === 'HUNG') return 'COLGADO';
   if (unit.status === 'OFFLINE_BROKEN') return 'AVERÍA';
@@ -219,6 +252,7 @@ export function RackFrontView({
   onSelectRack,
   onClose,
   onOpenTech,
+  onOpenDebug,
   onDispatch,
 }: RackFrontViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -299,9 +333,10 @@ export function RackFrontView({
     const refund = Math.round(
       spec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
     );
-    const hasIncident = gameState.activeIncidents.some(
-      (inc) => inc.targetHardwareId === unit.id,
-    );
+    const diagnosticIncident = findServerDiagnosticIncident(gameState, unit);
+    const hasIncident =
+      diagnosticIncident !== null ||
+      gameState.activeIncidents.some((inc) => inc.targetHardwareId === unit.id);
     const isBusy =
       gameState.engineer.activeTask?.targetHardwareId === unit.id ||
       unit.status === 'INSTALLING';
@@ -309,7 +344,25 @@ export function RackFrontView({
     const isArmedDelete = confirmDeleteId === unit.id;
 
     return (
-      <div className="rfv-unit-actions">
+      <div
+        className={`rfv-unit-actions ${
+          diagnosticIncident !== null ? 'rfv-unit-actions-debug' : ''
+        }`}
+      >
+        {diagnosticIncident !== null && onOpenDebug ? (
+          <button
+            type="button"
+            className="rfv-act-btn rfv-act-debug"
+            aria-label={`Abrir terminal de diagnóstico en ${unit.hostname}`}
+            onClick={() => {
+              setConfirmDeleteId(null);
+              onOpenDebug(diagnosticIncident.id, unit);
+            }}
+          >
+            <span className="rfv-debug-label">&gt;_ Debug</span>
+          </button>
+        ) : null}
+
         {unit.status === 'AWAITING_INSTALL' ? (
           <button
             type="button"
@@ -755,11 +808,12 @@ export function RackFrontView({
     // Installed payload hardware (Server 1U, Server 2U Enterprise, or Rack UPS 2U)
     const { unit, spanU } = bay;
     const spec = HARDWARE_BY_ID[unit.hardwareId];
-    const hasIncident = gameState.activeIncidents.some(
-      (inc) => inc.targetHardwareId === unit.id,
-    );
+    const diagnosticIncident = findServerDiagnosticIncident(gameState, unit);
+    const hasIncident =
+      diagnosticIncident !== null ||
+      gameState.activeIncidents.some((inc) => inc.targetHardwareId === unit.id);
     const ledState = getStatusLedClass(unit, hasIncident);
-    const statusTag = getShortStatusTag(unit, hasIncident);
+    const statusTag = getShortStatusTag(unit, hasIncident, diagnosticIncident);
     const unitWatts = estimateUnitDisplayWatts(unit);
 
     // 2U Rackmount UPS faceplate (Battery / LCD display + lightning icon + charge bars)
@@ -873,7 +927,9 @@ export function RackFrontView({
         key={bay.key}
         className={`rfv-bay ${is2u ? 'rfv-bay-2u' : 'rfv-bay-1u'} rfv-faceplate ${
           is2u ? 'rfv-face-srv2u' : 'rfv-face-srv1u'
-        } ${hasIncident ? 'rfv-face-incident' : ''}`}
+        } ${hasIncident ? 'rfv-face-incident' : ''} ${
+          diagnosticIncident !== null ? 'rfv-face-debug' : ''
+        }`}
       >
         <div className="rfv-ear rfv-ear-left" aria-hidden="true">
           <span className="rfv-screw" />

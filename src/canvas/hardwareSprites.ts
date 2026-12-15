@@ -76,6 +76,7 @@ export interface IsoMachineHandle {
   readonly blinkLeds?: readonly Graphics[];
   readonly alertBadge?: Container;
   readonly danglingCable?: Container;
+  readonly monitorGlow?: Graphics;
 }
 
 export interface SpriteTextStyles {
@@ -472,6 +473,34 @@ export function buildDevOpsDeskSprite(params: {
 
   visualRoot.addChild(g);
 
+  // Pre-allocated green/cyan terminal glow overlay (toggled & pulsed during Debug mode with zero allocations)
+  const monitorGlow = new Graphics();
+  // Ambient cyan/emerald light cone cast onto desk surface and keyboard
+  monitorGlow
+    .ellipse(0, -24, 30, 14)
+    .fill({ color: 0x22d3ee, alpha: 0.24 });
+  monitorGlow
+    .ellipse(6, -26, 22, 11)
+    .fill({ color: 0x4ade80, alpha: 0.26 });
+  // Left monitor bright cyan screen highlight
+  monitorGlow
+    .poly([-8, -39, 3, -33.5, 3, -18.5, -8, -24])
+    .fill({ color: 0x38bdf8, alpha: 0.52 });
+  // Right monitor bright emerald terminal screen highlight + crisp code lines
+  monitorGlow
+    .poly([8, -40, 17, -35.5, 17, -22.5, 8, -27])
+    .fill({ color: 0x4ade80, alpha: 0.62 });
+  monitorGlow
+    .moveTo(10, -35)
+    .lineTo(15, -32.5)
+    .moveTo(10, -32)
+    .lineTo(14.2, -30)
+    .moveTo(10, -29)
+    .lineTo(15.2, -26.4)
+    .stroke({ color: 0xecfdf5, width: 1.4, alpha: 0.9 });
+  monitorGlow.visible = false;
+  visualRoot.addChild(monitorGlow);
+
   const pill = createPillBadge({
     text: 'DEVOPS DESK',
     style: styles.pillMono,
@@ -501,6 +530,7 @@ export function buildDevOpsDeskSprite(params: {
     loadRatio: 0,
     hasIncident: false,
     incidentKind: null,
+    monitorGlow,
   };
 }
 

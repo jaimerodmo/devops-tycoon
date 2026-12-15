@@ -33,6 +33,7 @@ export interface IsoEngineerUpdateParams {
   readonly taskFaceTile: GridPoint | null;
   readonly taskTool: EngineerTool | null;
   readonly deliveryInstall?: DeliveryInstallDirective | null;
+  readonly debugAtDesk?: boolean;
   readonly patrolTiles: readonly GridPoint[];
   readonly isPaused: boolean;
   readonly onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void;
@@ -1099,6 +1100,7 @@ export class DevOpsEngineerSprite {
       taskFaceTile,
       taskTool,
       deliveryInstall = null,
+      debugAtDesk = false,
       patrolTiles,
       isPaused,
       onEmitFx,
@@ -1106,7 +1108,7 @@ export class DevOpsEngineerSprite {
       onDeliveryStageChange,
     } = params;
 
-    const animDt = isPaused ? dt * 0.25 : dt;
+    const animDt = isPaused && !debugAtDesk ? dt * 0.25 : dt;
     this.clock += animDt;
     this.dustCooldown = Math.max(0, this.dustCooldown - animDt);
     this.sparkCooldown = Math.max(0, this.sparkCooldown - animDt);
@@ -1158,6 +1160,36 @@ export class DevOpsEngineerSprite {
       this.activePath = [];
       this.celebrationTimer = 0;
       this.applyLockoutPose(animDt);
+      this.syncScreenTransform();
+      return;
+    }
+
+    // 1b. Priority 1b: Active Debug Terminal session -> sprint to DevOps Desk and type rapidly
+    if (debugAtDesk) {
+      this.tapCommand = null;
+      this.celebrationTimer = 0;
+      const distToDesk = Math.hypot(
+        this.gx - DESK_STAND_TILE.gx,
+        this.gy - DESK_STAND_TILE.gy,
+      );
+      let arrived = distToDesk <= WAYPOINT_EPSILON;
+      if (!arrived) {
+        this.setPathTo(DESK_STAND_TILE, blockedTiles);
+        arrived = this.stepAlongPath(
+          SPRINT_TILES_PER_SEC * 1.45,
+          dt,
+          true,
+          isStressed,
+          onEmitFx,
+          false,
+        );
+      }
+      if (arrived) {
+        this.gx = DESK_STAND_TILE.gx;
+        this.gy = DESK_STAND_TILE.gy;
+        this.faceTowardsTile(DESK_TILE);
+        this.applyWorkingPose('laptop', DESK_TILE, isStressed, animDt, onEmitFx);
+      }
       this.syncScreenTransform();
       return;
     }
