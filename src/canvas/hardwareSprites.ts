@@ -1899,9 +1899,9 @@ export function buildIsoDeliveryCrateSprite(params: {
  * Draws a chunky metallic 5U frame divided into:
  * - Top 1U bay (index 4): dedicated exclusively to a Switch ToR (emerald/cyan RJ45 port row)
  * - Structural metallic divider separating network and payload zones
- * - Lower 4U bays (indices 0..3): stacks 2U Rack UPS at the very bottom (amber battery chassis
- *   with lightning bolt & charge segments), followed by 2U Enterprise servers (gold RAID bays)
- *   and 1U servers (sleek cyan/steel bezel).
+ * - Lower 4U bays (indices 0..3): stacks 2U Rack UPS (dark metallic battery unit with
+ *   isometric green/amber LCD & 4 discrete charge segments), 2U Enterprise servers (double-row
+ *   hot-swap bays, cyan-lit industrial vent grille & top LED load bar), and 1U servers.
  * Displays a crisp pill badge (e.g. `R1 · 2/5U` or `R2 · SIN ToR`) and supports pop animations.
  */
 export function buildIsoRackCabinet5uSprite(params: {
@@ -1992,18 +1992,13 @@ export function buildIsoRackCabinet5uSprite(params: {
   });
 
   // Top-face metallic crown highlight (tinted emerald if ToR active, amber if missing ToR)
-  const hasEnterprise = payloadMounted.some(
-    (u) => u.hardwareId === 'hw_rack_2u_ent',
-  );
   drawIsoDiamond(body, 0, -height, halfW - 6, halfH - 3)
     .fill({
       color: missingOperationalTor
         ? PALETTE.power
         : rack.hasOperationalTor
           ? PALETTE.networkBright
-          : hasEnterprise
-            ? PALETTE.gold
-            : PALETTE.computeBright,
+          : PALETTE.computeBright,
       alpha: 0.22,
     })
     .stroke({
@@ -2013,9 +2008,7 @@ export function buildIsoRackCabinet5uSprite(params: {
           ? PALETTE.power
           : rack.hasOperationalTor
             ? PALETTE.network
-            : hasEnterprise
-              ? PALETTE.gold
-              : PALETTE.compute,
+            : PALETTE.compute,
       width: 2.2,
       alpha: 0.92,
     });
@@ -2127,35 +2120,64 @@ export function buildIsoRackCabinet5uSprite(params: {
     const yTopL = cavityBottomYLeft - (startBay + clampedSpan) * bayHeight + pad;
     const xL = cavityLeftX + 1.4;
     const xR = cavityRightX - 1.4;
-    const dy = faceSlopeDy * ((xR - xL) / (cavityRightX - cavityLeftX));
+    const faceW = xR - xL;
+    const faceH = yBotL - yTopL;
+    const dy = faceSlopeDy * (faceW / (cavityRightX - cavityLeftX));
     const isPending = styleKind === 'pending';
 
+    // Exact isometric face projection helpers: u in [0, 1] (left->right), v in [0, 1] (top->bottom)
+    const isoPt = (u: number, v: number): readonly [number, number] => [
+      xL + faceW * u,
+      yTopL + dy * u + faceH * v,
+    ];
+    const drawIsoQuad = (
+      target: Graphics,
+      u0: number,
+      v0: number,
+      u1: number,
+      v1: number,
+    ): Graphics => {
+      const [x0, y0] = isoPt(u0, v0);
+      const [x1, y1] = isoPt(u1, v0);
+      const [x2, y2] = isoPt(u1, v1);
+      const [x3, y3] = isoPt(u0, v1);
+      return target.poly([x0, y0, x1, y1, x2, y2, x3, y3]);
+    };
+    const drawIsoLine = (
+      target: Graphics,
+      u0: number,
+      v0: number,
+      u1: number,
+      v1: number,
+    ): Graphics => {
+      const [x0, y0] = isoPt(u0, v0);
+      const [x1, y1] = isoPt(u1, v1);
+      return target.moveTo(x0, y0).lineTo(x1, y1);
+    };
+
+    // Uniform chunky #0f172a bezel aligned to the rack cavity (1.5px keeps exact clearance across 1U/2U/ToR)
     serversLayer
       .poly([xL, yTopL, xR, yTopL + dy, xR, yBotL + dy, xL, yBotL])
       .fill({ color: fillColor, alpha })
       .stroke({
         color: isPending ? accentColor : PALETTE.outline,
-        width: styleKind === 'ent2u' || styleKind === 'ups2u' ? 2.0 : 1.5,
+        width: 1.5,
         alpha: isPending ? 0.88 : 1,
       });
 
-    // Top bezel accent strip
-    serversLayer
-      .moveTo(xL + 1.4, yTopL + 2.1)
-      .lineTo(xR - 1.4, yTopL + dy + 2.1)
-      .stroke({
-        color: accentColor,
-        width: styleKind === 'ent2u' || styleKind === 'ups2u' ? 2.6 : 1.9,
-        alpha: isPending ? 0.72 : 0.96,
-      });
-
     if (styleKind === 'tor') {
+      // Top bezel accent strip for 1U Switch ToR
+      serversLayer
+        .moveTo(xL + 1.4, yTopL + 2.1)
+        .lineTo(xR - 1.4, yTopL + dy + 2.1)
+        .stroke({ color: accentColor, width: 1.9, alpha: 0.96 });
+
       // 1U Top-of-Rack Switch: dense row of miniature RJ45 switch port LEDs across the bezel
       const running = unit ? isUnitRunning(unit) : false;
       const isGb = unit?.hardwareId === 'hw_switch_gigabit';
       for (let p = 0; p < 5; p++) {
         const t = 0.14 + p * 0.17;
-        const px = xL + (xR - xL) * t;
+        const px = xL + faceW * t;
         const py = (yTopL + yBotL) * 0.5 + dy * t + 0.8;
         const led = new Graphics();
         led
@@ -2178,79 +2200,273 @@ export function buildIsoRackCabinet5uSprite(params: {
     }
 
     if (styleKind === 'ups2u') {
-      // 2U Rackmount UPS: bold battery chassis with miniature lightning emblem + 4 charge LEDs
-      const midY = (yTopL + yBotL) * 0.5;
-      const lx = xL + (xR - xL) * 0.24;
-      const ly = midY + dy * 0.24;
-      // Dark circular battery badge + yellow lightning bolt
-      serversLayer
-        .circle(lx, ly, 5.2)
-        .fill({ color: PALETTE.rackInner })
-        .stroke({ color: PALETTE.powerBright, width: 1.4 });
-      serversLayer
-        .poly([
-          lx + 0.8,
-          ly - 3.3,
-          lx - 2.3,
-          ly + 0.4,
-          lx,
-          ly + 0.4,
-          lx - 0.8,
-          ly + 3.4,
-          lx + 2.3,
-          ly - 0.4,
-          lx + 0.2,
-          ly - 0.4,
-        ])
-        .fill({ color: PALETTE.powerBright });
-
-      // 4 segmented battery charge bars on the right half
+      // 2U Rackmount UPS: professional dark metallic battery unit with isometric green/amber LCD
+      // and 4 discrete isometric charge level segments (no thick yellow borders)
       const running = unit ? isUnitRunning(unit) : false;
+      const upsHasIncident =
+        unit != null &&
+        (unit.status === 'OFFLINE_BROKEN' ||
+          unit.status === 'THERMAL_SHUTDOWN' ||
+          unit.status === 'POWER_OUTAGE');
+      const chargeRatio = unit
+        ? Math.max(0, Math.min(1, unit.batteryChargeRatio))
+        : 1;
+      const isLowBattery = running && chargeRatio < 0.35;
+
+      // Subtle metallic top bezel bevel
+      drawIsoLine(serversLayer, 0.05, 0.07, 0.95, 0.07).stroke({
+        color: 0x64748b,
+        width: 1.1,
+        alpha: 0.72,
+      });
+
+      // Isometric LCD status display (upper-left)
+      drawIsoQuad(serversLayer, 0.08, 0.17, 0.48, 0.52)
+        .fill({ color: PALETTE.rackInner, alpha: 0.96 })
+        .stroke({ color: 0x64748b, width: 0.8, alpha: 0.88 });
+
+      const lcdBacklight = upsHasIncident
+        ? 0x450a0a
+        : !running
+          ? 0x1e293b
+          : isLowBattery
+            ? 0x451a03
+            : 0x064e3b;
+      drawIsoQuad(serversLayer, 0.11, 0.21, 0.45, 0.48).fill({
+        color: lcdBacklight,
+        alpha: 0.96,
+      });
+
+      const lcdPrimary = upsHasIncident
+        ? PALETTE.danger
+        : !running
+          ? PALETTE.ledOff
+          : isLowBattery
+            ? PALETTE.powerBright
+            : PALETTE.ledGreen;
+      const lcdSecondary = upsHasIncident
+        ? PALETTE.danger
+        : !running
+          ? PALETTE.ledOff
+          : PALETTE.powerBright;
+      drawIsoLine(serversLayer, 0.15, 0.31, 0.41, 0.31).stroke({
+        color: lcdPrimary,
+        width: 1.35,
+        alpha: running || upsHasIncident ? 0.95 : 0.4,
+      });
+      drawIsoLine(serversLayer, 0.15, 0.4, 0.33, 0.4).stroke({
+        color: lcdSecondary,
+        width: 1.1,
+        alpha: running || upsHasIncident ? 0.85 : 0.32,
+      });
+
+      // Lower-left industrial battery intake vent grooves
+      for (let vIdx = 0; vIdx < 3; vIdx++) {
+        const vRow = 0.64 + vIdx * 0.095;
+        drawIsoLine(serversLayer, 0.09, vRow, 0.46, vRow).stroke({
+          color: PALETTE.rackInner,
+          width: 1.25,
+          alpha: 0.88,
+        });
+      }
+
+      // 4 discrete isometric charge level segments (right half)
+      drawIsoQuad(serversLayer, 0.56, 0.17, 0.91, 0.86)
+        .fill({ color: PALETTE.rackInner, alpha: 0.95 })
+        .stroke({ color: 0x475569, width: 0.85, alpha: 0.9 });
+
+      const litSegments =
+        !running || upsHasIncident
+          ? 0
+          : Math.max(1, Math.min(4, Math.round(chargeRatio * 4)));
       for (let s = 0; s < 4; s++) {
-        const t = 0.52 + s * 0.11;
-        const sx = xL + (xR - xL) * t;
-        const sy = midY + dy * t;
-        const seg = new Graphics();
-        seg
-          .roundRect(sx - 1.2, sy - 4.2, 2.4, 8.4, 1)
-          .fill({
-            color: !running
-              ? PALETTE.ledOff
+        const segV1 = 0.81 - s * 0.155;
+        const segV0 = segV1 - 0.11;
+        const isLit = s < litSegments;
+        const segColor = upsHasIncident
+          ? s === 0
+            ? PALETTE.danger
+            : 0x1e293b
+          : !isLit
+            ? 0x1e293b
+            : isLowBattery
+              ? PALETTE.powerBright
               : s < 3
                 ? PALETTE.ledGreen
-                : PALETTE.powerBright,
-          })
-          .stroke({ color: PALETTE.outline, width: 0.7 });
-        seg.alpha = running ? 1 : 0.45;
-        visualRoot.addChild(seg);
-        if (running && s === 3) {
+                : PALETTE.powerBright;
+
+        const isTopActiveSeg = running && !upsHasIncident && s === litSegments - 1;
+        if (isTopActiveSeg) {
+          const seg = new Graphics();
+          drawIsoQuad(seg, 0.61, segV0, 0.86, segV1).fill({
+            color: segColor,
+            alpha: 0.96,
+          });
+          visualRoot.addChild(seg);
           blinkLeds.push(seg);
+        } else {
+          drawIsoQuad(serversLayer, 0.61, segV0, 0.86, segV1).fill({
+            color: segColor,
+            alpha: isLit || (upsHasIncident && s === 0) ? 0.95 : 0.72,
+          });
         }
       }
       return;
     }
 
     if (styleKind === 'ent2u') {
-      // 2U Enterprise armored bezel: 4 hot-swap vertical RAID drive bays
-      for (let d = 0; d < 4; d++) {
-        const t = 0.14 + d * 0.17;
-        const dx = xL + (xR - xL) * t;
-        const dyPos = (yTopL + yBotL) * 0.5 + dy * t;
-        serversLayer
-          .rect(dx, dyPos - 4.8, 3.0, 9.6)
-          .fill({ color: 0x0f172a, alpha: 0.85 })
-          .stroke({ color: PALETTE.gold, width: 0.9, alpha: 0.85 });
+      // 2U High-Density Enterprise Server: clean slate/metallic chassis matching 1U style,
+      // top horizontal LED load bar, 2x3 hot-swap drive bays on left, cyan-lit industrial vent grille on right
+      const running = unit ? isUnitRunning(unit) : false;
+      const unitHasIncident =
+        unit != null &&
+        (unit.status === 'OFFLINE_BROKEN' ||
+          unit.status === 'DISK_FULL' ||
+          unit.status === 'NETWORK_ISOLATED' ||
+          unit.status === 'HUNG' ||
+          unit.status === 'THERMAL_SHUTDOWN');
+
+      // 1. Clean horizontal LED load bar along top bezel edge
+      drawIsoQuad(serversLayer, 0.06, 0.07, 0.94, 0.16).fill({
+        color: PALETTE.rackInner,
+        alpha: 0.94,
+      });
+      const cpuLoad = unit ? Math.max(0.18, Math.min(1, unit.cpuLoadRatio)) : 0.35;
+      const loadBarColor = unitHasIncident
+        ? PALETTE.danger
+        : !running
+          ? PALETTE.ledOff
+          : (unit?.cpuLoadRatio ?? 0) >= 0.88
+            ? PALETTE.powerBright
+            : PALETTE.computeBright;
+      if (running || unitHasIncident) {
+        const barEndU = 0.08 + 0.84 * (unitHasIncident ? 1 : cpuLoad);
+        drawIsoQuad(serversLayer, 0.08, 0.09, barEndU, 0.14).fill({
+          color: loadBarColor,
+          alpha: 0.96,
+        });
       }
-    } else if (styleKind === 'srv1u') {
+
+      // Subtle metallic seam separating top load bar from drive/vent deck
+      drawIsoLine(serversLayer, 0.05, 0.2, 0.95, 0.2).stroke({
+        color: 0x64748b,
+        width: 0.8,
+        alpha: 0.58,
+      });
+
+      // 2. Double row of hot-swap drive bays (2 rows x 3 columns) on left side
+      const cols = 3;
+      const rows = 2;
+      const uStart = 0.07;
+      const bayU = 0.135;
+      const gapU = 0.032;
+      const vStart = 0.25;
+      const bayV = 0.28;
+      const gapV = 0.07;
+
+      for (let r = 0; r < rows; r++) {
+        const v0 = vStart + r * (bayV + gapV);
+        const v1 = v0 + bayV;
+        for (let c = 0; c < cols; c++) {
+          const u0 = uStart + c * (bayU + gapU);
+          const u1 = u0 + bayU;
+
+          // Recessed hot-swap caddy slot
+          drawIsoQuad(serversLayer, u0, v0, u1, v1)
+            .fill({ color: PALETTE.rackInner, alpha: 0.92 })
+            .stroke({ color: 0x64748b, width: 0.75, alpha: 0.9 });
+
+          // Subtle drive tray latch line
+          drawIsoLine(
+            serversLayer,
+            u0 + 0.025,
+            v0 + 0.19,
+            u1 - 0.025,
+            v0 + 0.19,
+          ).stroke({ color: 0x475569, width: 0.8, alpha: 0.85 });
+
+          // Tiny cyan/green drive activity LED
+          const [ledX, ledY] = isoPt(u1 - 0.038, v0 + 0.075);
+          const driveLedColor = !running
+            ? PALETTE.ledOff
+            : (r + c) % 2 === 0
+              ? PALETTE.networkBright
+              : PALETTE.ledGreen;
+          if (running && (r + c) % 3 === 1) {
+            const dLed = new Graphics();
+            dLed.circle(ledX, ledY, 0.9).fill({ color: driveLedColor });
+            visualRoot.addChild(dLed);
+            blinkLeds.push(dLed);
+          } else {
+            serversLayer
+              .circle(ledX, ledY, 0.9)
+              .fill({ color: driveLedColor, alpha: running ? 0.95 : 0.45 });
+          }
+        }
+      }
+
+      // 3. Industrial ventilation grille with subtle internal cyan/blue glow on right side
+      drawIsoQuad(serversLayer, 0.6, 0.25, 0.93, 0.69)
+        .fill({ color: PALETTE.rackInner, alpha: 0.95 })
+        .stroke({ color: 0x475569, width: 0.85, alpha: 0.92 });
+
+      // Subtle internal cooling/compute glow behind the vent louvers
+      drawIsoQuad(serversLayer, 0.63, 0.29, 0.9, 0.65).fill({
+        color: unitHasIncident ? PALETTE.danger : PALETTE.compute,
+        alpha: running ? 0.28 : unitHasIncident ? 0.2 : 0.04,
+      });
+
+      // 4 crisp isometric louver slats across the grille
+      for (let slat = 0; slat < 4; slat++) {
+        const sv = 0.34 + slat * 0.09;
+        drawIsoLine(serversLayer, 0.62, sv, 0.91, sv).stroke({
+          color: 0x1e293b,
+          width: 1.15,
+          alpha: 0.94,
+        });
+      }
+
+      // 4. Compact status LEDs neatly aligned below the ventilation grille
+      if (unit) {
+        const leds = getLedColors(unit, unitHasIncident);
+        const ledColors = [leds[0], leds[1], leds[2]];
+        for (let l = 0; l < ledColors.length; l++) {
+          const [lx, ly] = isoPt(0.65 + l * 0.12, 0.82);
+          const led = new Graphics();
+          led
+            .circle(lx, ly, 1.4)
+            .fill({ color: ledColors[l] })
+            .stroke({ color: PALETTE.outline, width: 0.75 });
+          led.alpha = running ? 1 : 0.45;
+          visualRoot.addChild(led);
+          if (l > 0 && running) {
+            blinkLeds.push(led);
+          }
+        }
+      }
+      return;
+    }
+
+    // Top bezel accent strip for 1U servers and pending holographic bays
+    serversLayer
+      .moveTo(xL + 1.4, yTopL + 2.1)
+      .lineTo(xR - 1.4, yTopL + dy + 2.1)
+      .stroke({
+        color: accentColor,
+        width: 1.9,
+        alpha: isPending ? 0.72 : 0.96,
+      });
+
+    if (styleKind === 'srv1u') {
       // 1U Server sleek horizontal intake vent slit
       const midY = (yTopL + yBotL) * 0.5;
       serversLayer
         .moveTo(xL + 3, midY + 0.8)
-        .lineTo(xL + (xR - xL) * 0.52, midY + dy * 0.52 + 0.8)
+        .lineTo(xL + faceW * 0.52, midY + dy * 0.52 + 0.8)
         .stroke({ color: 0x0f172a, width: 1.9, alpha: 0.82 });
     }
 
-    // Status LEDs on the right half of each mounted compute server's bezel
+    // Status LEDs on the right half of each mounted 1U compute server's bezel
     if (unit) {
       const unitHasIncident =
         unit.status === 'OFFLINE_BROKEN' ||
@@ -2263,11 +2479,11 @@ export function buildIsoRackCabinet5uSprite(params: {
       const ledColors = [leds[0], leds[1], leds[2]];
       for (let l = 0; l < ledColors.length; l++) {
         const t = 0.65 + l * 0.125;
-        const lx = xL + (xR - xL) * t;
+        const lx = xL + faceW * t;
         const ly = (yTopL + yBotL) * 0.5 + dy * t;
         const led = new Graphics();
         led
-          .circle(lx, ly, styleKind === 'ent2u' ? 2.1 : 1.65)
+          .circle(lx, ly, 1.65)
           .fill({ color: ledColors[l] })
           .stroke({ color: PALETTE.outline, width: 0.85 });
         led.alpha = running ? 1 : 0.45;
@@ -2335,17 +2551,15 @@ export function buildIsoRackCabinet5uSprite(params: {
     const is2uEnt = unit.hardwareId === 'hw_rack_2u_ent';
     const running = isUnitRunning(unit);
 
-    const fillColor = isUps ? 0x422a0d : is2uEnt ? 0x3b4d6b : 0x334155;
+    const fillColor = isUps ? 0x243244 : is2uEnt ? 0x36475e : 0x334155;
     const accentColor =
       unit.status === 'OFFLINE_BROKEN' || unit.status === 'DISK_FULL'
         ? PALETTE.danger
         : !running
           ? 0x64748b
           : isUps
-            ? PALETTE.powerBright
-            : is2uEnt
-              ? PALETTE.gold
-              : PALETTE.computeBright;
+            ? PALETTE.ledGreen
+            : PALETTE.computeBright;
 
     drawBayFace({
       startBay: bayCursor,
@@ -2405,9 +2619,7 @@ export function buildIsoRackCabinet5uSprite(params: {
       ? PALETTE.power
       : rack.freeU === 0
         ? PALETTE.power
-        : hasEnterprise
-          ? PALETTE.gold
-          : PALETTE.compute;
+        : PALETTE.compute;
   const rackBadge = createPillBadge({
     text: missingOperationalTor
       ? `R${rackNumber} · SIN ToR`
@@ -2430,11 +2642,7 @@ export function buildIsoRackCabinet5uSprite(params: {
         ? '0 RPS · SIN ToR'
         : `${Math.round(totalServedRps)} RPS`,
       style: missingOperationalTor ? styles.pillDangerMono : styles.pillMono,
-      borderColor: missingOperationalTor
-        ? PALETTE.power
-        : hasEnterprise
-          ? PALETTE.gold
-          : PALETTE.compute,
+      borderColor: missingOperationalTor ? PALETTE.power : PALETTE.compute,
       padX: 5,
       padY: 1.5,
     });
