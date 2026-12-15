@@ -1700,8 +1700,16 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         return rejectAction(state, action, 'Target server not found');
       }
 
+      const nodeIncidents = state.activeIncidents.filter(
+        (inc) =>
+          inc.rootCause !== null &&
+          (inc.targetHardwareId === target.id ||
+            (inc.targetHardwareId === null && inc.id === incident.id)),
+      );
+      const nodeIncidentIds = new Set(nodeIncidents.map((inc) => inc.id));
+
       const serverPoweredOff =
-        incident.isPowerOff ||
+        nodeIncidents.some((inc) => inc.isPowerOff) ||
         target.status === 'OFFLINE_FAULT' ||
         target.status === 'OFFLINE_BROKEN' ||
         target.status === 'THERMAL_SHUTDOWN' ||
@@ -1741,7 +1749,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           const ramGb = spec.specs.kind === 'compute' ? spec.specs.ramGb : 0;
           const ramUsedGb = (ramGb * target.ramUsedRatio).toFixed(1);
           const isOom =
-            incident.rootCause === 'OOM' ||
+            nodeIncidents.some((inc) => inc.rootCause === 'OOM') ||
             target.ramUsedRatio >= COMPUTE_RESOURCE_CONFIG.ramSwapThresholdRatio;
           output = isOom
             ? `[top] ${target.hostname} CPU: ${cpuPct}% | RAM: ${ramPct}% (${ramUsedGb}/${ramGb} GB) — ALERT: OOM / memory leak thrashing detected`
@@ -1753,7 +1761,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           const diskGb = spec.specs.kind === 'compute' ? spec.specs.diskGb : 0;
           const diskUsedGb = target.diskUsedGb.toFixed(1);
           const isDiskFull =
-            incident.rootCause === 'DISK_FULL' ||
+            nodeIncidents.some((inc) => inc.rootCause === 'DISK_FULL') ||
             target.diskUsedRatio >=
               COMPUTE_RESOURCE_CONFIG.diskFullThresholdRatio;
           output = isDiskFull
@@ -1764,12 +1772,14 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         case 'sensors': {
           const baseCpuTemp =
             state.room.temperatureC + 18 + target.cpuLoadRatio * 20;
-          const cpuTempC =
-            incident.rootCause === 'OVERHEAT'
-              ? Math.max(88, baseCpuTemp, state.room.temperatureC + 46)
-              : baseCpuTemp;
+          const hasOverheat = nodeIncidents.some(
+            (inc) => inc.rootCause === 'OVERHEAT',
+          );
+          const cpuTempC = hasOverheat
+            ? Math.max(88, baseCpuTemp, state.room.temperatureC + 46)
+            : baseCpuTemp;
           const isHot =
-            incident.rootCause === 'OVERHEAT' ||
+            hasOverheat ||
             state.room.thermalState === 'throttling' ||
             target.status === 'THERMAL_THROTTLED';
           output = isHot
@@ -1778,12 +1788,18 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           break;
         }
         case 'ipmi': {
-          if (incident.rootCause === 'OVERHEAT') {
+          const hasHardwareFault = nodeIncidents.some(
+            (inc) => inc.rootCause === 'HARDWARE_FAULT',
+          );
+          const hasOverheat = nodeIncidents.some(
+            (inc) => inc.rootCause === 'OVERHEAT',
+          );
+          if (hasHardwareFault) {
+            output = `[ipmi sel] ${target.hostname} Power: OFF | BMC Event: HARDWARE_POST_ERROR (Component/PSU fault${hasOverheat ? ' + THERMAL_THROTTLE_WARNING' : ''})`;
+          } else if (hasOverheat) {
             output = serverPoweredOff
               ? `[ipmi sel] ${target.hostname} Power: OFF | BMC Event: THERMAL_SHUTDOWN (Room ${state.room.temperatureC.toFixed(1)} °C)`
               : `[ipmi sel] ${target.hostname} Power: ON | BMC Event: THERMAL_THROTTLE_WARNING (Room ${state.room.temperatureC.toFixed(1)} °C)`;
-          } else if (incident.rootCause === 'HARDWARE_FAULT') {
-            output = `[ipmi sel] ${target.hostname} Power: OFF | BMC Event: HARDWARE_POST_ERROR (Component/PSU fault)`;
           } else {
             output = `[ipmi sel] ${target.hostname} Power: ON | BMC Event: NO_HARDWARE_FAULT (OS/storage/memory fault — check SSH)`;
           }
@@ -1791,13 +1807,13 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         }
       }
 
-      const nextClues = incident.discoveredClues.includes(action.cmd)
-        ? incident.discoveredClues
-        : [...incident.discoveredClues, action.cmd];
-
-      const activeIncidents = state.activeIncidents.map((inc) =>
-        inc.id === incident.id ? { ...inc, discoveredClues: nextClues } : inc,
-      );
+      const activeIncidents = state.activeIncidents.map((inc) => {
+        if (!nodeIncidentIds.has(inc.id)) return inc;
+        const nextClues = inc.discoveredClues.includes(action.cmd)
+          ? inc.discoveredClues
+          : [...inc.discoveredClues, action.cmd];
+        return { ...inc, discoveredClues: nextClues };
+      });
 
       const logRes = appendLog(
         state.logs,
@@ -1830,13 +1846,13 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const incident = state.activeIncidents.find(
+      const anchorIncident = state.activeIncidents.find(
         (inc) => inc.id === action.incidentId,
       );
-      if (!incident) {
+      if (!anchorIncident) {
         return rejectAction(state, action, 'Active incident not found');
       }
-      if (incident.rootCause === null) {
+      if (anchorIncident.rootCause === null) {
         return rejectAction(
           state,
           action,
@@ -1845,13 +1861,26 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       const targetUnit =
-        incident.targetHardwareId !== null
-          ? state.hardware.find((u) => u.id === incident.targetHardwareId)
+        anchorIncident.targetHardwareId !== null
+          ? state.hardware.find((u) => u.id === anchorIncident.targetHardwareId)
           : state.hardware.find((u) => u.category === 'compute');
       const targetLabel = targetUnit?.hostname ?? 'cpd';
-      const expectedFix = INCIDENT_FIX_BY_ROOT_CAUSE[incident.rootCause];
 
-      if (action.fixType !== expectedFix) {
+      const nodeIncidents = state.activeIncidents.filter(
+        (inc) =>
+          inc.rootCause !== null &&
+          (anchorIncident.targetHardwareId !== null
+            ? inc.targetHardwareId === anchorIncident.targetHardwareId
+            : inc.id === anchorIncident.id),
+      );
+      const matchedIncident =
+        nodeIncidents.find(
+          (inc) =>
+            inc.rootCause !== null &&
+            INCIDENT_FIX_BY_ROOT_CAUSE[inc.rootCause] === action.fixType,
+        ) ?? null;
+
+      if (matchedIncident === null) {
         const nextBurnout = Math.min(
           BURNOUT_CONFIG.maxBurnout,
           state.engineer.burnout + INCIDENT_CONFIG.wrongFixBurnoutPenalty,
@@ -1935,13 +1964,22 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const def = INCIDENTS_BY_ID[incident.incidentId];
+      const def = INCIDENTS_BY_ID[matchedIncident.incidentId];
       const nextActiveIncidents = state.activeIncidents.filter(
-        (inc) => inc.id !== incident.id,
+        (inc) => inc.id !== matchedIncident.id,
       );
+      const remainingNodeIncidents = nextActiveIncidents.filter(
+        (inc) =>
+          inc.rootCause !== null &&
+          (matchedIncident.targetHardwareId !== null
+            ? inc.targetHardwareId === matchedIncident.targetHardwareId
+            : false),
+      );
+      const remainingCount = remainingNodeIncidents.length;
+
       const nextIncidentCooldowns: Record<IncidentId, number> = {
         ...state.incidentCooldowns,
-        [incident.incidentId]: def.trigger.cooldownTicks,
+        [matchedIncident.incidentId]: def.trigger.cooldownTicks,
       };
       const nextGlobalCooldown = Math.max(
         state.globalIncidentCooldownTicks,
@@ -1988,7 +2026,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         !nextRoom.thermalShutdownActive && nextThermalBand.id === 'throttling';
 
       const nextHardware = state.hardware.map((u) => {
-        if (u.id !== incident.targetHardwareId) return u;
+        if (u.id !== matchedIncident.targetHardwareId) return u;
         let patched: HardwareInstance = {
           ...u,
           status: 'ONLINE',
@@ -2046,13 +2084,25 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         buildUsageOptions(nextRoom, state.tick),
       );
 
-      const okMsg = `Fix aplicado (${action.fixType}): ${targetLabel} restaurado a ONLINE (-${INCIDENT_CONFIG.correctFixBurnoutRelief}% estrés${moneyCost > 0 ? `, -$${moneyCost}` : ''}).`;
+      const updatedTargetUnit = targetUnit
+        ? nextHardware.find((u) => u.id === targetUnit.id)
+        : undefined;
+      const remainingStatusLabel =
+        updatedTargetUnit?.status === 'OFFLINE_FAULT'
+          ? 'OFFLINE_FAULT'
+          : 'DEGRADADO';
+
+      const okMsg =
+        remainingCount > 0
+          ? `⚠️ Problema de ${matchedIncident.rootCause} solventado, pero ${targetLabel} sigue ${remainingStatusLabel}: quedan ${remainingCount === 1 ? 'otra incidencia activa' : `${remainingCount} incidencias activas`}. Revisa otros subsistemas.`
+          : `Fix aplicado (${action.fixType}): ${targetLabel} restaurado a ONLINE (-${INCIDENT_CONFIG.correctFixBurnoutRelief}% estrés${moneyCost > 0 ? `, -$${moneyCost}` : ''}).`;
+
       const logRes = appendLog(
         state.logs,
         state.nextLogId,
         state.maxLogEntries,
         state.tick,
-        'INFO',
+        remainingCount > 0 ? 'WARN' : 'INFO',
         targetLabel,
         okMsg,
       );
@@ -2062,8 +2112,8 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         state.tick,
         targetUnit ? 'hardware' : 'room',
         targetUnit?.id ?? null,
-        'Incidente resuelto',
-        'success',
+        remainingCount > 0 ? 'Fix parcial · quedan fallos' : 'Incidente resuelto',
+        remainingCount > 0 ? 'warning' : 'success',
       );
 
       return acceptAction(

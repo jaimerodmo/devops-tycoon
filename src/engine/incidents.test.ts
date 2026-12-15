@@ -794,4 +794,132 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       'OFFLINE_FAULT',
     );
   });
+
+  it('supports multiple simultaneous incidents (OOM + DISK_FULL) on one server with full diagnostics, partial DEGRADED warning, and final ONLINE restoration', () => {
+    const base = createInitialState({ seed: 42 });
+    const srv = base.hardware.find((h) => h.category === 'compute')!;
+    let state: GameState = {
+      ...base,
+      tick: 220,
+      globalIncidentCooldownTicks: 0,
+      hardware: base.hardware.map((h) =>
+        h.id === srv.id
+          ? {
+              ...h,
+              status: 'DEGRADED' as const,
+              uptimeTicks: 200,
+              ramUsedRatio: 1.0,
+              diskUsedRatio: 1.0,
+              diskUsedGb: 256,
+            }
+          : h,
+      ),
+      activeIncidents: [
+        {
+          id: 'inc_multi_oom',
+          incidentId: 'inc_memory_leak_hang',
+          targetHardwareId: srv.id,
+          startedAtTick: 210,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+          rootCause: 'OOM',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
+        },
+        {
+          id: 'inc_multi_disk',
+          incidentId: 'inc_disk_full_logs',
+          targetHardwareId: srv.id,
+          startedAtTick: 215,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+          rootCause: 'DISK_FULL',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
+        },
+      ],
+    };
+
+    // 1. Stepping a tick must NOT duplicate OOM or DISK_FULL on the same nodeId
+    state = stepTick(state, NEVER_RNG);
+    const sameNodeOom = state.activeIncidents.filter(
+      (inc) => inc.targetHardwareId === srv.id && inc.rootCause === 'OOM',
+    );
+    const sameNodeDisk = state.activeIncidents.filter(
+      (inc) => inc.targetHardwareId === srv.id && inc.rootCause === 'DISK_FULL',
+    );
+    expect(sameNodeOom).toHaveLength(1);
+    expect(sameNodeDisk).toHaveLength(1);
+
+    // 2. Both diagnostic commands (top and df) detect their respective faults regardless of which incidentId is passed
+    state = applyAction(state, {
+      type: 'RUN_DIAGNOSTIC_CMD',
+      incidentId: 'inc_multi_oom',
+      cmd: 'top',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.lastActionResult?.terminalOutput).toContain('ALERT: OOM');
+
+    state = applyAction(state, {
+      type: 'RUN_DIAGNOSTIC_CMD',
+      incidentId: 'inc_multi_oom',
+      cmd: 'df',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.lastActionResult?.terminalOutput).toContain(
+      'ALERT: /var/log 100% ENOSPC',
+    );
+
+    // 3. Wrong fix still fails with burnout penalty
+    const burnoutBeforeWrong = state.engineer.burnout;
+    state = applyAction(state, {
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: 'inc_multi_oom',
+      fixType: 'COOL_SERVER',
+    });
+    expect(state.lastActionResult?.accepted).toBe(false);
+    expect(state.engineer.burnout).toBeGreaterThan(burnoutBeforeWrong);
+
+    // 4. Applying RESTART_OOM resolves OOM, leaves DISK_FULL active, keeps node DEGRADED with partial warning
+    state = applyAction(state, {
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: 'inc_multi_oom',
+      fixType: 'RESTART_OOM',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.lastActionResult?.terminalOutput).toContain('⚠️');
+    expect(state.lastActionResult?.terminalOutput).toContain('DEGRADADO');
+    expect(
+      state.activeIncidents.some((inc) => inc.id === 'inc_multi_oom'),
+    ).toBe(false);
+    expect(
+      state.activeIncidents.some((inc) => inc.id === 'inc_multi_disk'),
+    ).toBe(true);
+    expect(state.hardware.find((h) => h.id === srv.id)?.status).toBe(
+      'DEGRADED',
+    );
+
+    // 5. Applying PURGE_LOGS resolves the second incident and restores the server to ONLINE
+    state = applyAction(state, {
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: 'inc_multi_disk',
+      fixType: 'PURGE_LOGS',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(state.lastActionResult?.terminalOutput).toContain(
+      'restaurado a ONLINE',
+    );
+    expect(
+      state.activeIncidents.filter((inc) => inc.targetHardwareId === srv.id),
+    ).toHaveLength(0);
+    expect(state.hardware.find((h) => h.id === srv.id)?.status).toBe('ONLINE');
+  });
 });
