@@ -4,6 +4,8 @@ import {
   ERA2_UNLOCK_REQUIREMENT,
   HARDWARE_BY_ID,
   INCIDENT_FIX_BY_ROOT_CAUSE,
+  POWER_ZONE_CONFIG,
+  RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -15,6 +17,7 @@ import {
   computeBaseTrafficRps,
   createInitialState,
   getDerivedModifiers,
+  getEffectiveHardwarePrice,
   stepTick,
 } from './index.ts';
 import type { GameState } from './index.ts';
@@ -207,6 +210,13 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
 
       targetRackId = findBestRack(current);
       if (targetRackId === undefined) {
+        const cabCost = getEffectiveHardwarePrice(
+          RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.purchaseCost,
+          current.activeWorldEvent,
+        );
+        if (current.money < cabCost + 250) {
+          return s;
+        }
         const withRack = applyAction(current, { type: 'BUY_RACK_CABINET' });
         if (withRack.lastActionResult?.accepted) {
           current = withRack;
@@ -229,6 +239,8 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
     const modifiers = getDerivedModifiers(state.research.completedTechIds);
     const hasTech = (id: TechId) =>
       state.research.completedTechIds.includes(id);
+    const shopPrice = (baseCost: number) =>
+      getEffectiveHardwarePrice(baseCost, state.activeWorldEvent);
 
     // 1. Ensure every 5U rack that lacks a ToR switch gets one immediately
     const rackMissingTor = state.racks.find((r) => r.torFreeU > 0);
@@ -236,26 +248,8 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       const torId: HardwareId = hasTech('tech_gigabit_networking')
         ? 'hw_switch_gigabit'
         : 'hw_switch_basic';
-      if (state.money >= HARDWARE_BY_ID[torId].purchaseCost) {
+      if (state.money >= shopPrice(HARDWARE_BY_ID[torId].purchaseCost)) {
         state = tryBuy(state, torId, rackMissingTor.id);
-      }
-    }
-
-    const onlineRack1uCount = state.hardware.filter(
-      (u) => u.hardwareId === 'hw_rack_1u' && u.status === 'ONLINE',
-    ).length;
-    const onlineEnt2uCount = state.hardware.filter(
-      (u) => u.hardwareId === 'hw_rack_2u_ent' && u.status === 'ONLINE',
-    ).length;
-    if (onlineRack1uCount >= 3 || onlineEnt2uCount >= 1) {
-      const oldTower = state.hardware.find(
-        (u) => u.hardwareId === 'hw_tower_recycled',
-      );
-      if (oldTower && state.engineer.activeTask?.targetHardwareId !== oldTower.id) {
-        state = applyAction(state, {
-          type: 'SELL_HARDWARE',
-          instanceId: oldTower.id,
-        });
       }
     }
 
@@ -376,11 +370,28 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
 
     // 3. Proactive CAPEX purchasing (anticipating delivery lead times + N+1 headroom)
     if (state.tick === 0) {
-      state = tryBuy(state, 'hw_rack_1u');
+      state = tryBuy(state, 'hw_tower_recycled');
     }
 
-    // Account for each rack's ToR ceiling so Rack 1 (120 RPS Basic ToR) doesn't hide compute shortfall
-    let plannedComputeRps = 0;
+    // Account for floor compute + each rack's ToR ceiling so capacity planning is accurate
+    let plannedComputeRps =
+      (state.hardware
+        .filter((u) => u.rackId === null && u.category === 'compute')
+        .reduce((sum, u) => {
+          const spec = HARDWARE_BY_ID[u.hardwareId].specs;
+          return sum + (spec.kind === 'compute' ? spec.nominalRps : 0);
+        }, 0) +
+        state.pendingDeliveries
+          .filter(
+            (d) =>
+              d.targetRackId === null &&
+              HARDWARE_BY_ID[d.hardwareId].category === 'compute',
+          )
+          .reduce((sum, d) => {
+            const spec = HARDWARE_BY_ID[d.hardwareId].specs;
+            return sum + (spec.kind === 'compute' ? spec.nominalRps : 0);
+          }, 0)) *
+      (1 - modifiers.serverCpuOverheadRatio);
     for (const rack of state.racks) {
       const rackCompute =
         state.hardware
@@ -432,11 +443,18 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       computeBaseTrafficRps(state.tick + lookahead, state.sla.reputation) *
       state.sla.trafficMultiplier *
       peakWave;
+    const savingForCapstoneEarly =
+      state.era2Progress.capstonePrereqsMet &&
+      state.era2Progress.sustainedRpsMet &&
+      !state.era2Progress.capstoneCompleted;
     const needCompute =
-      projectedPeakRps > plannedComputeRps * 0.78 ||
-      (hasTech('tech_enterprise_hardware') &&
-        countOwnedAndPending(state, 'hw_rack_2u_ent') < 3 &&
-        state.money >= 2500);
+      (!savingForCapstoneEarly || state.traffic.tickAvailability < 0.96) &&
+      (projectedPeakRps > plannedComputeRps * 0.78 ||
+        (hasTech('tech_enterprise_hardware') &&
+          !state.era2Progress.sustainedRpsMet &&
+          countOwnedAndPending(state, 'hw_rack_2u_ent') < 1 &&
+          state.money >=
+            shopPrice(HARDWARE_BY_ID.hw_rack_2u_ent.purchaseCost) + 600));
 
     const totalGigabit = countOwnedAndPending(state, 'hw_switch_gigabit');
     const needGigabit =
@@ -453,7 +471,8 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       if (
         !freeTorRack &&
         state.money >=
-          HARDWARE_BY_ID.hw_switch_gigabit.purchaseCost + 350
+          shopPrice(HARDWARE_BY_ID.hw_switch_gigabit.purchaseCost) +
+            shopPrice(RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.purchaseCost)
       ) {
         const withRack = applyAction(state, { type: 'BUY_RACK_CABINET' });
         if (withRack.lastActionResult?.accepted) {
@@ -492,14 +511,18 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       needGigabit &&
       countOwnedAndPending(state, 'hw_switch_gigabit') === 0 &&
       hasTech('tech_gigabit_networking')
-        ? HARDWARE_BY_ID.hw_switch_gigabit.purchaseCost
+        ? shopPrice(HARDWARE_BY_ID.hw_switch_gigabit.purchaseCost)
         : 0;
 
-    if (needCompute && state.money >= gigabitReserve) {
+    const towerCount = countOwnedAndPending(state, 'hw_tower_recycled');
+    const cashBuffer = state.tick < 10 ? 0 : 250;
+    if (needCompute && state.money >= gigabitReserve + cashBuffer) {
       if (hasTech('tech_enterprise_hardware')) {
         if (
           state.money >=
-          HARDWARE_BY_ID.hw_rack_2u_ent.purchaseCost + gigabitReserve
+          shopPrice(HARDWARE_BY_ID.hw_rack_2u_ent.purchaseCost) +
+            gigabitReserve +
+            cashBuffer
         ) {
           const entPower = HARDWARE_BY_ID.hw_rack_2u_ent.powerDrawWatts;
           const entHeat = HARDWARE_BY_ID.hw_rack_2u_ent.heatOutputUnits;
@@ -527,8 +550,18 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           state = tryBuy(state, 'hw_rack_2u_ent');
         }
       } else if (
+        towerCount < 4 &&
         state.money >=
-        HARDWARE_BY_ID.hw_rack_1u.purchaseCost + gigabitReserve
+          shopPrice(HARDWARE_BY_ID.hw_tower_recycled.purchaseCost) +
+            gigabitReserve +
+            cashBuffer
+      ) {
+        state = tryBuy(state, 'hw_tower_recycled');
+      } else if (
+        state.money >=
+        shopPrice(HARDWARE_BY_ID.hw_rack_1u.purchaseCost) +
+          gigabitReserve +
+          cashBuffer
       ) {
         state = tryBuy(state, 'hw_rack_1u');
       }
@@ -537,39 +570,77 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
     if (
       needAc &&
       state.money >=
-        HARDWARE_BY_ID.hw_cooling_ac_basic.purchaseCost + gigabitReserve
+        shopPrice(HARDWARE_BY_ID.hw_cooling_ac_basic.purchaseCost) +
+          gigabitReserve +
+          cashBuffer
     ) {
       state = tryBuy(state, 'hw_cooling_ac_basic');
     }
 
-    // Power Zone + Floor UPS (0U) and redundant Perimeter Firewall once core capacity is covered
+    // Power Zone + Floor UPS (0U) and redundant Perimeter Firewall only while still building toward Era 2 prerequisites
+    const savingForCapstone =
+      state.era2Progress.capstonePrereqsMet &&
+      state.era2Progress.sustainedRpsMet &&
+      !state.era2Progress.capstoneCompleted;
     if (
+      !savingForCapstone &&
       !needCompute &&
       !needAc &&
       !needGigabit &&
       !state.room.powerZoneUnlocked &&
-      state.money >= 1300
+      state.money >= POWER_ZONE_CONFIG.unlockCost + 400
     ) {
       state = applyAction(state, { type: 'BUY_POWER_ZONE_UPGRADE' });
     }
     if (
+      !savingForCapstone &&
       !needCompute &&
       !needAc &&
       !needGigabit &&
       state.room.powerZoneUnlocked &&
       countOwnedAndPending(state, 'hw_ups_floor') === 0 &&
-      state.money >= 900
+      state.money >= shopPrice(HARDWARE_BY_ID.hw_ups_floor.purchaseCost) + 250
     ) {
       state = tryBuy(state, 'hw_ups_floor');
     }
     if (
+      !savingForCapstone &&
       !needCompute &&
       !needAc &&
       countOwnedAndPending(state, 'hw_firewall_edge') < 2 &&
       state.tick >= 300 &&
-      state.money >= 1000
+      state.money >= shopPrice(HARDWARE_BY_ID.hw_firewall_edge.purchaseCost) + 400
     ) {
       state = tryBuy(state, 'hw_firewall_edge');
+    }
+
+    // 3b. Dynamic Overclocking: boost servers modestly during normal/cheap electricity news when saturated; dial back on heat/price spikes
+    const evtElecMult = state.activeWorldEvent.electricityMultiplier;
+    const isHighSaturation =
+      state.traffic.incomingRps > Math.max(1, state.trafficMetrics.totalComputeCapacityRps) * 0.88;
+    for (const unit of state.hardware) {
+      if (
+        unit.category !== 'compute' ||
+        unit.status !== 'ONLINE' ||
+        !unit.isPoweredOn
+      ) {
+        continue;
+      }
+      const desiredTier: 0 | 1 | 2 =
+        state.room.temperatureC >= 27.5 ||
+        evtElecMult >= 1.35 ||
+        state.room.powerLoadRatio >= 0.85
+          ? 0
+          : isHighSaturation && evtElecMult <= 1.05 && state.room.temperatureC < 25.5
+            ? 1
+            : unit.overclockTier;
+      if (desiredTier !== unit.overclockTier) {
+        state = applyAction(state, {
+          type: 'SET_SERVER_OVERCLOCK',
+          nodeId: unit.id,
+          tier: desiredTier,
+        });
+      }
     }
 
     // 4. Tech tree & Era 2 Capstone research (strictly follow ordered queue with CAPEX reserve)
@@ -586,7 +657,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           type: 'START_RESEARCH',
           techId: capstoneId,
         });
-      } else {
+      } else if (!state.era2Progress.capstonePrereqsMet) {
         const nextTech = techOrder.find((techId) => !hasTech(techId));
         if (nextTech) {
           const node = TECH_BY_ID[nextTech];
@@ -600,6 +671,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           const prioritizePowerUpgrade =
             nextTech === 'tech_enterprise_hardware' ||
             nextTech === 'tech_ups_surge_protection';
+          const operatingBuffer = 300;
           const hardwareReserve =
             prioritizeNetworkTech || prioritizePowerUpgrade
               ? 0
@@ -607,12 +679,17 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
                 ? gigabitReserve
                 : needCompute
                   ? hasTech('tech_enterprise_hardware')
-                    ? HARDWARE_BY_ID.hw_rack_2u_ent.purchaseCost
-                    : HARDWARE_BY_ID.hw_rack_1u.purchaseCost
+                    ? shopPrice(HARDWARE_BY_ID.hw_rack_2u_ent.purchaseCost)
+                    : towerCount < 4
+                      ? shopPrice(HARDWARE_BY_ID.hw_tower_recycled.purchaseCost)
+                      : shopPrice(HARDWARE_BY_ID.hw_rack_1u.purchaseCost)
                   : needAc
-                    ? HARDWARE_BY_ID.hw_cooling_ac_basic.purchaseCost
+                    ? shopPrice(HARDWARE_BY_ID.hw_cooling_ac_basic.purchaseCost)
                     : 0;
-          if (prereqsOk && state.money >= node.moneyCost + hardwareReserve) {
+          if (
+            prereqsOk &&
+            state.money >= node.moneyCost + Math.max(operatingBuffer, hardwareReserve)
+          ) {
             state = applyAction(state, {
               type: 'START_RESEARCH',
               techId: nextTech,
@@ -654,12 +731,18 @@ describe('Full Headless Era 1 Simulation (Bot Progression & Serialization)', () 
     expect(deserialized).toEqual(finalState);
   });
 
-  it('produces identical end-to-end bot simulation results for the same seed (100% reproducible)', () => {
-    const first = runHeadlessEra1Bot(1337, 1800);
-    const second = runHeadlessEra1Bot(1337, 1800);
+  it(
+    'produces identical end-to-end bot simulation results for the same seed (100% reproducible)',
+    () => {
+      const first = runHeadlessEra1Bot(1337, 2000);
+      const second = runHeadlessEra1Bot(1337, 2000);
 
-    expect(first.status).toBe('era_2_unlocked');
-    expect(first.currentEra).toBe(2);
-    expect(first).toEqual(second);
-  });
+      expect(first.gameOverReason).toBeNull();
+      expect(first.era2Progress.capstoneCompleted).toBe(true);
+      expect(first.status).toBe('era_2_unlocked');
+      expect(first.currentEra).toBe(2);
+      expect(first).toEqual(second);
+    },
+    15000,
+  );
 });

@@ -31,7 +31,7 @@ export const SIMULATION_CONFIG: SimulationConfig = {
   slaRollingWindowTicks: 60,
   sustainedRpsWindowTicks: 120,
   era1TargetDurationMinTicks: 600,
-  era1TargetDurationMaxTicks: 900,
+  era1TargetDurationMaxTicks: 1050,
   initialRackUnits: 12,
   initialMaxPowerWatts: 3500,
   upgradedMaxPowerWatts: 8000,
@@ -59,7 +59,7 @@ export const RACK_ARCHITECTURE_CONFIG: RackArchitectureConfig = {
  */
 export const POWER_ZONE_CONFIG: PowerZoneConfig = {
   upgradeTechId: 'tech_power_zone_ups',
-  unlockCost: 550,
+  unlockCost: 1400,
   maxFloorUpsUnits: 2,
   floorUpsHardwareId: 'hw_ups_floor',
 } as const;
@@ -83,7 +83,7 @@ export const ERA1_RACK_INITIAL_SETUP: InitialRackSetup = {
 
 /**
  * Legacy starting physical inventory kept for simplified balance simulations.
- * Fits within initialRackUnits (5U / 12U) and initialMaxPowerWatts (145 W / 3500 W).
+ * Fits within initialRackUnits (0U floor + 1U ToR / 12U) and initialMaxPowerWatts (110 W / 3500 W).
  */
 export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
   { hardwareId: 'hw_tower_recycled', quantity: 1 },
@@ -92,17 +92,17 @@ export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
 
 /**
  * Calibrated Era 1 economic constants.
- * Combines an uptime-scaled hosting retainer ($3.50/tick) with per-request revenue ($0.17/req/tick)
- * and electricityCostPerKwTick ($2.50/kW·t) calibrated so overclocking extra OpEx in Flat/Valley tariffs
- * stays far cheaper than new-server CapEx over dozens of ticks, turning expensive only in Peak (2.3x) or high PUE.
+ * Combines an uptime-scaled hosting retainer ($3.50/tick) with per-request revenue ($0.136/req/tick, -20%)
+ * and electricityCostPerKwTick ($5.00/kW·t) calibrated so overclocking extra OpEx under normal/cheap news
+ * stays far cheaper than new-server CapEx over dozens of ticks, turning expensive only when a World Event spikes electricity or PUE climbs.
  */
 export const ECONOMY_CONFIG: EconomyConfig = {
   initialBudget: 1000,
   baseContractRevenuePerTick: 3.5,
-  revenuePerRequest: 0.17,
+  revenuePerRequest: 0.136,
   reputationRevenueBonusMax: 0.3,
   neutralReputation: 50,
-  electricityCostPerKwTick: 2.5,
+  electricityCostPerKwTick: 5.0,
   salvageRefundRate: 0.4,
   overdraftLimit: -500,
   bankruptcyGraceTicks: 30,
@@ -131,8 +131,8 @@ export const GRID_TIERS: readonly GridTierDefinition[] = [
     description:
       'Acometida trifásica industrial (8,000 W). Soporta múltiples racks cargados y doble A/C sin disparar protecciones.',
     contractedGridWatts: 8000,
-    upgradeCost: 650,
-    gridFixedCostPerTick: 0.65,
+    upgradeCost: 1500,
+    gridFixedCostPerTick: 0.75,
     requiredTechId: null,
   },
   {
@@ -142,8 +142,8 @@ export const GRID_TIERS: readonly GridTierDefinition[] = [
     description:
       'Línea dedicada de alta capacidad (18,000 W) directa desde cuadro general para expansión multi-armario.',
     contractedGridWatts: 18000,
-    upgradeCost: 1800,
-    gridFixedCostPerTick: 1.6,
+    upgradeCost: 4200,
+    gridFixedCostPerTick: 1.85,
     requiredTechId: null,
   },
   {
@@ -153,8 +153,8 @@ export const GRID_TIERS: readonly GridTierDefinition[] = [
     description:
       'Centro de transformación propio de CPD (40,000 W) preparado para escalar a clusters de virtualización.',
     contractedGridWatts: 40000,
-    upgradeCost: 4500,
-    gridFixedCostPerTick: 3.8,
+    upgradeCost: 10500,
+    gridFixedCostPerTick: 4.2,
     requiredTechId: null,
   },
 ] as const;

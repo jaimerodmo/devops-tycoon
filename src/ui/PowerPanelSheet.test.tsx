@@ -158,8 +158,8 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     expect(html).toContain('Absorbiendo pico');
     expect(html).toContain('8 kW Trifásica');
     expect(html).toContain('8 kW');
-    expect(html).toContain('$0.65/t');
-    expect(html).toContain('Contratar ($650)');
+    expect(html).toContain('$0.75/t');
+    expect(html).toContain('Contratar ($1500)');
   });
 
   it('shows amber underprovisioning warning when installedMaxWatts > contractedGridWatts', () => {
@@ -319,7 +319,7 @@ describe('Server Fronts Power & Overclock Controls (1U/2U & Tower)', () => {
 
     expect(htmlOc2).toContain('efv-btn-oc-2');
     expect(htmlOc2).toContain('+40%');
-    expect(htmlOc2).toContain('35/35 RPS · 100% · 231W');
+    expect(htmlOc2).toContain('35/70 RPS · 50% · 158W');
 
     const offTower = {
       ...towerUnit,

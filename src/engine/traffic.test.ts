@@ -177,8 +177,8 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     )!;
 
     // Rack 1 has 2x 2U Enterprise (400 RPS) behind Basic ToR (350 RPS) -> rack cap = 350 RPS
-    // Floor has 1x Recycled Tower (25 RPS) -> totalComputeCapacityRps = 375 RPS
-    // Tick 650 demand (> 390 RPS) exceeds totalComputeCapacityRps (375 RPS) while Edge (600 RPS) lets it in.
+    // Floor has 1x Recycled Tower (50 RPS) -> totalComputeCapacityRps = 400 RPS
+    // Tick 650 demand (> 400 RPS) exceeds totalComputeCapacityRps (400 RPS) while Edge (600 RPS) lets it in.
     const mixedOverloadState = {
       ...base,
       tick: 650,
@@ -207,14 +207,14 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     );
     const rackServedSum = rackServers.reduce((s, u) => s + u.servedRps, 0);
 
-    expect(next.trafficMetrics.incomingDemandRps).toBeGreaterThan(375);
-    expect(next.trafficMetrics.totalComputeCapacityRps).toBeCloseTo(375, 6);
+    expect(next.trafficMetrics.incomingDemandRps).toBeGreaterThan(400);
+    expect(next.trafficMetrics.totalComputeCapacityRps).toBeCloseTo(400, 6);
     expect(rackServedSum).toBeLessThanOrEqual(350 + 1e-9);
     expect(rackServedSum).toBeCloseTo(350, 6);
     expect(next.trafficMetrics.servedRps).toBeLessThanOrEqual(
       next.trafficMetrics.totalComputeCapacityRps + 1e-9,
     );
-    expect(next.trafficMetrics.servedRps).toBeCloseTo(375, 6);
+    expect(next.trafficMetrics.servedRps).toBeCloseTo(400, 6);
   });
 
   it('requires an operational Switch ToR inside each 5U rack for its mounted servers to receive traffic', () => {

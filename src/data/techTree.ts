@@ -14,7 +14,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Reduce un 60% la probabilidad de cables desconectados y ahorra 2 puntos de burnout en reparaciones de red.',
     prerequisites: [],
-    moneyCost: 250,
+    moneyCost: 750,
     researchTicks: 20,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -40,7 +40,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Purga automáticamente /var/log al superar el 80% de disco sin intervención ni burnout, a cambio de un 2% de overhead de CPU.',
     prerequisites: [],
-    moneyCost: 300,
+    moneyCost: 850,
     researchTicks: 25,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -66,7 +66,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Habilita alertas preventivas tempranas en HUD y consola (disco >= 75%, RAM >= 80%, temperatura >= 28 °C) e indicador de tendencia de tráfico.',
     prerequisites: [],
-    moneyCost: 350,
+    moneyCost: 900,
     researchTicks: 30,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -102,7 +102,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Añade supresores de picos en la acometida general, reduciendo un 15% adicional la probabilidad de fuentes PSU quemadas en toda la sala.',
     prerequisites: ['tech_cable_management'],
-    moneyCost: 500,
+    moneyCost: 1500,
     researchTicks: 35,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -123,7 +123,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Habilita la zona dedicada en el suelo del CPD para instalar SAIs de Suelo Centralizados (0U) sin ocupar espacio en los armarios.',
     prerequisites: [],
-    moneyCost: 550,
+    moneyCost: 1400,
     researchTicks: 20,
     unlocksHardwareIds: ['hw_ups_floor'],
     unlocksEraId: null,
@@ -144,7 +144,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Desbloquea el Switch ToR Gigabit Gestionado 1U (800 req/s por armario) y mejora el Rate Limiting al reducir en 50% la penalización SLA en picos.',
     prerequisites: ['tech_cable_management'],
-    moneyCost: 600,
+    moneyCost: 1800,
     researchTicks: 40,
     unlocksHardwareIds: ['hw_switch_gigabit'],
     unlocksEraId: null,
@@ -165,7 +165,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Reinicia automáticamente servidores congelados por fuga de memoria tras 10 ticks sin generar burnout en el ingeniero.',
     prerequisites: ['tech_bash_logrotate', 'tech_basic_monitoring'],
-    moneyCost: 650,
+    moneyCost: 2000,
     researchTicks: 45,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -186,7 +186,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Desbloquea el Servidor Rack 2U Enterprise (200 req/s, 260 W pico, RAID-1), logrando un 35% más de eficiencia energética por RPS.',
     prerequisites: ['tech_gigabit_networking', 'tech_ups_surge_protection'],
-    moneyCost: 1100,
+    moneyCost: 3800,
     researchTicks: 60,
     unlocksHardwareIds: ['hw_rack_2u_ent'],
     unlocksEraId: null,
@@ -201,7 +201,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Aumenta un 25% la disipación térmica efectiva de todas las unidades de A/C y reduce un 15% su consumo eléctrico.',
     prerequisites: ['tech_basic_monitoring'],
-    moneyCost: 900,
+    moneyCost: 3000,
     researchTicks: 50,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -227,7 +227,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Desbloquea la Unidad CRAC de Precisión (~2.8x capacidad de enfriamiento y mejor ratio W/frío) instalable o mejorable en los huecos murales de A/C.',
     prerequisites: ['tech_basic_monitoring'],
-    moneyCost: 850,
+    moneyCost: 2300,
     researchTicks: 40,
     unlocksHardwareIds: ['hw_cooling_crac'],
     unlocksEraId: null,
@@ -242,7 +242,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Cerramiento físico del pasillo frío en la sala (hasColdAisleContainment): aumenta un +35% la eficiencia de refrigeración de todos los A/C.',
     prerequisites: ['tech_crac_precision_cooling'],
-    moneyCost: 1200,
+    moneyCost: 4200,
     researchTicks: 50,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -263,7 +263,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Desbloquea el Chiller Industrial (6x capacidad de enfriamiento y máxima eficiencia W/frío) para racks de alta densidad energética.',
     prerequisites: ['tech_crac_precision_cooling'],
-    moneyCost: 1800,
+    moneyCost: 5500,
     researchTicks: 60,
     unlocksHardwareIds: ['hw_cooling_chiller'],
     unlocksEraId: null,
@@ -282,7 +282,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
       'tech_gigabit_networking',
       'tech_watchdog_daemon',
     ],
-    moneyCost: 2500,
+    moneyCost: 9000,
     researchTicks: 90,
     unlocksHardwareIds: [],
     unlocksEraId: 2,

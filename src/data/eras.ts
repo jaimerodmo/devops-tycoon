@@ -12,7 +12,7 @@ export const ERA2_UNLOCK_REQUIREMENT: EraUnlockRequirement = {
   sustainedTicks: 180,
   minRollingSla: 0.985,
   minReputation: 75,
-  minBudget: 4000,
+  minBudget: 9500,
   requiredTechId: 'tech_hypervisor_type1',
 } as const;
 

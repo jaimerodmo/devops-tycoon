@@ -5,12 +5,12 @@ import {
   HARDWARE_BY_ID,
   POWER_CONFIG,
   RACK_CABINETS_BY_ID,
+  WORLD_EVENTS_BY_ID,
 } from '../data/index.ts';
 import {
   applyAction,
   computeThermalPue,
   createInitialState,
-  getElectricityTariffForTick,
   stepTick,
 } from './index.ts';
 import type { GameState, HardwareInstance } from './index.ts';
@@ -485,7 +485,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     expect(recovered.traffic.tickAvailability).toBeGreaterThan(0.95);
   });
 
-  it('supports UPGRADE_GRID_TIER (increasing contractedGridWatts and gridFixedCostPerTick) and periodic Valley/Flat/Peak tariff cycle', () => {
+  it('supports UPGRADE_GRID_TIER (increasing contractedGridWatts and gridFixedCostPerTick) and bills electricity by activeWorldEvent multiplier', () => {
     let state = createInitialState({ initialBudget: 20000 });
     expect(state.room.gridTierId).toBe('grid_tier_1_mono');
     expect(state.room.contractedGridWatts).toBe(3500);
@@ -515,44 +515,48 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     const overMax = applyAction(state, { type: 'UPGRADE_GRID_TIER' });
     expect(overMax.lastActionResult?.accepted).toBe(false);
 
-    // Verify periodic 120-tick tariff schedule: FLAT (1.0x), PEAK (2.3x), VALLEY (0.8x)
-    expect(getElectricityTariffForTick(0).period).toBe('TARIFF_FLAT');
-    expect(getElectricityTariffForTick(0).multiplier).toBe(1.0);
-    expect(getElectricityTariffForTick(35).period).toBe('TARIFF_PEAK');
-    expect(getElectricityTariffForTick(35).multiplier).toBe(2.3);
-    expect(getElectricityTariffForTick(65).period).toBe('TARIFF_FLAT');
-    expect(getElectricityTariffForTick(65).multiplier).toBe(1.0);
-    expect(getElectricityTariffForTick(100).period).toBe('TARIFF_VALLEY');
-    expect(getElectricityTariffForTick(100).multiplier).toBe(0.8);
-    // Wraps periodically after 120 ticks
-    expect(getElectricityTariffForTick(155).period).toBe('TARIFF_PEAK');
-    expect(getElectricityTariffForTick(220).period).toBe('TARIFF_VALLEY');
-
-    // Verify variable electricity cost in stepTick scales directly with Valley (0.8x) vs Peak (2.3x)
-    const staticBase: GameState = {
-      ...createInitialState({ initialBudget: 10000 }),
-      // Turn off compute server so power draw is identical constant Watts across ticks
-      hardware: createInitialState().hardware.map((u) =>
-        u.category === 'compute' ? { ...u, status: 'OFFLINE_MANUAL' as const } : u,
-      ),
+    // Verify variable electricity cost scales directly with activeWorldEvent.electricityMultiplier
+    const withWorldEvent = (
+      eventId: keyof typeof WORLD_EVENTS_BY_ID,
+    ): GameState => {
+      const def = WORLD_EVENTS_BY_ID[eventId];
+      const baseInit = createInitialState({ initialBudget: 10000 });
+      return {
+        ...baseInit,
+        activeWorldEvent: {
+          id: def.id,
+          headline: def.headline,
+          subheadline: def.subheadline,
+          illustrationKey: def.illustrationKey,
+          electricityMultiplier: def.electricityMultiplier,
+          hardwarePriceMultiplier: def.hardwarePriceMultiplier,
+          remainingTicks: 30,
+          totalTicks: 50,
+        },
+        // Turn off compute server so power draw is identical constant Watts across checks
+        hardware: baseInit.hardware.map((u) =>
+          u.category === 'compute' ? { ...u, status: 'OFFLINE_MANUAL' as const } : u,
+        ),
+      };
     };
-    const flatStep = stepTick({ ...staticBase, tick: 5 }, QUIET_RNG); // tick 6 -> FLAT (1.0x)
-    const peakStep = stepTick({ ...staticBase, tick: 35 }, QUIET_RNG); // tick 36 -> PEAK (2.3x)
-    const valleyStep = stepTick({ ...staticBase, tick: 95 }, QUIET_RNG); // tick 96 -> VALLEY (0.8x)
+
+    const flatStep = stepTick(withWorldEvent('evt_quiet_day'), QUIET_RNG); // 1.0x
+    const spikeStep = stepTick(withWorldEvent('evt_churrocoin_mining'), QUIET_RNG); // 2.20x
+    const dropStep = stepTick(withWorldEvent('evt_intern_cold_fusion'), QUIET_RNG); // 0.50x
 
     expect(flatStep.room.tariffPeriod).toBe('TARIFF_FLAT');
-    expect(peakStep.room.tariffPeriod).toBe('TARIFF_PEAK');
-    expect(valleyStep.room.tariffPeriod).toBe('TARIFF_VALLEY');
+    expect(spikeStep.room.tariffPeriod).toBe('TARIFF_PEAK');
+    expect(dropStep.room.tariffPeriod).toBe('TARIFF_VALLEY');
     expect(flatStep.room.currentPowerWatts).toBeCloseTo(
-      peakStep.room.currentPowerWatts,
+      spikeStep.room.currentPowerWatts,
       6,
     );
-    expect(peakStep.economy.lastTickVariableElectricity).toBeCloseTo(
-      flatStep.economy.lastTickVariableElectricity * 2.3,
+    expect(spikeStep.economy.lastTickVariableElectricity).toBeCloseTo(
+      flatStep.economy.lastTickVariableElectricity * 2.2,
       6,
     );
-    expect(valleyStep.economy.lastTickVariableElectricity).toBeCloseTo(
-      flatStep.economy.lastTickVariableElectricity * 0.8,
+    expect(dropStep.economy.lastTickVariableElectricity).toBeCloseTo(
+      flatStep.economy.lastTickVariableElectricity * 0.5,
       6,
     );
   });
@@ -876,54 +880,65 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     expect(stepOffT2.hardware.find((h) => h.id === srv.id)?.servedRps).toBe(0);
   });
 
-  it('verifies in-engine that OC OpEx over dozens of ticks in Flat/Valley is far below new-server CapEx, turning expensive in Peak/high-PUE', () => {
+  it('verifies in-engine that OC OpEx over dozens of ticks in Normal/Cheap news is far below new-server CapEx, turning expensive under energy spike + high PUE', () => {
     const base = createInitialState({ initialBudget: 10000 });
     const srv = base.hardware.find((h) => h.hardwareId === 'hw_rack_1u')!;
-    const newServerCapex = HARDWARE_BY_ID.hw_rack_1u.purchaseCost; // $750
+    const newServerCapex = HARDWARE_BY_ID.hw_rack_1u.purchaseCost; // $1400
 
-    // Measure exact per-tick variable electricity delta from OC Tier 2 in Flat (tick 10), Valley (tick 100), Peak (tick 40)
-    const runAtTick = (tick: number, tier: 0 | 1 | 2, tempC: number) => {
+    const runWithNews = (
+      eventId: keyof typeof WORLD_EVENTS_BY_ID,
+      tier: 0 | 1 | 2,
+      tempC: number,
+    ) => {
+      const def = WORLD_EVENTS_BY_ID[eventId];
       let s: GameState = {
         ...base,
-        tick,
+        tick: 599, // Next tick 600 provides >200 RPS demand so 1U server is 100% saturated
         room: { ...base.room, temperatureC: tempC },
+        activeWorldEvent: {
+          id: def.id,
+          headline: def.headline,
+          subheadline: def.subheadline,
+          illustrationKey: def.illustrationKey,
+          electricityMultiplier: def.electricityMultiplier,
+          hardwarePriceMultiplier: def.hardwarePriceMultiplier,
+          remainingTicks: 30,
+          totalTicks: 50,
+        },
       };
       if (tier > 0) {
         s = applyAction(s, { type: 'SET_SERVER_OVERCLOCK', nodeId: srv.id, tier });
       }
-      // Keep tick high enough for 100% saturation (> 200 RPS) by shifting tick modulo 120 if needed
-      const saturatedTick = 600 + (tick % 120);
-      return stepTick({ ...s, tick: saturatedTick - 1 }, QUIET_RNG);
+      return stepTick(s, QUIET_RNG);
     };
 
-    // Flat (cycleTick 5 -> 1.0x), Valley (cycleTick 100 -> 0.8x), Peak (cycleTick 40 -> 2.3x)
-    const flatStock = runAtTick(5, 0, 22.0);
-    const flatOc2 = runAtTick(5, 2, 22.0);
-    const valleyStock = runAtTick(100, 0, 22.0);
-    const valleyOc2 = runAtTick(100, 2, 22.0);
-    const peakStock = runAtTick(40, 0, 22.0);
-    const peakOc2Hot = runAtTick(40, 2, 35.0); // Peak (2.3x) + PUE max (1.50)
+    const normalStock = runWithNews('evt_quiet_day', 0, 22.0); // 1.0x
+    const normalOc2 = runWithNews('evt_quiet_day', 2, 22.0);
+    const cheapStock = runWithNews('evt_intern_cold_fusion', 0, 22.0); // 0.5x
+    const cheapOc2 = runWithNews('evt_intern_cold_fusion', 2, 22.0);
+    const spikeStock = runWithNews('evt_churrocoin_mining', 0, 22.0); // 2.2x
+    const spikeOc2Hot = runWithNews('evt_churrocoin_mining', 2, 35.0); // 2.2x + PUE 1.50
 
-    const deltaFlatPerTick =
-      flatOc2.economy.lastTickVariableElectricity -
-      flatStock.economy.lastTickVariableElectricity;
-    const deltaValleyPerTick =
-      valleyOc2.economy.lastTickVariableElectricity -
-      valleyStock.economy.lastTickVariableElectricity;
-    const deltaPeakHotPerTick =
-      peakOc2Hot.economy.lastTickVariableElectricity -
-      peakStock.economy.lastTickVariableElectricity;
+    const deltaNormalPerTick =
+      normalOc2.economy.lastTickVariableElectricity -
+      normalStock.economy.lastTickVariableElectricity;
+    const deltaCheapPerTick =
+      cheapOc2.economy.lastTickVariableElectricity -
+      cheapStock.economy.lastTickVariableElectricity;
+    const deltaSpikeHotPerTick =
+      spikeOc2Hot.economy.lastTickVariableElectricity -
+      spikeStock.economy.lastTickVariableElectricity;
 
-    // Over 60 ticks (a full billing cycle) in Flat or Valley, OC extra OpEx is < 10% of buying a new $750 1U server
-    expect(deltaFlatPerTick * 60).toBeLessThan(newServerCapex * 0.1);
-    expect(deltaValleyPerTick * 60).toBeLessThan(newServerCapex * 0.1);
-    // And OC Tier 2 nets strongly positive cashflow in Flat/Valley
+    // Over 60 ticks in normal or cheap news, OC extra OpEx is < 10% of buying a new $1400 1U server
+    expect(deltaNormalPerTick * 60).toBeLessThan(newServerCapex * 0.1);
+    expect(deltaCheapPerTick * 60).toBeLessThan(newServerCapex * 0.1);
+    // And OC Tier 2 nets strongly positive cashflow under normal news
     expect(
-      flatOc2.economy.lastTickNetIncome - flatStock.economy.lastTickNetIncome,
+      normalOc2.economy.lastTickNetIncome - normalStock.economy.lastTickNetIncome,
     ).toBeGreaterThan(3.0);
 
-    // Peak (2.3x) + high PUE (1.50) multiplies the OC electricity surcharge dramatically
-    expect(deltaPeakHotPerTick).toBeGreaterThan(deltaFlatPerTick * 2.5);
-    expect(deltaPeakHotPerTick).toBeGreaterThan(deltaValleyPerTick * 3.0);
+    // Energy spike news (2.2x) + high PUE (1.50) multiplies the OC electricity surcharge dramatically
+    expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaNormalPerTick * 2.5);
+    expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaCheapPerTick * 5.0);
   });
 });
