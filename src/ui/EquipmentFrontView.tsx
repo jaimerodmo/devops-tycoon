@@ -166,7 +166,6 @@ export function EquipmentFrontView({
     gameState.activeIncidents.some(
       (inc) =>
         inc.targetHardwareId === unit.id ||
-        (unit.category === 'cooling' && inc.incidentId === 'inc_overheating') ||
         (unit.category === 'network' &&
           gameState.traffic.rateLimitRemainingTicks === 0 &&
           inc.incidentId === 'inc_traffic_spike'),
@@ -243,7 +242,7 @@ export function EquipmentFrontView({
         </button>
       ) : null}
 
-      {unit.status === 'AWAITING_INSTALL' ? (
+      {diagnosticIncident !== null ? null : unit.status === 'AWAITING_INSTALL' ? (
         <button
           type="button"
           className="efv-action-btn efv-btn-install"

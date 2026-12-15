@@ -12,7 +12,7 @@ const NEVER_RNG = () => 0.9999;
 const ALWAYS_RNG = () => 0.0;
 
 describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', () => {
-  it('triggers inc_disk_full_logs deterministically at 100% disk with 30-50% degraded RPS and resolves via PURGE_LOGS or RESOLVE_INCIDENT', () => {
+  it('triggers inc_disk_full_logs deterministically at 100% disk with 30-50% degraded RPS, rejects legacy bypasses, and resolves via APPLY_INCIDENT_FIX (PURGE_LOGS)', () => {
     let state = createInitialState();
     const server = state.hardware.find((h) => h.category === 'compute')!;
     const spec = HARDWARE_BY_ID[server.hardwareId];
@@ -47,28 +47,35 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     expect(degradedServer.effectiveRps).toBeLessThanOrEqual(nominalRps * 0.5);
     expect(nextWhileFull.traffic.servedRps).toBeGreaterThan(0);
 
-    // Resolve incident via legacy RESOLVE_INCIDENT
-    state = applyAction(state, {
+    // Legacy RESOLVE_INCIDENT, CLEAN_LOGS, and SMART_MAINTAIN must be rejected
+    const legacyResolve = applyAction(state, {
       type: 'RESOLVE_INCIDENT',
       incidentInstanceId: inc!.id,
     });
+    expect(legacyResolve.lastActionResult?.accepted).toBe(false);
+    expect(legacyResolve.activeIncidents).toHaveLength(1);
+
+    const legacyClean = applyAction(state, {
+      type: 'CLEAN_LOGS',
+      instanceId: server.id,
+    });
+    expect(legacyClean.lastActionResult?.accepted).toBe(false);
+    expect(legacyClean.activeIncidents).toHaveLength(1);
+
+    // Resolve incident strictly via APPLY_INCIDENT_FIX
+    state = applyAction(state, {
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: inc!.id,
+      fixType: 'PURGE_LOGS',
+    });
     expect(state.lastActionResult?.accepted).toBe(true);
-
-    for (
-      let i = 0;
-      i < INCIDENTS_BY_ID.inc_disk_full_logs.resolution.durationTicks;
-      i++
-    ) {
-      state = stepTick(state, NEVER_RNG);
-    }
-
     expect(state.activeIncidents.length).toBe(0);
     const recovered = state.hardware.find((h) => h.id === server.id)!;
     expect(recovered.status).toBe('ONLINE');
     expect(recovered.diskUsedRatio).toBeLessThan(0.5);
   });
 
-  it('triggers inc_psu_burnout as OFFLINE_FAULT, respects reduced base prob & UPS mitigation, and repairs with spare parts cost', () => {
+  it('triggers inc_psu_burnout as OFFLINE_FAULT, respects reduced base prob & UPS mitigation, and repairs only via APPLY_INCIDENT_FIX (REPLACE_PART)', () => {
     const base = createInitialState({ initialBudget: 1000 });
     const server = base.hardware.find((h) => h.category === 'compute')!;
 
@@ -93,10 +100,19 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       6,
     );
 
-    const moneyBefore = state.money;
-    state = applyAction(state, {
+    // Legacy RESOLVE_INCIDENT is rejected on server faults
+    const legacyAttempt = applyAction(state, {
       type: 'RESOLVE_INCIDENT',
       incidentInstanceId: psuInc!.id,
+    });
+    expect(legacyAttempt.lastActionResult?.accepted).toBe(false);
+    expect(legacyAttempt.activeIncidents).toHaveLength(1);
+
+    const moneyBefore = state.money;
+    state = applyAction(state, {
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: psuInc!.id,
+      fixType: 'REPLACE_PART',
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.money).toBeCloseTo(
@@ -104,13 +120,6 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       6,
     );
 
-    for (
-      let i = 0;
-      i < INCIDENTS_BY_ID.inc_psu_burnout.resolution.durationTicks;
-      i++
-    ) {
-      state = stepTick(state, NEVER_RNG);
-    }
     expect(state.hardware.find((h) => h.id === server.id)?.status).toBe('ONLINE');
     expect(
       state.activeIncidents.some((i) => i.incidentId === 'inc_psu_burnout'),
@@ -249,7 +258,7 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     );
   });
 
-  it('triggers inc_memory_leak_hang (OOM) at 100% RAM, degrades/intermittently serves RPS, and auto-restarts via tech_watchdog_daemon with zero burnout', () => {
+  it('triggers inc_memory_leak_hang (OOM) at 100% RAM, does not auto-restart over time even with tech_watchdog_daemon, and resolves via APPLY_INCIDENT_FIX (RESTART_OOM)', () => {
     const base = createInitialState();
     const tower = base.hardware.find((h) => h.category === 'compute')!;
 
@@ -284,24 +293,43 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       'DEGRADED',
     );
 
-    // Wait 10 ticks for Watchdog auto-restart delay
-    for (let i = 0; i < 10; i++) {
+    // Waiting 30 ticks must NOT auto-restart or resolve the incident
+    for (let i = 0; i < 30; i++) {
       state = stepTick(state, NEVER_RNG);
     }
+    expect(
+      state.activeIncidents.some((i) => i.id === oomInc!.id),
+    ).toBe(true);
     expect(state.hardware.find((h) => h.id === tower.id)?.status).toBe(
-      'REBOOTING',
+      'DEGRADED',
     );
-    expect(state.engineer.burnout).toBe(0);
 
-    // Wait 8 ticks for POST reboot completion
-    for (let i = 0; i < 8; i++) {
-      state = stepTick(state, NEVER_RNG);
-    }
+    // Legacy REBOOT_SERVER and RESOLVE_INCIDENT must be rejected
+    expect(
+      applyAction(state, { type: 'REBOOT_SERVER', instanceId: tower.id })
+        .lastActionResult?.accepted,
+    ).toBe(false);
+    expect(
+      applyAction(state, {
+        type: 'RESOLVE_INCIDENT',
+        incidentInstanceId: oomInc!.id,
+      }).lastActionResult?.accepted,
+    ).toBe(false);
+
+    // Explicit APPLY_INCIDENT_FIX (RESTART_OOM) clears the incident and resets memory
+    state = applyAction(state, {
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: oomInc!.id,
+      fixType: 'RESTART_OOM',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+    expect(
+      state.activeIncidents.some((i) => i.id === oomInc!.id),
+    ).toBe(false);
     const recovered = state.hardware.find((h) => h.id === tower.id)!;
     expect(recovered.status).toBe('ONLINE');
     expect(recovered.memoryLeakRatio).toBe(0);
-    expect(recovered.uptimeTicks).toBeLessThanOrEqual(1);
-    expect(state.engineer.burnout).toBe(0);
+    expect(recovered.uptimeTicks).toBe(0);
   });
 
   it('enforces reduced base probability and minimum global cooldown (>= 50 ticks) with zero new faults after resolving one', () => {
@@ -622,5 +650,148 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     expect(
       poorState.hardware.find((h) => h.id === psuInc.targetHardwareId)?.status,
     ).toBe('ONLINE');
+  });
+
+  it('keeps active server incidents persistent across 120+ ticks without APPLY_INCIDENT_FIX (zero TTL/auto-clear/watchdog auto-resolution)', () => {
+    const base = createInitialState({ initialBudget: 10000 });
+    const baseServer = base.hardware.find((h) => h.category === 'compute')!;
+    const servers = [
+      { ...baseServer, id: 'srv_disk', hostname: 'srv-disk-01' },
+      { ...baseServer, id: 'srv_oom', hostname: 'srv-oom-02' },
+      { ...baseServer, id: 'srv_heat', hostname: 'srv-heat-03' },
+      { ...baseServer, id: 'srv_psu', hostname: 'srv-psu-04' },
+    ];
+
+    let state: GameState = {
+      ...base,
+      tick: 200,
+      research: {
+        ...base.research,
+        completedTechIds: ['tech_bash_logrotate', 'tech_watchdog_daemon'],
+      },
+      room: {
+        ...base.room,
+        temperatureC: 24.0,
+        thermalState: 'optimal',
+      },
+      hardware: [
+        ...base.hardware.filter((h) => h.category !== 'compute'),
+        ...servers,
+      ],
+      activeIncidents: [
+        {
+          id: 'inc_persist_disk',
+          incidentId: 'inc_disk_full_logs',
+          targetHardwareId: 'srv_disk',
+          startedAtTick: 200,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+          rootCause: 'DISK_FULL',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
+        },
+        {
+          id: 'inc_persist_oom',
+          incidentId: 'inc_memory_leak_hang',
+          targetHardwareId: 'srv_oom',
+          startedAtTick: 200,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+          rootCause: 'OOM',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
+        },
+        {
+          id: 'inc_persist_heat',
+          incidentId: 'inc_overheating',
+          targetHardwareId: 'srv_heat',
+          startedAtTick: 200,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+          rootCause: 'OVERHEAT',
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Caída de RPS detectada',
+        },
+        {
+          id: 'inc_persist_psu',
+          incidentId: 'inc_psu_burnout',
+          targetHardwareId: 'srv_psu',
+          startedAtTick: 200,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+          rootCause: 'HARDWARE_FAULT',
+          isPowerOff: true,
+          discoveredClues: [],
+          symptomText: 'Host inaccesible (0 RPS)',
+        },
+      ],
+    };
+
+    // Inspecting via RUN_DIAGNOSTIC_CMD and trying legacy shortcuts must not resolve them
+    state = applyAction(state, {
+      type: 'RUN_DIAGNOSTIC_CMD',
+      incidentId: 'inc_persist_disk',
+      cmd: 'df',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
+
+    for (const id of [
+      'inc_persist_disk',
+      'inc_persist_oom',
+      'inc_persist_heat',
+      'inc_persist_psu',
+    ]) {
+      const res = applyAction(state, {
+        type: 'RESOLVE_INCIDENT',
+        incidentInstanceId: id,
+      });
+      expect(res.lastActionResult?.accepted).toBe(false);
+    }
+    for (const srvId of ['srv_disk', 'srv_oom', 'srv_heat', 'srv_psu']) {
+      const tap = applyAction(state, {
+        type: 'SMART_MAINTAIN',
+        target: { kind: 'hardware', instanceId: srvId },
+      });
+      expect(tap.lastActionResult?.accepted).toBe(false);
+    }
+
+    // Advance 120 ticks without calling APPLY_INCIDENT_FIX
+    for (let i = 0; i < 120; i++) {
+      state = stepTick(state, NEVER_RNG);
+    }
+
+    expect(state.status).toBe('running');
+    expect(state.tick).toBe(320);
+    for (const id of [
+      'inc_persist_disk',
+      'inc_persist_oom',
+      'inc_persist_heat',
+      'inc_persist_psu',
+    ]) {
+      expect(state.activeIncidents.some((inc) => inc.id === id)).toBe(true);
+    }
+    expect(state.hardware.find((h) => h.id === 'srv_disk')?.status).toBe('DEGRADED');
+    expect(state.hardware.find((h) => h.id === 'srv_oom')?.status).toBe('DEGRADED');
+    expect(state.hardware.find((h) => h.id === 'srv_heat')?.status).toBe(
+      'THERMAL_THROTTLED',
+    );
+    expect(state.hardware.find((h) => h.id === 'srv_psu')?.status).toBe(
+      'OFFLINE_FAULT',
+    );
   });
 });

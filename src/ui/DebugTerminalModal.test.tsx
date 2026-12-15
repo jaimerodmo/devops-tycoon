@@ -152,7 +152,10 @@ describe('Blind Incident Alert Banner, >_ Debug Buttons & DebugTerminalModal', (
     expect(html).not.toContain('PSU');
   });
 
-  it('shows prominent >_ Debug button on 1U, 2U, and Tower servers with active incidents', () => {
+  it('shows prominent >_ Debug button without legacy FIX/Reparar button on 1U, 2U, and Tower servers with active incidents', () => {
+    const onOpenDebug = vi.fn();
+    const onDispatch = vi.fn();
+
     const { state: state1u } = makeStateWithServerAndIncident({
       serverHardwareId: 'hw_rack_1u',
       hostname: 'srv-rack1u-01',
@@ -168,12 +171,16 @@ describe('Blind Incident Alert Banner, >_ Debug Buttons & DebugTerminalModal', (
         onSelectRack={vi.fn()}
         onClose={vi.fn()}
         onOpenTech={vi.fn()}
-        onOpenDebug={vi.fn()}
-        onDispatch={vi.fn()}
+        onOpenDebug={onOpenDebug}
+        onDispatch={onDispatch}
       />,
     );
     expect(html1u).toContain('&gt;_ Debug');
     expect(html1u).toContain('DEGRADADO');
+    expect(html1u).toContain('Retirar srv-rack1u-01');
+    expect(html1u).not.toContain('rfv-act-alert');
+    expect(html1u).not.toContain('>FIX<');
+    expect(onDispatch).not.toHaveBeenCalled();
 
     const { state: state2u } = makeStateWithServerAndIncident({
       serverHardwareId: 'hw_rack_2u_ent',
@@ -194,12 +201,15 @@ describe('Blind Incident Alert Banner, >_ Debug Buttons & DebugTerminalModal', (
         onSelectRack={vi.fn()}
         onClose={vi.fn()}
         onOpenTech={vi.fn()}
-        onOpenDebug={vi.fn()}
-        onDispatch={vi.fn()}
+        onOpenDebug={onOpenDebug}
+        onDispatch={onDispatch}
       />,
     );
     expect(html2u).toContain('&gt;_ Debug');
     expect(html2u).toContain('SIN RESP.');
+    expect(html2u).toContain('Retirar srv-rack2u-01');
+    expect(html2u).not.toContain('rfv-act-alert');
+    expect(html2u).not.toContain('>FIX<');
 
     const { state: stateTower, server: tower } = makeStateWithServerAndIncident({
       serverHardwareId: 'hw_tower_recycled',
@@ -214,13 +224,17 @@ describe('Blind Incident Alert Banner, >_ Debug Buttons & DebugTerminalModal', (
         unit={tower}
         onSelectHardware={vi.fn()}
         onClose={vi.fn()}
-        onOpenDebug={vi.fn()}
-        onDispatch={vi.fn()}
+        onOpenDebug={onOpenDebug}
+        onDispatch={onDispatch}
       />,
     );
     expect(htmlTower).toContain('&gt;_ Debug');
     expect(htmlTower).toContain('DEGRADADO');
+    expect(htmlTower).toContain('Retirar tower-01');
     expect(htmlTower).not.toContain('CALIENTE');
+    expect(htmlTower).not.toContain('efv-btn-alert');
+    expect(htmlTower).not.toContain('Reparar');
+    expect(onDispatch).not.toHaveBeenCalled();
   });
 
   it('renders DebugTerminalModal CONNECTED state with all 4 commands and 4 repair actions enabled', () => {

@@ -9,7 +9,7 @@ import { applyAction, createInitialState, stepTick } from './index.ts';
 import type { GameState } from './index.ts';
 
 describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
-  it('Priority 1: SMART_MAINTAIN resolves an active direct hardware incident before basic maintenance', () => {
+  it('Priority 1: SMART_MAINTAIN rejects server diagnostic incidents (requires Debug) and resolves non-diagnostic cable incidents before basic maintenance', () => {
     const base = createInitialState({ seed: 101 });
     const tower = base.hardware.find((h) => h.category === 'compute')!;
     let state: GameState = {
@@ -38,6 +38,39 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
       ],
     };
 
+    // Server diagnostic incident cannot be bypassed via SMART_MAINTAIN
+    const rejected = applyAction(state, {
+      type: 'SMART_MAINTAIN',
+      target: { kind: 'hardware', instanceId: tower.id },
+    });
+    expect(rejected.lastActionResult?.accepted).toBe(false);
+    expect(rejected.activeIncidents).toHaveLength(1);
+
+    // Non-diagnostic cable incident (rootCause === null) resolves via SMART_MAINTAIN -> RESOLVE_INCIDENT
+    state = {
+      ...base,
+      hardware: base.hardware.map((u) =>
+        u.id === tower.id ? { ...u, status: 'NETWORK_ISOLATED' } : u,
+      ),
+      activeIncidents: [
+        {
+          id: 'inc_test_cable',
+          incidentId: 'inc_network_cable_unplugged',
+          targetHardwareId: tower.id,
+          startedAtTick: 1,
+          remainingTicks: null,
+          trafficMultiplier: null,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+          watchdogTriggered: false,
+          rootCause: null,
+          isPowerOff: false,
+          discoveredClues: [],
+          symptomText: 'Pérdida de conectividad de enlace',
+        },
+      ],
+    };
+
     state = applyAction(state, {
       type: 'SMART_MAINTAIN',
       target: { kind: 'hardware', instanceId: tower.id },
@@ -46,10 +79,10 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.lastActionResult?.actionType).toBe('RESOLVE_INCIDENT');
     expect(state.engineer.activeTask?.kind).toBe('resolve_incident');
-    expect(state.engineer.activeTask?.targetIncidentId).toBe('inc_test_disk');
+    expect(state.engineer.activeTask?.targetIncidentId).toBe('inc_test_cable');
 
     const resolveTicks =
-      INCIDENTS_BY_ID.inc_disk_full_logs.resolution.durationTicks;
+      INCIDENTS_BY_ID.inc_network_cable_unplugged.resolution.durationTicks;
     for (let i = 0; i < resolveTicks; i++) {
       state = stepTick(state);
     }
@@ -57,13 +90,12 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
     expect(state.activeIncidents).toHaveLength(0);
     const updatedTower = state.hardware.find((h) => h.id === tower.id)!;
     expect(updatedTower.status).toBe('ONLINE');
-    expect(updatedTower.diskUsedRatio).toBeLessThan(0.5);
     const lastFb = state.recentFeedback[state.recentFeedback.length - 1];
     expect(lastFb?.text).toBe('Incidente resuelto');
     expect(lastFb?.targetHardwareId).toBe(tower.id);
   });
 
-  it('Priority 1 (room & global): SMART_MAINTAIN on A/C resolves overheating and on Firewall mitigates traffic spike', () => {
+  it('Priority 1 (room & global): SMART_MAINTAIN on A/C runs filter maintenance without clearing overheating, while Firewall mitigates traffic spike', () => {
     let state = createInitialState({ seed: 202, initialBudget: 2000 });
     state = applyAction(state, {
       type: 'BUY_HARDWARE',
@@ -89,7 +121,7 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
     }
     const ac = state.hardware.find((h) => h.category === 'cooling')!;
 
-    // Trigger room overheating incident and tap A/C
+    // Trigger room overheating incident and tap A/C: performs filter maintenance only, incident persists until APPLY_INCIDENT_FIX
     state = {
       ...state,
       room: { ...state.room, temperatureC: 42.0 },
@@ -117,17 +149,16 @@ describe('Smart Tap Maintenance, Priorities & Cooldowns', () => {
       target: { kind: 'hardware', instanceId: ac.id },
     });
     expect(state.lastActionResult?.accepted).toBe(true);
-    expect(state.lastActionResult?.actionType).toBe('RESOLVE_INCIDENT');
-    expect(state.engineer.activeTask?.targetIncidentId).toBe('inc_heat_1');
+    expect(state.lastActionResult?.actionType).toBe('MAINTAIN_HARDWARE');
+    expect(state.activeIncidents).toHaveLength(1);
 
-    // Complete overheating fix
-    for (
-      let i = 0;
-      i < INCIDENTS_BY_ID.inc_overheating.resolution.durationTicks;
-      i++
-    ) {
-      state = stepTick(state);
-    }
+    // Resolve overheating via Debug Terminal APPLY_INCIDENT_FIX (COOL_SERVER)
+    state = applyAction(state, {
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: 'inc_heat_1',
+      fixType: 'COOL_SERVER',
+    });
+    expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.activeIncidents).toHaveLength(0);
 
     // Trigger traffic spike and tap network switch/firewall

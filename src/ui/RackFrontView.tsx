@@ -363,7 +363,7 @@ export function RackFrontView({
           </button>
         ) : null}
 
-        {unit.status === 'AWAITING_INSTALL' ? (
+        {diagnosticIncident !== null ? null : unit.status === 'AWAITING_INSTALL' ? (
           <button
             type="button"
             className="rfv-act-btn rfv-act-install"

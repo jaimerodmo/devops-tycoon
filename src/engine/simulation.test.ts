@@ -3,6 +3,7 @@ import {
   ERA1_TRAFFIC_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   HARDWARE_BY_ID,
+  INCIDENT_FIX_BY_ROOT_CAUSE,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -289,9 +290,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           (inc) => inc.incidentId === 'inc_overheating',
         ) ??
         state.activeIncidents.find(
-          (inc) =>
-            inc.incidentId === 'inc_memory_leak_hang' &&
-            !hasTech('tech_watchdog_daemon'),
+          (inc) => inc.incidentId === 'inc_memory_leak_hang',
         ) ??
         state.activeIncidents.find(
           (inc) =>
@@ -307,10 +306,18 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       ) {
         state = applyAction(state, { type: 'TAKE_MICRO_BREAK' });
       } else if (urgentIncident) {
-        state = applyAction(state, {
-          type: 'RESOLVE_INCIDENT',
-          incidentInstanceId: urgentIncident.id,
-        });
+        if (urgentIncident.rootCause !== null) {
+          state = applyAction(state, {
+            type: 'APPLY_INCIDENT_FIX',
+            incidentId: urgentIncident.id,
+            fixType: INCIDENT_FIX_BY_ROOT_CAUSE[urgentIncident.rootCause],
+          });
+        } else {
+          state = applyAction(state, {
+            type: 'RESOLVE_INCIDENT',
+            incidentInstanceId: urgentIncident.id,
+          });
+        }
       } else {
         // 2b. Install arrived hardware deliveries at CPD door
         const atDoor = state.pendingDeliveries.find(

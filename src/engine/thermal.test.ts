@@ -181,19 +181,22 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
     };
 
     hotState = applyAction(hotState, {
-      type: 'RESOLVE_INCIDENT',
-      incidentInstanceId: 'inc_hot',
+      type: 'APPLY_INCIDENT_FIX',
+      incidentId: 'inc_hot',
+      fixType: 'COOL_SERVER',
     });
     expect(hotState.lastActionResult?.accepted).toBe(true);
+    expect(hotState.room.emergencyVentRemainingTicks).toBeGreaterThan(0);
+    expect(hotState.room.temperatureC).toBeLessThan(35.0);
+    expect(
+      hotState.activeIncidents.some((i) => i.incidentId === 'inc_overheating'),
+    ).toBe(false);
 
     for (let i = 0; i < 6; i++) {
       hotState = stepTick(hotState, NO_INCIDENT_RNG);
     }
     expect(hotState.room.emergencyVentRemainingTicks).toBeGreaterThan(0);
     expect(hotState.room.temperatureC).toBeLessThan(34.0);
-    expect(
-      hotState.activeIncidents.some((i) => i.incidentId === 'inc_overheating'),
-    ).toBe(false);
   });
 
   it('couples room heat generation directly to active IT Watts (Idle/Load & Eco Mode)', () => {
