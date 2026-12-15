@@ -1334,3 +1334,104 @@
   color: #e2e8f0;
 }
 
+/* Tower Compute Power Toggle & Overclock Controls (Mobile-First >= 44x44px) */
+.efv-chassis-powered-off {
+  background: linear-gradient(180deg, #1e2633 0%, #111827 100%);
+  box-shadow:
+    0 5px 0 #020617,
+    inset 0 4px 0 #475569;
+}
+
+.efv-chassis-powered-off .efv-tower-grid,
+.efv-chassis-powered-off .efv-meter-wrap {
+  opacity: 0.55;
+}
+
+.efv-chassis-oc-1 {
+  border-color: #f59e0b;
+  box-shadow:
+    0 0 0 2px rgba(245, 158, 11, 0.35),
+    0 5px 0 #020617,
+    inset 0 4px 0 #fbbf24;
+}
+
+.efv-chassis-oc-2 {
+  border-color: #f43f5e;
+  box-shadow:
+    0 0 0 2px rgba(244, 63, 94, 0.45),
+    0 5px 0 #020617,
+    inset 0 4px 0 #f43f5e;
+}
+
+.efv-chip-off {
+  border-color: #475569;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.efv-chip-oc-1 {
+  border-color: #f59e0b;
+  color: #fde68a;
+  background: rgba(120, 53, 15, 0.55);
+}
+
+.efv-chip-oc-2 {
+  border-color: #f43f5e;
+  color: #fbcfe8;
+  background: rgba(136, 19, 55, 0.65);
+}
+
+.efv-meter-fill-oc2 {
+  background: linear-gradient(90deg, #f43f5e 0%, #e879f9 100%);
+}
+
+.efv-power-oc-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.efv-btn-pwr-on {
+  min-width: 78px;
+  min-height: 44px;
+  background: #065f46;
+  color: #d1fae5;
+  border-color: #34d399;
+}
+
+.efv-btn-pwr-off {
+  min-width: 78px;
+  min-height: 44px;
+  background: #1e293b;
+  color: #94a3b8;
+  border-color: #64748b;
+}
+
+.efv-btn-oc {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.efv-btn-oc-0 {
+  background: #1e293b;
+  color: #cbd5e1;
+  border-color: #475569;
+}
+
+.efv-btn-oc-1 {
+  background: #b45309;
+  color: #fef3c7;
+  border-color: #fbbf24;
+}
+
+.efv-btn-oc-2 {
+  background: linear-gradient(180deg, #be123c 0%, #a21caf 100%);
+  color: #fdf2f8;
+  border-color: #f472b6;
+  box-shadow:
+    0 3px 0 #0f172a,
+    0 0 10px rgba(244, 63, 94, 0.45);
+}
+
+

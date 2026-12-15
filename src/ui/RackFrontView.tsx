@@ -1,10 +1,22 @@
 import { useEffect, useState } from 'react';
 import {
+  COMPUTE_RESOURCE_CONFIG,
   ECONOMY_CONFIG,
   HARDWARE_BY_ID,
+  MAINTENANCE_CONFIG,
+  POWER_CONFIG,
   RACK_CABINETS_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
+import type { OverclockTier } from '../data/index.ts';
+import {
+  getDerivedModifiers,
+  getEffectiveOverclockTier,
+  getOverclockProfile,
+  getThermalBand,
+  isServerInEcoMode,
+} from '../engine/index.ts';
+import { getHardwarePowerWatts } from '../engine/modifiers.ts';
 import type {
   ActiveIncident,
   GameAction,
@@ -67,8 +79,27 @@ export function findServerDiagnosticIncident(
   );
 }
 
-export function estimateUnitDisplayWatts(unit: HardwareInstance): number {
+export function estimateUnitDisplayWatts(
+  unit: HardwareInstance,
+  gameState?: GameState,
+): number {
+  if (gameState) {
+    if (gameState.room.isBreakerTripped) return 0;
+    const modifiers = getDerivedModifiers(gameState.research.completedTechIds);
+    const ecoActive =
+      unit.category === 'compute' &&
+      isServerInEcoMode(unit, gameState.room.ecoModeActive, gameState.racks);
+    return Math.round(
+      getHardwarePowerWatts(
+        unit,
+        modifiers,
+        gameState.activeIncidents,
+        ecoActive,
+      ),
+    );
+  }
   if (
+    !unit.isPoweredOn ||
     unit.status === 'AWAITING_INSTALL' ||
     unit.status === 'INSTALLING' ||
     unit.status === 'OFFLINE_MANUAL' ||
@@ -82,11 +113,11 @@ export function estimateUnitDisplayWatts(unit: HardwareInstance): number {
   }
   const spec = HARDWARE_BY_ID[unit.hardwareId];
   if (spec.category === 'compute') {
+    const ocPowerMult = getOverclockProfile(unit.overclockTier).powerMultiplier;
+    const effectiveMaxWatts = spec.powerDrawWatts * ocPowerMult;
+    const idleWatts = effectiveMaxWatts * POWER_CONFIG.serverIdlePowerRatio;
     const load = Math.max(0, Math.min(1, unit.cpuLoadRatio));
-    return Math.round(
-      spec.idlePowerDrawWatts +
-        (spec.powerDrawWatts - spec.idlePowerDrawWatts) * load,
-    );
+    return Math.round(idleWatts + (effectiveMaxWatts - idleWatts) * load);
   }
   if (spec.category === 'cooling' && unit.turboMode) {
     return Math.round(spec.powerDrawWatts * THERMAL_CONFIG.acTurboPowerMultiplier);
@@ -94,11 +125,144 @@ export function estimateUnitDisplayWatts(unit: HardwareInstance): number {
   return Math.round(spec.powerDrawWatts);
 }
 
+export interface ComputeServerTelemetry {
+  readonly isPoweredOn: boolean;
+  readonly ecoActive: boolean;
+  readonly effectiveOcTier: OverclockTier;
+  readonly nextOcTier: OverclockTier;
+  readonly ocShortLabel: '1.0x' | '+20%' | '+40%';
+  readonly displayWatts: number;
+  readonly effRps: number;
+  readonly srvRps: number;
+  readonly loadPct: number;
+  readonly canTogglePower: boolean;
+  readonly canCycleOverclock: boolean;
+  readonly telemetryLabel: string;
+}
+
+export function getComputeServerTelemetry(
+  unit: HardwareInstance,
+  gameState: GameState,
+  hasIncident: boolean,
+): ComputeServerTelemetry {
+  const spec = HARDWARE_BY_ID[unit.hardwareId];
+  const isPoweredOn = unit.isPoweredOn && unit.status !== 'OFFLINE_MANUAL';
+  const ecoActive = isServerInEcoMode(
+    unit,
+    gameState.room.ecoModeActive,
+    gameState.racks,
+  );
+  const effectiveOcTier = getEffectiveOverclockTier(unit, ecoActive);
+  const nextOcTier: OverclockTier =
+    effectiveOcTier === 0 ? 1 : effectiveOcTier === 1 ? 2 : 0;
+  const ocShortLabel: '1.0x' | '+20%' | '+40%' =
+    effectiveOcTier === 2 ? '+40%' : effectiveOcTier === 1 ? '+20%' : '1.0x';
+  const displayWatts = estimateUnitDisplayWatts(unit, gameState);
+
+  const nonConfigurableStatus =
+    unit.status === 'AWAITING_INSTALL' ||
+    unit.status === 'INSTALLING' ||
+    unit.status === 'OFFLINE_BROKEN' ||
+    unit.status === 'OFFLINE_FAULT' ||
+    unit.status === 'REBOOTING';
+
+  const canTogglePower =
+    !nonConfigurableStatus &&
+    unit.powerToggleCooldownRemaining === 0 &&
+    (isPoweredOn || !gameState.room.isBreakerTripped);
+
+  const canCycleOverclock =
+    !nonConfigurableStatus &&
+    isPoweredOn &&
+    !ecoActive &&
+    !gameState.room.isBreakerTripped;
+
+  if (!isPoweredOn) {
+    return {
+      isPoweredOn: false,
+      ecoActive,
+      effectiveOcTier: 0,
+      nextOcTier: 1,
+      ocShortLabel: '1.0x',
+      displayWatts: 0,
+      effRps: 0,
+      srvRps: 0,
+      loadPct: 0,
+      canTogglePower,
+      canCycleOverclock: false,
+      telemetryLabel: 'OFF · 0W',
+    };
+  }
+
+  const nominalRps = spec.specs.kind === 'compute' ? spec.specs.nominalRps : 80;
+  const modifiers = getDerivedModifiers(gameState.research.completedTechIds);
+  const thermalBand = getThermalBand(
+    gameState.room.temperatureC,
+    gameState.room.thermalShutdownActive,
+  );
+  const ocRpsFactor = getOverclockProfile(effectiveOcTier).rpsMultiplier;
+  const ecoRpsFactor = ecoActive ? POWER_CONFIG.ecoModeRpsMultiplier : 1.0;
+  const maintenanceBoostFactor =
+    unit.maintenanceBoostRemainingTicks > 0
+      ? 1 + MAINTENANCE_CONFIG.computeEfficiencyBonusRatio
+      : 1.0;
+  const ramFactor =
+    unit.ramUsedRatio >= COMPUTE_RESOURCE_CONFIG.ramSwapThresholdRatio
+      ? COMPUTE_RESOURCE_CONFIG.ramSwapThroughputMultiplier
+      : 1.0;
+
+  const hostRack =
+    unit.rackId !== null
+      ? gameState.racks.find((r) => r.id === unit.rackId)
+      : undefined;
+  const rackMissingTor = hostRack !== undefined && !hostRack.hasOperationalTor;
+
+  const instantEffRps =
+    gameState.room.isBreakerTripped || rackMissingTor
+      ? 0
+      : !hasIncident && unit.status === 'ONLINE'
+        ? Math.round(
+            nominalRps *
+              ocRpsFactor *
+              (1 - modifiers.serverCpuOverheadRatio) *
+              ramFactor *
+              thermalBand.performanceMultiplier *
+              maintenanceBoostFactor *
+              ecoRpsFactor,
+          )
+        : Math.round(
+            unit.effectiveRps > 0 ? unit.effectiveRps : nominalRps * ocRpsFactor,
+          );
+
+  const effRps = Math.max(0, instantEffRps);
+  const srvRps = Math.round(unit.servedRps);
+  const loadPct =
+    effRps > 0
+      ? Math.max(0, Math.min(100, Math.round((unit.servedRps / effRps) * 100)))
+      : Math.max(0, Math.min(100, Math.round(unit.cpuLoadRatio * 100)));
+
+  return {
+    isPoweredOn: true,
+    ecoActive,
+    effectiveOcTier,
+    nextOcTier,
+    ocShortLabel,
+    displayWatts,
+    effRps,
+    srvRps,
+    loadPct,
+    canTogglePower,
+    canCycleOverclock,
+    telemetryLabel: `${srvRps}/${effRps} RPS · ${loadPct}% · ${displayWatts}W`,
+  };
+}
+
 function getStatusLedClass(
   unit: HardwareInstance,
   hasIncident: boolean,
 ): 'ok' | 'warn' | 'err' | 'off' {
   if (
+    !unit.isPoweredOn ||
     unit.status === 'OFFLINE_MANUAL' ||
     unit.status === 'AWAITING_INSTALL' ||
     unit.status === 'INSTALLING'
@@ -296,7 +460,10 @@ export function RackFrontView({
 
   const totalRackWatts = Math.round(
     RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts +
-      rackUnits.reduce((sum, u) => sum + estimateUnitDisplayWatts(u), 0),
+      rackUnits.reduce(
+        (sum, u) => sum + estimateUnitDisplayWatts(u, gameState),
+        0,
+      ),
   );
 
   const payloadBays = buildPayloadBays(
@@ -328,7 +495,10 @@ export function RackFrontView({
     }
   };
 
-  const renderUnitActions = (unit: HardwareInstance) => {
+  const renderUnitActions = (
+    unit: HardwareInstance,
+    computeTelemetry?: ComputeServerTelemetry,
+  ) => {
     const spec = HARDWARE_BY_ID[unit.hardwareId];
     const refund = Math.round(
       spec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
@@ -342,13 +512,76 @@ export function RackFrontView({
       unit.status === 'INSTALLING';
     const onCooldown = unit.maintenanceCooldownRemaining > 0 && !hasIncident;
     const isArmedDelete = confirmDeleteId === unit.id;
+    const isCompute = computeTelemetry !== undefined;
 
     return (
       <div
         className={`rfv-unit-actions ${
           diagnosticIncident !== null ? 'rfv-unit-actions-debug' : ''
-        }`}
+        } ${isCompute ? 'rfv-unit-actions-compute' : ''}`}
       >
+        {isCompute ? (
+          <>
+            <button
+              type="button"
+              className={`rfv-act-btn ${
+                computeTelemetry.isPoweredOn
+                  ? 'rfv-act-pwr-on'
+                  : 'rfv-act-pwr-off'
+              }`}
+              disabled={!computeTelemetry.canTogglePower}
+              aria-pressed={computeTelemetry.isPoweredOn}
+              aria-label={
+                computeTelemetry.isPoweredOn
+                  ? `Apagar servidor ${unit.hostname}`
+                  : `Encender servidor ${unit.hostname}`
+              }
+              onClick={() => {
+                setConfirmDeleteId(null);
+                onDispatch({
+                  type: 'TOGGLE_SERVER_POWER',
+                  nodeId: unit.id,
+                });
+              }}
+            >
+              <span aria-hidden="true">⏻</span>
+              <span className="rfv-act-mini">
+                {unit.powerToggleCooldownRemaining > 0
+                  ? `${unit.powerToggleCooldownRemaining}t`
+                  : computeTelemetry.isPoweredOn
+                    ? 'ON'
+                    : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`rfv-act-btn rfv-act-oc rfv-act-oc-${computeTelemetry.effectiveOcTier}`}
+              disabled={!computeTelemetry.canCycleOverclock}
+              aria-label={
+                computeTelemetry.ecoActive
+                  ? `Overclock bloqueado por Modo Eco en ${unit.hostname}`
+                  : `Cambiar Overclock de ${unit.hostname} (actual ${computeTelemetry.ocShortLabel})`
+              }
+              onClick={() => {
+                setConfirmDeleteId(null);
+                onDispatch({
+                  type: 'SET_SERVER_OVERCLOCK',
+                  nodeId: unit.id,
+                  tier: computeTelemetry.nextOcTier,
+                });
+              }}
+            >
+              <span className="rfv-act-oc-top">⚡OC</span>
+              <span className="rfv-act-mini">
+                {computeTelemetry.ecoActive
+                  ? 'ECO'
+                  : computeTelemetry.ocShortLabel}
+              </span>
+            </button>
+          </>
+        ) : null}
+
         {diagnosticIncident !== null && onOpenDebug ? (
           <button
             type="button"
@@ -441,7 +674,7 @@ export function RackFrontView({
       const torSpec = HARDWARE_BY_ID[torUnit.hardwareId];
       const torMaxRps =
         torSpec.specs.kind === 'network' ? torSpec.specs.maxRps : 120;
-      const torWatts = estimateUnitDisplayWatts(torUnit);
+      const torWatts = estimateUnitDisplayWatts(torUnit, gameState);
       const isGbE = torUnit.hardwareId === 'hw_switch_gigabit';
       const hasIncident = gameState.activeIncidents.some(
         (inc) => inc.targetHardwareId === torUnit.id,
@@ -814,7 +1047,7 @@ export function RackFrontView({
       gameState.activeIncidents.some((inc) => inc.targetHardwareId === unit.id);
     const ledState = getStatusLedClass(unit, hasIncident);
     const statusTag = getShortStatusTag(unit, hasIncident, diagnosticIncident);
-    const unitWatts = estimateUnitDisplayWatts(unit);
+    const unitWatts = estimateUnitDisplayWatts(unit, gameState);
 
     // 2U Rackmount UPS faceplate (Battery / LCD display + lightning icon + charge bars)
     if (unit.category === 'power') {
@@ -905,28 +1138,37 @@ export function RackFrontView({
 
     // Compute Server 1U or 2U Enterprise faceplate
     const is2u = spanU >= 2;
-    const nominalRps =
-      spec.specs.kind === 'compute' ? spec.specs.nominalRps : 80;
-    const effRps = Math.round(
-      unit.effectiveRps > 0 ? unit.effectiveRps : nominalRps,
-    );
-    const srvRps = Math.round(unit.servedRps);
-    const loadPct =
-      effRps > 0 ? Math.max(0, Math.min(100, Math.round((srvRps / effRps) * 100))) : 0;
+    const telemetry = getComputeServerTelemetry(unit, gameState, hasIncident);
+    const computeLedState = !telemetry.isPoweredOn ? 'off' : ledState;
     const loadTone =
-      hasIncident || ledState === 'err'
+      hasIncident || computeLedState === 'err'
         ? 'err'
-        : loadPct >= 88
-          ? 'warn'
+        : telemetry.effectiveOcTier === 2
+          ? 'oc2'
+          : telemetry.effectiveOcTier === 1 || telemetry.loadPct >= 88
+            ? 'warn'
+            : is2u
+              ? 'ent'
+              : 'ok';
+    const chipClass = !telemetry.isPoweredOn
+      ? 'rfv-chip-off'
+      : telemetry.effectiveOcTier === 2
+        ? 'rfv-chip-oc-2'
+        : telemetry.effectiveOcTier === 1
+          ? 'rfv-chip-oc-1'
           : is2u
-            ? 'ent'
-            : 'ok';
+            ? 'rfv-chip-ent'
+            : '';
 
     return (
       <div
         key={bay.key}
-        className={`rfv-bay ${is2u ? 'rfv-bay-2u' : 'rfv-bay-1u'} rfv-faceplate ${
+        className={`rfv-bay ${is2u ? 'rfv-bay-2u' : 'rfv-bay-1u'} rfv-faceplate rfv-face-compute ${
           is2u ? 'rfv-face-srv2u' : 'rfv-face-srv1u'
+        } ${!telemetry.isPoweredOn ? 'rfv-face-powered-off' : ''} ${
+          telemetry.effectiveOcTier > 0
+            ? `rfv-face-oc-${telemetry.effectiveOcTier}`
+            : ''
         } ${hasIncident ? 'rfv-face-incident' : ''} ${
           diagnosticIncident !== null ? 'rfv-face-debug' : ''
         }`}
@@ -940,17 +1182,15 @@ export function RackFrontView({
         <div className="rfv-face-body">
           <div className="rfv-srv-header">
             <span
-              className={`rfv-led rfv-led-${ledState}`}
+              className={`rfv-led rfv-led-${computeLedState}`}
               aria-hidden="true"
             />
             <span className="rfv-unit-name">{unit.hostname}</span>
-            <span className="rfv-chip">
-              {srvRps}/{effRps} RPS
+            <span className={`rfv-chip ${chipClass}`}>
+              {telemetry.telemetryLabel}
             </span>
-            {statusTag ? (
+            {statusTag && telemetry.isPoweredOn ? (
               <span className="rfv-chip rfv-chip-alert">{statusTag}</span>
-            ) : is2u ? (
-              <span className="rfv-chip rfv-chip-ent">2U · {unitWatts}W</span>
             ) : null}
           </div>
 
@@ -962,7 +1202,7 @@ export function RackFrontView({
               {Array.from({ length: is2u ? 6 : 3 }).map((_, idx) => (
                 <span key={idx} className="rfv-drive-caddy">
                   <span
-                    className={`rfv-drive-led rfv-drive-led-${ledState}`}
+                    className={`rfv-drive-led rfv-drive-led-${computeLedState}`}
                     style={{ animationDelay: `${idx * 240}ms` }}
                   />
                 </span>
@@ -983,16 +1223,20 @@ export function RackFrontView({
 
           <div
             className="rfv-load-track"
-            aria-label={`Carga ${srvRps} de ${effRps} RPS`}
+            aria-label={
+              telemetry.isPoweredOn
+                ? `Carga ${telemetry.srvRps} de ${telemetry.effRps} RPS (${telemetry.loadPct}%)`
+                : 'Servidor apagado'
+            }
           >
             <div
               className={`rfv-load-fill rfv-load-fill-${loadTone}`}
-              style={{ width: `${loadPct}%` }}
+              style={{ width: `${telemetry.isPoweredOn ? telemetry.loadPct : 0}%` }}
             />
           </div>
         </div>
 
-        {renderUnitActions(unit)}
+        {renderUnitActions(unit, telemetry)}
 
         <div className="rfv-ear rfv-ear-right" aria-hidden="true">
           <span className="rfv-screw" />

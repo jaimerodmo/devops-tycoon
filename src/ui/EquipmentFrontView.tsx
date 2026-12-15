@@ -16,6 +16,7 @@ import { isServerHostDown } from './DebugTerminalModal.tsx';
 import {
   estimateUnitDisplayWatts,
   findServerDiagnosticIncident,
+  getComputeServerTelemetry,
 } from './RackFrontView.tsx';
 import './equipmentFrontView.css';
 
@@ -33,6 +34,7 @@ function getLedState(
   hasIncident: boolean,
 ): 'ok' | 'warn' | 'err' | 'off' {
   if (
+    !unit.isPoweredOn ||
     unit.status === 'OFFLINE_MANUAL' ||
     unit.status === 'AWAITING_INSTALL' ||
     unit.status === 'INSTALLING'
@@ -155,7 +157,7 @@ export function EquipmentFrontView({
   }, [confirmDeleteId]);
 
   const spec = HARDWARE_BY_ID[unit.hardwareId];
-  const unitWatts = estimateUnitDisplayWatts(unit);
+  const unitWatts = estimateUnitDisplayWatts(unit, gameState);
   const refund = Math.round(
     spec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
   );
@@ -792,37 +794,47 @@ export function EquipmentFrontView({
     }
 
     // 4. Servidor Torre (Standalone Floor Compute)
-    const nominalRps =
-      spec.specs.kind === 'compute' ? spec.specs.nominalRps : 25;
-    const effRps = Math.round(
-      unit.effectiveRps > 0 ? unit.effectiveRps : nominalRps,
+    const telemetry = getComputeServerTelemetry(
+      unit,
+      gameState,
+      hasRelevantIncident,
     );
-    const curRps = Math.round(unit.servedRps);
-    const loadPct =
-      effRps > 0
-        ? Math.max(0, Math.min(100, Math.round((curRps / effRps) * 100)))
-        : 0;
+    const towerRunning = isRunning && telemetry.isPoweredOn;
+    const towerLedState = !telemetry.isPoweredOn ? 'off' : ledState;
     const diskPct = Math.max(
       0,
       Math.min(100, Math.round(unit.diskUsedRatio * 100)),
     );
     const fillClass =
-      hasRelevantIncident || ledState === 'err'
+      hasRelevantIncident || towerLedState === 'err'
         ? 'efv-meter-fill-err'
-        : loadPct >= 88
-          ? 'efv-meter-fill-warn'
-          : 'efv-meter-fill-compute';
-    const fanSpeedClass = !isRunning
+        : telemetry.effectiveOcTier === 2
+          ? 'efv-meter-fill-oc2'
+          : telemetry.effectiveOcTier === 1 || telemetry.loadPct >= 88
+            ? 'efv-meter-fill-warn'
+            : 'efv-meter-fill-compute';
+    const fanSpeedClass = !towerRunning
       ? 'efv-fan-rotor-stopped'
-      : loadPct >= 75
+      : telemetry.effectiveOcTier > 0 || telemetry.loadPct >= 75
         ? 'efv-fan-rotor-fast'
         : '';
+    const chipOcClass = !telemetry.isPoweredOn
+      ? 'efv-chip-off'
+      : telemetry.effectiveOcTier === 2
+        ? 'efv-chip-oc-2'
+        : telemetry.effectiveOcTier === 1
+          ? 'efv-chip-oc-1'
+          : '';
 
     return (
       <div
         className={`efv-chassis efv-chassis-tower ${
-          hasRelevantIncident ? 'efv-chassis-incident' : ''
-        }`}
+          !telemetry.isPoweredOn ? 'efv-chassis-powered-off' : ''
+        } ${
+          telemetry.effectiveOcTier > 0
+            ? `efv-chassis-oc-${telemetry.effectiveOcTier}`
+            : ''
+        } ${hasRelevantIncident ? 'efv-chassis-incident' : ''}`}
       >
         <span className="efv-rivet efv-rivet-tl" aria-hidden="true" />
         <span className="efv-rivet efv-rivet-tr" aria-hidden="true" />
@@ -832,7 +844,7 @@ export function EquipmentFrontView({
         <div className="efv-top-strip">
           <div className="efv-top-id">
             <span
-              className={`efv-led efv-led-${ledState}`}
+              className={`efv-led efv-led-${towerLedState}`}
               aria-hidden="true"
             />
             <span className="efv-hostname">{unit.hostname}</span>
@@ -842,11 +854,13 @@ export function EquipmentFrontView({
                 % · {unit.maintenanceBoostRemainingTicks}t
               </span>
             ) : null}
-            {statusTag ? (
+            {statusTag && telemetry.isPoweredOn ? (
               <span className="efv-chip efv-chip-alert">{statusTag}</span>
             ) : null}
           </div>
-          <span className="efv-chip">⚡ {unitWatts}W</span>
+          <span className={`efv-chip ${chipOcClass}`}>
+            {telemetry.isPoweredOn ? `⚡ ${telemetry.displayWatts}W` : 'OFF · 0W'}
+          </span>
         </div>
 
         <div className="efv-tower-grid">
@@ -864,20 +878,20 @@ export function EquipmentFrontView({
             <div className="efv-tower-leds" aria-hidden="true">
               <span className="efv-mini-led-item">
                 <span
-                  className={`efv-mini-led-dot efv-led-${isRunning ? 'ok' : 'off'}`}
+                  className={`efv-mini-led-dot efv-led-${towerRunning ? 'ok' : 'off'}`}
                 />
                 PWR
               </span>
               <span className="efv-mini-led-item">
                 <span
                   className={`efv-mini-led-dot efv-led-${
-                    diskPct >= 85 ? 'err' : isRunning ? 'ok' : 'off'
+                    !towerRunning ? 'off' : diskPct >= 85 ? 'err' : 'ok'
                   }`}
                 />
                 HDD
               </span>
               <span className="efv-mini-led-item">
-                <span className={`efv-mini-led-dot efv-led-${ledState}`} />
+                <span className={`efv-mini-led-dot efv-led-${towerLedState}`} />
                 NET
               </span>
             </div>
@@ -899,19 +913,80 @@ export function EquipmentFrontView({
         <div className="efv-meter-wrap">
           <div className="efv-meter-row">
             <span>CÓMPUTO</span>
-            <span>
-              {curRps} / {effRps} RPS
-            </span>
+            <span>{telemetry.telemetryLabel}</span>
           </div>
           <div
             className="efv-meter-track"
-            aria-label={`Carga servidor ${curRps} de ${effRps} RPS`}
+            aria-label={
+              telemetry.isPoweredOn
+                ? `Carga servidor ${telemetry.srvRps} de ${telemetry.effRps} RPS (${telemetry.loadPct}%)`
+                : 'Servidor apagado'
+            }
           >
             <div
               className={`efv-meter-fill ${fillClass}`}
-              style={{ width: `${loadPct}%` }}
+              style={{ width: `${telemetry.isPoweredOn ? telemetry.loadPct : 0}%` }}
             />
           </div>
+        </div>
+
+        <div
+          className="efv-power-oc-row"
+          role="group"
+          aria-label={`Energía y Overclock de ${unit.hostname}`}
+        >
+          <button
+            type="button"
+            className={`efv-action-btn ${
+              telemetry.isPoweredOn ? 'efv-btn-pwr-on' : 'efv-btn-pwr-off'
+            }`}
+            disabled={!telemetry.canTogglePower}
+            aria-pressed={telemetry.isPoweredOn}
+            aria-label={
+              telemetry.isPoweredOn
+                ? `Apagar servidor ${unit.hostname}`
+                : `Encender servidor ${unit.hostname}`
+            }
+            onClick={() => {
+              setConfirmDeleteId(null);
+              onDispatch({
+                type: 'TOGGLE_SERVER_POWER',
+                nodeId: unit.id,
+              });
+            }}
+          >
+            <span aria-hidden="true">⏻</span>
+            <span>
+              {unit.powerToggleCooldownRemaining > 0
+                ? `${unit.powerToggleCooldownRemaining}t`
+                : telemetry.isPoweredOn
+                  ? 'ON'
+                  : 'OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`efv-action-btn efv-btn-oc efv-btn-oc-${telemetry.effectiveOcTier}`}
+            disabled={!telemetry.canCycleOverclock}
+            aria-label={
+              telemetry.ecoActive
+                ? `Overclock bloqueado por Modo Eco en ${unit.hostname}`
+                : `Cambiar Overclock de ${unit.hostname} (actual ${telemetry.ocShortLabel})`
+            }
+            onClick={() => {
+              setConfirmDeleteId(null);
+              onDispatch({
+                type: 'SET_SERVER_OVERCLOCK',
+                nodeId: unit.id,
+                tier: telemetry.nextOcTier,
+              });
+            }}
+          >
+            <span>
+              ⚡ OC · {telemetry.ecoActive ? 'ECO' : telemetry.ocShortLabel}
+            </span>
+          </button>
         </div>
 
         {renderActionDock('Mantener')}

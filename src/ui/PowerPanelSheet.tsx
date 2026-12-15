@@ -59,6 +59,12 @@ export function PowerPanelSheet({
   const puePenaltyWatts = Math.max(0, totalWatts - itWatts);
   const upsDischargingWatts = Math.max(0, room.upsDischargingWatts);
   const upsChargingWatts = Math.max(0, room.upsChargingWatts);
+  const installedMaxWatts = Math.max(0, room.installedMaxWatts);
+  const isUnderprovisioned =
+    installedMaxWatts > room.contractedGridWatts + 1e-6;
+  const overprovisionPct = Math.round(
+    (installedMaxWatts / contractedWatts) * 100,
+  );
 
   const totalPct = Math.round((totalWatts / contractedWatts) * 100);
   const barCapWatts = Math.max(contractedWatts, totalWatts);
@@ -85,6 +91,7 @@ export function PowerPanelSheet({
   for (const unit of gameState.hardware) {
     if (unit.category !== 'compute') continue;
     if (
+      !unit.isPoweredOn ||
       unit.status === 'AWAITING_INSTALL' ||
       unit.status === 'INSTALLING' ||
       unit.status === 'OFFLINE_MANUAL' ||
@@ -282,6 +289,35 @@ export function PowerPanelSheet({
                       : '0W'}
                 </strong>
               </div>
+            </div>
+
+            <div
+              className={`hud-power-provision-box ${
+                isUnderprovisioned ? 'hud-power-provision-warn' : ''
+              }`}
+              role={isUnderprovisioned ? 'status' : undefined}
+            >
+              <div className="hud-power-provision-row">
+                <span>
+                  Instalado: {Math.round(installedMaxWatts)}W /{' '}
+                  {Math.round(room.contractedGridWatts)}W contratados
+                </span>
+                <span
+                  className={`hud-badge ${
+                    isUnderprovisioned ? 'hud-badge-warn' : 'hud-badge-ok'
+                  }`}
+                >
+                  {isUnderprovisioned
+                    ? `⚠ Infraprovisionado (${overprovisionPct}%)`
+                    : `✓ ${overprovisionPct}%`}
+                </span>
+              </div>
+              {isUnderprovisioned ? (
+                <span className="hud-power-provision-note">
+                  Potencia pico instalada superior a la acometida: a plena carga
+                  o con OC puede saltar el diferencial.
+                </span>
+              ) : null}
             </div>
 
             <div className="hud-badge-row">

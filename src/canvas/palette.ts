@@ -119,6 +119,16 @@ export const PALETTE = {
   parcelLeft: 0xd97706,
   parcelRight: 0xb45309,
   parcelTape: 0xfef3c7,
+
+  // Server Power-Off & Overclock visual accents
+  serverOffFace: 0x1a2332,
+  towerOffTop: 0x475569,
+  towerOffBody: 0x283548,
+  towerOffBezel: 0x1a2332,
+  ocTier1: 0xf59e0b,
+  ocTier1Bright: 0xfbbf24,
+  ocTier2: 0xf43f5e,
+  ocTier2Glow: 0xe879f9,
 } as const;
 
 export const STROKE_CHUNKY = 2.5;
@@ -143,8 +153,10 @@ export function getHardwareAccentColor(
 export function getLedColors(
   unit: HardwareInstance,
   hasIncident: boolean,
+  effectiveOcTier: 0 | 1 | 2 = 0,
 ): readonly [number, number, number, number] {
   if (
+    !unit.isPoweredOn ||
     unit.status === 'OFFLINE_MANUAL' ||
     unit.status === 'AWAITING_INSTALL' ||
     unit.status === 'INSTALLING' ||
@@ -157,27 +169,46 @@ export function getLedColors(
     return [PALETTE.ledRed, PALETTE.ledOff, PALETTE.ledOff, PALETTE.ledOff];
   }
 
-  const pwr = unit.status === 'REBOOTING' ? PALETTE.ledAmber : PALETTE.ledGreen;
+  const pwr =
+    unit.status === 'REBOOTING'
+      ? PALETTE.ledAmber
+      : effectiveOcTier === 2
+        ? PALETTE.ocTier2
+        : effectiveOcTier === 1
+          ? PALETTE.ocTier1Bright
+          : PALETTE.ledGreen;
   const cpu =
     unit.status === 'HUNG'
       ? PALETTE.ledAmber
       : unit.status === 'THERMAL_THROTTLED'
         ? PALETTE.ledRed
-        : unit.ramUsedRatio >= 0.9 || unit.cpuLoadRatio >= 0.85
-          ? PALETTE.ledAmber
-          : PALETTE.ledGreen;
+        : effectiveOcTier === 2
+          ? PALETTE.ocTier2Glow
+          : effectiveOcTier === 1
+            ? PALETTE.ocTier1Bright
+            : unit.ramUsedRatio >= 0.9 || unit.cpuLoadRatio >= 0.85
+              ? PALETTE.ledAmber
+              : PALETTE.ledGreen;
   const disk =
     unit.status === 'DISK_FULL'
       ? PALETTE.ledRed
-      : unit.diskUsedRatio >= 0.85
-        ? PALETTE.ledAmber
-        : PALETTE.ledGreen;
+      : effectiveOcTier === 2
+        ? PALETTE.ocTier2
+        : effectiveOcTier === 1
+          ? PALETTE.ocTier1
+          : unit.diskUsedRatio >= 0.85
+            ? PALETTE.ledAmber
+            : PALETTE.ledGreen;
   const net =
     unit.status === 'NETWORK_ISOLATED'
       ? PALETTE.ledRed
       : hasIncident || unit.dropped503Rps > 0.1
         ? PALETTE.ledAmber
-        : PALETTE.ledGreen;
+        : effectiveOcTier === 2
+          ? PALETTE.ocTier2Glow
+          : effectiveOcTier === 1
+            ? PALETTE.ocTier1Bright
+            : PALETTE.ledGreen;
 
   return [pwr, cpu, disk, net];
 }
