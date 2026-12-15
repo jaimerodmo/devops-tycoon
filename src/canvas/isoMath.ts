@@ -32,6 +32,7 @@ export const WALL_HEIGHT = 118;
 
 export const DESK_TILE: GridPoint = { gx: 1, gy: 6 };
 export const DESK_STAND_TILE: GridPoint = { gx: 2, gy: 6 };
+export const DESK_SEAT_TILE: GridPoint = { gx: 1.28, gy: 6.26 };
 export const DOOR_WALL_GY = 5.4;
 
 /**
