@@ -15,6 +15,8 @@ import {
   ERAS,
   GRID_TIERS,
   HARDWARE_BY_ID,
+  INCIDENT_CONFIG,
+  INCIDENT_FIX_BY_ROOT_CAUSE,
   INCIDENTS_BY_ID,
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
@@ -756,7 +758,28 @@ describe('Era 1 Data Invariants & Sanity', () => {
           TECH_BY_ID[incident.resolution.reducedBurnoutByTechId],
         ).toBeDefined();
       }
+
+      expect(incident.symptomText.length).toBeGreaterThan(0);
+      if (incident.rootCause !== null) {
+        expect(INCIDENT_FIX_BY_ROOT_CAUSE[incident.rootCause]).toBeDefined();
+      }
     }
+
+    expect(
+      INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+    ).toBeGreaterThanOrEqual(45);
+    expect(
+      INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+    ).toBeLessThanOrEqual(60);
+    expect(INCIDENT_CONFIG.wrongFixBurnoutPenalty).toBe(5);
+    expect(INCIDENT_CONFIG.correctFixBurnoutRelief).toBeGreaterThan(0);
+    expect(INCIDENT_CONFIG.replacePartMoneyCost).toBeGreaterThan(0);
+    expect(
+      INCIDENTS_BY_ID.inc_disk_full_logs.effects.effectiveRpsMultiplier,
+    ).toBeGreaterThanOrEqual(0.3);
+    expect(
+      INCIDENTS_BY_ID.inc_disk_full_logs.effects.effectiveRpsMultiplier,
+    ).toBeLessThanOrEqual(0.5);
   });
 
   it('validates the Era 1 tech tree is an acyclic DAG with bidirectional hardware unlocks', () => {

@@ -63,7 +63,7 @@ $$\text{incomingRps}(t) = \max\Biggl(R_{\text{floor}},\; R_{\text{base}}(t, \tex
 | `cycleAmplitude` | $A_{\text{cycle}}$ | `0.15` | Olas rítmicas de demanda de `±15%`. |
 | `cyclePeriodTicks` | $P_{\text{cycle}}$ | `120` ticks | 1 ciclo completo cada 2 minutos (`1x`). |
 | `noiseMaxAmplitude` | $\sigma$ | `0.05` | Ruido PRNG acotado de `±5%` por tick. |
-| `inc_traffic_spike` | $M_{\text{spike}}$ | `1.8x – 2.5x` | Evento viral ("Efecto Slashdot") durante `35 – 50 ticks`, activo tras `t >= 120` con cooldown de `180 ticks`. |
+| `inc_traffic_spike` | $M_{\text{spike}}$ | `1.8x – 2.5x` | Evento viral ("Efecto Slashdot") durante `35 – 50 ticks`, activo tras `t >= 120` con cooldown de `200 ticks`. |
 
 ### 2.2 Hitos de Demanda Esperados (Curva de Referencia)
 
@@ -237,7 +237,7 @@ con $T_{\text{amb}} = 22.0^\circ\text{C}$, $Q_{\text{passive}} = 4.5$, $k_{\text
 | :--- | :--- | :---: | :---: | :--- |
 | `< 28.0 °C` | `optimal` | `1.00` | `1.0x` | Operación nominal. |
 | `28.0 – 35.99 °C` | `warm` | `0.85` | `1.5x` | Aviso preventivo; desgaste de PSU `+50%`. |
-| `36.0 – 44.99 °C` | `throttling` | `0.55` | `3.0x` | Puede disparar `inc_overheating` (`p = 0.08/tick`). |
+| `36.0 – 44.99 °C` | `throttling` | `0.55` | `3.0x` | Puede disparar `inc_overheating` (`p = 0.025/tick`; pasa a `OFFLINE_FAULT` si `temp >= 40.0 °C`). |
 | `>= 45.0 °C` | `shutdown` | `0.00` | `5.0x` | Apagado térmico garantizado hasta enfriar por debajo de **`38.0 °C`** (`shutdownRecoveryTempC`). |
 
 ### 4.2 Acoplamiento Térmico y Probabilidad de Fallo de Hardware
@@ -246,19 +246,20 @@ Para incidentes estocásticos sensibles al desgaste (`inc_psu_burnout`), la prob
 
 $$p_{\text{psu}, i}(t) = \min\Bigl(1,\; p_{\text{base}} \cdot M_{\text{fail}, i} \cdot M_{\text{wear}}(T_t) \cdot M_{\text{ups}}\Bigr)$$
 
-donde $p_{\text{base}} = 0.0012$, $M_{\text{fail}, i} \in \{1.4\text{ (Torre)},\; 1.0\text{ (1U)},\; 0.65\text{ (2U Ent)}\}$ y $M_{\text{ups}} = 0.30$ si hay un `hw_ups_basic` online (`1.0` sin UPS).
-- **Sin UPS a `22 °C`:** 1 Rack 1U falla cada `~833 ticks` (`13.9 min`); a `38 °C` (`3.0x` desgaste), falla cada `~278 ticks` (`4.6 min`).
-- **Con UPS a `22 °C`:** 1 Rack 2U Enterprise tiene $p = 0.000234/\text{tick}$ (MTBF `~4,274 ticks`).
+donde $p_{\text{base}} = 0.0004$, $M_{\text{fail}, i} \in \{1.4\text{ (Torre)},\; 1.0\text{ (1U)},\; 0.65\text{ (2U Ent)}\}$ y $M_{\text{ups}} = 0.30$ si hay un `hw_ups_basic` online (`1.0` sin UPS).
+- **Sin UPS a `22 °C`:** 1 Rack 1U falla cada `~2,500 ticks` (`41.7 min`); a `38 °C` (`3.0x` desgaste), falla cada `~833 ticks` (`13.9 min`).
+- **Con UPS a `22 °C`:** 1 Rack 2U Enterprise tiene $p = 0.000078/\text{tick}$ (MTBF `~12,820 ticks`).
+- **Cooldown global de incidentes (`INCIDENT_CONFIG`):** tras resolver cualquier fallo de servidor/sala/red, se activa un cooldown global mínimo de **`50 ticks`** sin nuevos fallos. Un fix incorrecto suma **`+5%` de estrés**, mientras que un fix correcto alivia **`-4%` de estrés**.
 
 ### 4.3 Disco (`/var/log`) y Memoria RAM (`COMPUTE_RESOURCE_CONFIG`)
 
 1. **Crecimiento de logs en disco:**
    $$\Delta \text{diskGb}_i = \bigl(\text{servedRps}_i + 3.0 \cdot \text{dropped503}_i\bigr) \cdot 0.035\;\text{GB/req}$$
-   > **Calibración respecto al GDD semilla:** La semilla `0.002 GB/req` del GDD tardaba `2,400 ticks` (`40 min`) en llenar la torre inicial de `120 GB`, dejando muertos `inc_disk_full_logs` y `tech_bash_logrotate` durante toda la Era 1. Al calibrar a **`0.035 GB/req`** con `25%` de uso base de SO, la torre inicial alcanza la alerta de `85%` en `~103 ticks` (`1.7 min`) y `100%` en `~129 ticks` (`2.1 min`), haciendo que `logrotate` resuelva un dolor operativo inmediato y medible.
+   > **Calibración respecto al GDD semilla:** La semilla `0.002 GB/req` del GDD tardaba `2,400 ticks` (`40 min`) en llenar la torre inicial de `120 GB`, dejando muertos `inc_disk_full_logs` y `tech_bash_logrotate` durante toda la Era 1. Al calibrar a **`0.035 GB/req`** con `25%` de uso base de SO, la torre inicial alcanza la alerta de `85%` en `~103 ticks` (`1.7 min`) y `100%` en `~129 ticks` (`2.1 min`), haciendo que `logrotate` resuelva un dolor operativo inmediato y medible. Al dispararse `DISK_FULL`, el servidor queda encendido y degradado al `40%` de RPS (`effectiveRpsMultiplier = 0.4`).
 
 2. **Uso de RAM y Fuga de Memoria (`inc_memory_leak_hang`):**
    $$\text{ramUsedRatio}_i(t) = \min\Bigl(1,\; 0.20 + 0.55 \cdot \text{cpuLoad}_i + \text{memoryLeakRatio}_i(t)\Bigr)$$
-   Tras superar `uptime > 150 ticks`, la fuga acumula `+0.0018 / tick` (`+0.18%/tick`). Al cruzar `90%` (`ramSwapThresholdRatio`), el servidor sufre *swapping* (`-50%` RPS) y riesgo de bloqueo (`p = 0.015/tick`), congelándose de forma determinista al `100%` (`inc_memory_leak_hang`).
+   Tras superar `uptime > 150 ticks`, la fuga acumula `+0.0018 / tick` (`+0.18%/tick`). Al cruzar `90%` (`ramSwapThresholdRatio`), el servidor sufre *swapping* (`-50%` RPS) y riesgo de incidente OOM (`p = 0.004/tick`), disparándose de forma determinista al `100%` (`inc_memory_leak_hang`, degradado al `40%` / intermitente).
 
 ---
 

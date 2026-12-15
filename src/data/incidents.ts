@@ -1,32 +1,61 @@
-import type { IncidentDefinition, IncidentId } from './types.ts';
+import type {
+  IncidentDefinition,
+  IncidentFixType,
+  IncidentGlobalConfig,
+  IncidentId,
+  IncidentRootCause,
+} from './types.ts';
+
+/**
+ * Global incident pacing, troubleshooting penalty/relief, and thermal shutdown thresholds.
+ */
+export const INCIDENT_CONFIG: IncidentGlobalConfig = {
+  globalCooldownTicksAfterResolution: 50,
+  overheatPowerOffTempC: 40.0,
+  wrongFixBurnoutPenalty: 5,
+  correctFixBurnoutRelief: 4,
+  replacePartMoneyCost: 120,
+} as const;
+
+export const INCIDENT_FIX_BY_ROOT_CAUSE: Readonly<
+  Record<IncidentRootCause, IncidentFixType>
+> = {
+  DISK_FULL: 'PURGE_LOGS',
+  OOM: 'RESTART_OOM',
+  OVERHEAT: 'COOL_SERVER',
+  HARDWARE_FAULT: 'REPLACE_PART',
+} as const;
 
 /**
  * Balanced Era 1 (Bare Metal) realistic incident definitions.
+ * Server faults hide their root cause behind generic symptoms so players must run diagnostics.
  * All probabilities are bounded in [0, 1] and parameterized for deterministic seeded PRNG simulation.
  */
 export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
   {
     id: 'inc_disk_full_logs',
     era: 1,
-    name: 'Disco Lleno (/var/log 100%)',
+    name: 'Alerta: Caída de RPS en Servidor',
     description:
-      'Los logs sin rotación saturan la partición raíz provocando errores ENOSPC y deteniendo el servicio del servidor afectado.',
+      'El nodo responde con fuerte degradación de throughput. Ejecuta comandos de diagnóstico para identificar la causa raíz.',
     scope: 'server',
+    rootCause: 'DISK_FULL',
+    symptomText: 'Caída de RPS detectada',
     trigger: {
       type: 'deterministic_threshold',
       baseProbPerTick: 1.0,
       minTick: 1,
-      cooldownTicks: 30,
+      cooldownTicks: 60,
       scalesWithThermalWear: false,
       thresholdMetric: 'diskUsedRatio',
       thresholdValue: 1.0,
       guaranteedThresholdValue: 1.0,
     },
     effects: {
-      effectiveRpsMultiplier: 0,
+      effectiveRpsMultiplier: 0.4,
       powerDrawMultiplier: 1.0,
-      heatOutputMultiplier: 0.4,
-      serverStatus: 'DISK_FULL',
+      heatOutputMultiplier: 0.85,
+      serverStatus: 'DEGRADED',
     },
     resolution: {
       actionId: 'purge_logs',
@@ -45,15 +74,17 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
   {
     id: 'inc_overheating',
     era: 1,
-    name: 'Sobrecalentamiento / Thermal Throttling',
+    name: 'Alerta: Anomalía de Rendimiento en Nodo',
     description:
-      'La temperatura de la sala supera los 36 °C, forzando throttling agresivo de CPU y triplicando el desgaste de componentes.',
+      'El rendimiento cae por estrés térmico; si la temperatura de sala es elevada el nodo puede sufrir apagado térmico de protección.',
     scope: 'room',
+    rootCause: 'OVERHEAT',
+    symptomText: 'Caída de RPS detectada',
     trigger: {
       type: 'conditional_stochastic',
-      baseProbPerTick: 0.08,
+      baseProbPerTick: 0.025,
       minTick: 1,
-      cooldownTicks: 30,
+      cooldownTicks: 60,
       scalesWithThermalWear: false,
       thresholdMetric: 'roomTempC',
       thresholdValue: 36.0,
@@ -83,15 +114,17 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
   {
     id: 'inc_psu_burnout',
     era: 1,
-    name: 'Fuente de Alimentación Quemada (PSU)',
+    name: 'Alerta: Host Inaccesible (0 RPS)',
     description:
-      'Un fallo eléctrico o fatiga térmica quema la fuente de alimentación de un servidor físico, dejándolo completamente fuera de servicio.',
+      'Un servidor ha caído a estado apagado sin respuesta SSH (0 RPS). Utiliza diagnóstico fuera de banda para revisar la placa base.',
     scope: 'server',
+    rootCause: 'HARDWARE_FAULT',
+    symptomText: 'Host inaccesible (0 RPS)',
     trigger: {
       type: 'stochastic',
-      baseProbPerTick: 0.0012,
+      baseProbPerTick: 0.0004,
       minTick: 60,
-      cooldownTicks: 90,
+      cooldownTicks: 120,
       scalesWithThermalWear: true,
       mitigatedByHardwareCategory: 'power',
       hardwareMitigationMultiplier: 0.3,
@@ -100,11 +133,11 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
       effectiveRpsMultiplier: 0,
       powerDrawMultiplier: 0,
       heatOutputMultiplier: 0,
-      serverStatus: 'OFFLINE_BROKEN',
+      serverStatus: 'OFFLINE_FAULT',
     },
     resolution: {
       actionId: 'replace_psu',
-      label: 'Reemplazar PSU física',
+      label: 'Reemplazar componente físico dañado',
       durationTicks: 10,
       moneyCost: 120,
       burnoutCost: 16,
@@ -122,11 +155,13 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
     description:
       'Una mención viral multiplica temporalmente el tráfico entrante entre 1.8x y 2.5x. Absorberlo con SLA >= 95% otorga reputación extra.',
     scope: 'global',
+    rootCause: null,
+    symptomText: 'Pico de tráfico entrante',
     trigger: {
       type: 'global_event',
-      baseProbPerTick: 0.003,
+      baseProbPerTick: 0.002,
       minTick: 120,
-      cooldownTicks: 180,
+      cooldownTicks: 200,
       scalesWithThermalWear: false,
       highReputationThreshold: 65,
       highReputationMultiplier: 1.5,
@@ -164,11 +199,13 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
     description:
       'Un latiguillo mal crimpado o golpeado desconecta un servidor (o el uplink del switch) provocando 100% de pérdida de paquetes.',
     scope: 'network',
+    rootCause: null,
+    symptomText: 'Pérdida de conectividad de enlace',
     trigger: {
       type: 'conditional_stochastic',
-      baseProbPerTick: 0.0018,
+      baseProbPerTick: 0.0006,
       minTick: 45,
-      cooldownTicks: 60,
+      cooldownTicks: 120,
       scalesWithThermalWear: false,
       thresholdMetric: 'connectedEquipmentCount',
       thresholdValue: 3,
@@ -201,15 +238,17 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
   {
     id: 'inc_memory_leak_hang',
     era: 1,
-    name: 'Proceso Zombi / Fuga de Memoria (OOM Hang)',
+    name: 'Alerta: Degradación de Servicio en Servidor',
     description:
-      'Una fuga de memoria progresiva en servidores con alto uptime degrada el rendimiento por swapping y termina congelando el sistema.',
+      'El nodo muestra latencia severa y RPS degradados o intermitentes. Inspecciona métricas del sistema operativo para diagnosticar.',
     scope: 'server',
+    rootCause: 'OOM',
+    symptomText: 'Caída de RPS detectada',
     trigger: {
       type: 'progressive_leak',
-      baseProbPerTick: 0.015,
+      baseProbPerTick: 0.004,
       minTick: 150,
-      cooldownTicks: 90,
+      cooldownTicks: 120,
       scalesWithThermalWear: false,
       thresholdMetric: 'ramUsedRatio',
       thresholdValue: 0.9,
@@ -217,14 +256,14 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
       minUptimeTicks: 150,
     },
     effects: {
-      effectiveRpsMultiplier: 0,
+      effectiveRpsMultiplier: 0.4,
       powerDrawMultiplier: 1.0,
-      heatOutputMultiplier: 0.85,
-      serverStatus: 'HUNG',
+      heatOutputMultiplier: 0.9,
+      serverStatus: 'DEGRADED',
     },
     resolution: {
       actionId: 'hard_reboot',
-      label: 'Hard Reboot físico (POST)',
+      label: 'Reiniciar servicio / liberar memoria',
       durationTicks: 8,
       moneyCost: 0,
       burnoutCost: 6,

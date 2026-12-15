@@ -1,16 +1,21 @@
 import type {
   BurnoutStateId,
+  DiagnosticCommand,
   ElectricityTariffPeriod,
   EraId,
   GridTierId,
   HardwareCategory,
   HardwareId,
+  IncidentFixType,
   IncidentId,
+  IncidentRootCause,
   RackCabinetId,
   SlaTierId,
   TechId,
   ThermalStateId,
 } from '../data/index.ts';
+
+export type { DiagnosticCommand, IncidentFixType, IncidentRootCause };
 
 /**
  * Deterministic pseudo-random number generator function returning a float in [0, 1).
@@ -45,6 +50,7 @@ export type HardwareStatus =
   | 'THERMAL_SHUTDOWN'
   | 'DISK_FULL'
   | 'OFFLINE_BROKEN'
+  | 'OFFLINE_FAULT'
   | 'NETWORK_ISOLATED'
   | 'HUNG'
   | 'REBOOTING'
@@ -134,6 +140,7 @@ export interface PendingDelivery {
 
 /**
  * An active operational incident affecting a server, switch, room, or global traffic.
+ * Root cause is stored internally while banners expose only generic symptomText until diagnosed.
  */
 export interface ActiveIncident {
   readonly id: string;
@@ -145,6 +152,10 @@ export interface ActiveIncident {
   readonly availabilitySum: number;
   readonly availabilitySamples: number;
   readonly watchdogTriggered: boolean;
+  readonly rootCause: IncidentRootCause | null;
+  readonly isPowerOff: boolean;
+  readonly discoveredClues: readonly string[];
+  readonly symptomText: string;
 }
 
 /**
@@ -381,13 +392,14 @@ export interface ActionResult {
   readonly actionType: GameAction['type'];
   readonly tick: number;
   readonly reason?: string;
+  readonly terminalOutput?: string;
 }
 
 /**
  * Current schema version for serialized GameState snapshots.
  * Increment whenever breaking/additive save structure changes require migration defaults.
  */
-export const CURRENT_SAVE_VERSION = 3;
+export const CURRENT_SAVE_VERSION = 4;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
@@ -413,6 +425,7 @@ export interface GameState {
   readonly pendingDeliveries: readonly PendingDelivery[];
   readonly activeIncidents: readonly ActiveIncident[];
   readonly incidentCooldowns: Readonly<Record<IncidentId, number>>;
+  readonly globalIncidentCooldownTicks: number;
   readonly engineer: EngineerState;
   readonly room: RoomState;
   readonly traffic: TrafficState;
@@ -497,6 +510,16 @@ export type GameAction =
   | { readonly type: 'RESET_BREAKER' }
   | { readonly type: 'UPGRADE_GRID_TIER'; readonly tierId?: GridTierId }
   | { readonly type: 'RESOLVE_INCIDENT'; readonly incidentInstanceId: string }
+  | {
+      readonly type: 'RUN_DIAGNOSTIC_CMD';
+      readonly incidentId: string;
+      readonly cmd: DiagnosticCommand;
+    }
+  | {
+      readonly type: 'APPLY_INCIDENT_FIX';
+      readonly incidentId: string;
+      readonly fixType: IncidentFixType;
+    }
   | { readonly type: 'REBOOT_SERVER'; readonly instanceId: string }
   | { readonly type: 'CLEAN_LOGS'; readonly instanceId: string }
   | { readonly type: 'MAINTAIN_HARDWARE'; readonly instanceId: string }

@@ -498,18 +498,39 @@ export function simulateTrafficAndComputeStep(params: {
       rackConnectedCount.set(unit.rackId, usedPorts + 1);
     }
 
-    const ramFactor =
-      unit.ramUsedRatio >= COMPUTE_RESOURCE_CONFIG.ramSwapThresholdRatio
-        ? COMPUTE_RESOURCE_CONFIG.ramSwapThroughputMultiplier
-        : 1.0;
-
+    let hasOomIncident = false;
     let serverIncidentFactor = 1.0;
     for (const inc of activeIncidents) {
       if (inc.targetHardwareId === unit.id) {
+        if (inc.isPowerOff) {
+          serverIncidentFactor = 0;
+          continue;
+        }
+        if (inc.rootCause === 'OOM') {
+          hasOomIncident = true;
+          // Deterministic intermittent/degraded throughput during OOM thrashing
+          const oomBurstMultiplier = (tick + i) % 4 === 0 ? 0.25 : 0.45;
+          serverIncidentFactor *= oomBurstMultiplier;
+          continue;
+        }
+        if (inc.rootCause === 'OVERHEAT') {
+          // Avoid compounding 0.55x twice when thermalBand is already 'throttling'
+          if (!isThermalThrottling) {
+            serverIncidentFactor *=
+              INCIDENTS_BY_ID[inc.incidentId].effects.effectiveRpsMultiplier;
+          }
+          continue;
+        }
         serverIncidentFactor *=
           INCIDENTS_BY_ID[inc.incidentId].effects.effectiveRpsMultiplier;
       }
     }
+
+    const ramFactor =
+      !hasOomIncident &&
+      unit.ramUsedRatio >= COMPUTE_RESOURCE_CONFIG.ramSwapThresholdRatio
+        ? COMPUTE_RESOURCE_CONFIG.ramSwapThroughputMultiplier
+        : 1.0;
 
     const maintenanceBoostFactor =
       unit.maintenanceBoostRemainingTicks > 0

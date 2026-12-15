@@ -307,6 +307,7 @@ export function getHardwarePowerWatts(
     instance.status === 'INSTALLING' ||
     instance.status === 'OFFLINE_MANUAL' ||
     instance.status === 'OFFLINE_BROKEN' ||
+    instance.status === 'OFFLINE_FAULT' ||
     instance.status === 'REBOOTING' ||
     instance.status === 'THERMAL_SHUTDOWN' ||
     instance.status === 'POWER_OUTAGE'
@@ -889,9 +890,11 @@ export function deriveHardwareStatus(
   const unitIncidents = activeIncidents.filter(
     (inc) => inc.targetHardwareId === instance.id,
   );
-  // Highest-priority critical hardware outages first
+  // Highest-priority critical hardware outages first (powered-off faults)
   for (const inc of unitIncidents) {
+    if (inc.isPowerOff) return 'OFFLINE_FAULT';
     const def = INCIDENTS_BY_ID[inc.incidentId];
+    if (def.effects.serverStatus === 'OFFLINE_FAULT') return 'OFFLINE_FAULT';
     if (def.effects.serverStatus === 'OFFLINE_BROKEN') return 'OFFLINE_BROKEN';
   }
 
@@ -905,12 +908,22 @@ export function deriveHardwareStatus(
       return 'NETWORK_ISOLATED';
   }
   for (const inc of unitIncidents) {
+    if (inc.rootCause === 'OVERHEAT' && !inc.isPowerOff) {
+      return 'THERMAL_THROTTLED';
+    }
     const def = INCIDENTS_BY_ID[inc.incidentId];
-    if (def.effects.serverStatus === 'DISK_FULL') return 'DISK_FULL';
+    if (def.effects.serverStatus === 'THERMAL_THROTTLED') {
+      return 'THERMAL_THROTTLED';
+    }
   }
   for (const inc of unitIncidents) {
+    if (inc.rootCause === 'DISK_FULL' || inc.rootCause === 'OOM') {
+      return 'DEGRADED';
+    }
     const def = INCIDENTS_BY_ID[inc.incidentId];
+    if (def.effects.serverStatus === 'DISK_FULL') return 'DISK_FULL';
     if (def.effects.serverStatus === 'HUNG') return 'HUNG';
+    if (def.effects.serverStatus === 'DEGRADED') return 'DEGRADED';
   }
 
   if (instance.category === 'compute') {

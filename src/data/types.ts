@@ -249,13 +249,36 @@ export type IncidentTriggerType =
   | 'progressive_leak'
   | 'global_event';
 
+export type IncidentRootCause =
+  | 'DISK_FULL'
+  | 'OOM'
+  | 'OVERHEAT'
+  | 'HARDWARE_FAULT';
+
+export type DiagnosticCommand = 'top' | 'df' | 'sensors' | 'ipmi';
+
+export type IncidentFixType =
+  | 'PURGE_LOGS'
+  | 'RESTART_OOM'
+  | 'COOL_SERVER'
+  | 'REPLACE_PART';
+
 export type ServerIncidentStatus =
   | 'DEGRADED'
   | 'DISK_FULL'
   | 'OFFLINE_BROKEN'
+  | 'OFFLINE_FAULT'
   | 'NETWORK_ISOLATED'
   | 'HUNG'
   | 'THERMAL_THROTTLED';
+
+export interface IncidentGlobalConfig {
+  readonly globalCooldownTicksAfterResolution: number;
+  readonly overheatPowerOffTempC: number;
+  readonly wrongFixBurnoutPenalty: number;
+  readonly correctFixBurnoutRelief: number;
+  readonly replacePartMoneyCost: number;
+}
 
 export interface IncidentTrigger {
   readonly type: IncidentTriggerType;
@@ -339,6 +362,8 @@ export interface IncidentDefinition {
   readonly name: string;
   readonly description: string;
   readonly scope: IncidentScope;
+  readonly rootCause: IncidentRootCause | null;
+  readonly symptomText: string;
   readonly trigger: IncidentTrigger;
   readonly effects: IncidentEffects;
   readonly resolution: IncidentResolution;

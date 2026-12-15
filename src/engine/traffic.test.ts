@@ -478,6 +478,10 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
       availabilitySum: 0,
       availabilitySamples: 0,
       watchdogTriggered: false,
+      rootCause: null,
+      isPowerOff: false,
+      discoveredClues: [] as const,
+      symptomText: 'Pico de tráfico entrante',
     };
 
     const oneEdgeSpike = stepTick(
