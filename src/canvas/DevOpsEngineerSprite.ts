@@ -1,6 +1,7 @@
 import { Container, Graphics } from 'pixi.js';
 import type { EngineerState } from '../engine/index.ts';
 import {
+  DESK_SEAT_TILE,
   DESK_STAND_TILE,
   DESK_TILE,
   findIsoPath,
@@ -441,11 +442,11 @@ export class DevOpsEngineerSprite {
       .fill({ color: PALETTE.skinShade })
       .stroke({ color: PALETTE.outline, width: 1.8 });
 
-    // Back ear (tucked cleanly under NOC earcup)
+    // Back ear (tucked cleanly behind NOC earcup so no stray edge pokes out)
     headBaseG
-      .circle(-11.0, -10.2, 3.4)
+      .circle(-10.2, -10.0, 2.5)
       .fill({ color: PALETTE.skinShade })
-      .stroke({ color: PALETTE.outline, width: 2 });
+      .stroke({ color: PALETTE.outline, width: 1.8 });
 
     // Clean chibi-proportioned rounded head (generous face width so eyes never crowd or overlap)
     headBaseG
@@ -462,152 +463,129 @@ export class DevOpsEngineerSprite {
       .fill({ color: PALETTE.skinHighlight, alpha: 0.52 });
     this.headGroup.addChild(headBaseG);
 
-    // --- Expressive Face Module (wide, cleanly separated eyes at x = -0.4 and x = +7.4) ---
-    // 1. Normal open eyes (white sclera + dark iris/pupil + dual cartoon catchlights)
-    const scleraG = new Graphics();
-    scleraG
-      .ellipse(-0.4, -10.3, 2.55, 3.35)
-      .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.55 });
-    scleraG
-      .ellipse(7.4, -10.3, 2.45, 3.25)
-      .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.55 });
-    // Crisp upper lash accent arcs for chibi expressiveness
-    scleraG
-      .moveTo(-2.9, -11.5)
-      .quadraticCurveTo(-0.4, -14.1, 2.1, -11.5)
-      .moveTo(5.0, -11.5)
-      .quadraticCurveTo(7.4, -14.0, 9.8, -11.5)
-      .stroke({ color: PALETTE.outline, width: 1.9 });
-    this.eyesNormal.addChild(scleraG);
-
+    // --- Expressive Face Module (widely separated, clean dark chibi eyes at x = -1.2 and x = +8.0) ---
+    // 1. Normal open eyes: simple dark chibi ovals with crisp white specular shine (never cross-eyed)
     const pupilsG = new Graphics();
-    // Subtle dark-blue iris ring + crisp black pupil
-    pupilsG.circle(0.1, -10.1, 1.65).fill({ color: 0x0c4a6e });
-    pupilsG.circle(7.8, -10.1, 1.58).fill({ color: 0x0c4a6e });
-    pupilsG.circle(0.2, -10.1, 1.25).fill({ color: PALETTE.outline });
-    pupilsG.circle(7.9, -10.1, 1.2).fill({ color: PALETTE.outline });
-    // Bright dual cartoon specular catchlights
-    pupilsG.circle(0.75, -11.1, 0.72).fill({ color: 0xffffff });
-    pupilsG.circle(8.4, -11.1, 0.7).fill({ color: 0xffffff });
-    pupilsG.circle(-0.5, -9.2, 0.38).fill({ color: 0xe0f2fe });
-    pupilsG.circle(7.2, -9.2, 0.36).fill({ color: 0xe0f2fe });
+    pupilsG.ellipse(-1.2, -10.2, 1.65, 2.35).fill({ color: PALETTE.outline });
+    pupilsG.ellipse(8.0, -10.2, 1.55, 2.25).fill({ color: PALETTE.outline });
+    // Single crisp white chibi catchlight per eye
+    pupilsG.circle(-0.65, -11.15, 0.72).fill({ color: 0xffffff });
+    pupilsG.circle(8.5, -11.15, 0.68).fill({ color: 0xffffff });
     this.pupilsGroup.addChild(pupilsG);
     this.eyesNormal.addChild(this.pupilsGroup);
 
-    // 2. Blinking closed eyelids (cleanly separated)
+    // 2. Blinking closed eyelids (cleanly separated at x = -1.2 and x = +8.0)
     this.eyesBlink
-      .moveTo(-2.7, -10.0)
-      .quadraticCurveTo(-0.4, -8.3, 1.9, -10.0)
-      .moveTo(5.1, -10.0)
-      .quadraticCurveTo(7.4, -8.3, 9.7, -10.0)
-      .stroke({ color: PALETTE.outline, width: 2.1 });
+      .moveTo(-3.2, -10.0)
+      .quadraticCurveTo(-1.2, -8.5, 0.8, -10.0)
+      .moveTo(6.0, -10.0)
+      .quadraticCurveTo(8.0, -8.5, 10.0, -10.0)
+      .stroke({ color: PALETTE.outline, width: 2.0, cap: 'round' });
     this.eyesBlink.visible = false;
 
     // 3. Happy "^ ^" celebratory eyes + warm cheek blush
     this.eyesHappy
-      .moveTo(-2.7, -9.6)
-      .quadraticCurveTo(-0.4, -13.0, 1.9, -9.6)
-      .moveTo(5.1, -9.6)
-      .quadraticCurveTo(7.4, -13.0, 9.7, -9.6)
-      .stroke({ color: PALETTE.outline, width: 2.2 });
+      .moveTo(-3.2, -9.6)
+      .quadraticCurveTo(-1.2, -12.6, 0.8, -9.6)
+      .moveTo(6.0, -9.6)
+      .quadraticCurveTo(8.0, -12.6, 10.0, -9.6)
+      .stroke({ color: PALETTE.outline, width: 2.1, cap: 'round' });
     this.eyesHappy
-      .ellipse(-2.4, -6.5, 2.2, 1.25)
+      .ellipse(-3.0, -6.5, 2.1, 1.2)
       .fill({ color: PALETTE.cheekBlush, alpha: 0.56 });
     this.eyesHappy
-      .ellipse(9.5, -6.5, 2.0, 1.2)
+      .ellipse(9.6, -6.5, 1.9, 1.15)
       .fill({ color: PALETTE.cheekBlush, alpha: 0.56 });
     this.eyesHappy.visible = false;
 
-    // 4. Stressed wide eyes with tired under-eye lines (Burnout >= 50, still cleanly separated!)
+    // 4. Stressed wide eyes with tired under-eye lines (Burnout >= 50, cleanly separated & centered)
     this.eyesStressed
-      .ellipse(-0.4, -10.3, 2.8, 3.6)
+      .ellipse(-1.2, -10.2, 2.15, 2.75)
       .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
+      .stroke({ color: PALETTE.outline, width: 1.5 });
     this.eyesStressed
-      .ellipse(7.4, -10.3, 2.7, 3.5)
+      .ellipse(8.0, -10.2, 2.05, 2.65)
       .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
-    this.eyesStressed.circle(0.1, -10.1, 1.05).fill({ color: PALETTE.outline });
-    this.eyesStressed.circle(7.8, -10.1, 1.0).fill({ color: PALETTE.outline });
+      .stroke({ color: PALETTE.outline, width: 1.5 });
+    this.eyesStressed.circle(-1.2, -10.2, 0.95).fill({ color: PALETTE.outline });
+    this.eyesStressed.circle(8.0, -10.2, 0.92).fill({ color: PALETTE.outline });
     this.eyesStressed
-      .moveTo(-2.6, -6.0)
-      .lineTo(1.4, -6.0)
-      .moveTo(5.2, -6.0)
-      .lineTo(9.2, -6.0)
-      .stroke({ color: PALETTE.skinShade, width: 1.5 });
+      .moveTo(-3.0, -6.4)
+      .lineTo(0.6, -6.4)
+      .moveTo(6.2, -6.4)
+      .lineTo(9.8, -6.4)
+      .stroke({ color: PALETTE.skinShade, width: 1.4, cap: 'round' });
     this.eyesStressed.visible = false;
 
     // 5. Lockout "X X" exhausted eyes (cleanly separated)
     this.eyesLockout
-      .moveTo(-2.3, -12.1)
-      .lineTo(1.5, -8.5)
-      .moveTo(1.5, -12.1)
-      .lineTo(-2.3, -8.5)
-      .moveTo(5.5, -12.1)
-      .lineTo(9.3, -8.5)
-      .moveTo(9.3, -12.1)
-      .lineTo(5.5, -8.5)
-      .stroke({ color: PALETTE.outline, width: 2.2 });
+      .moveTo(-2.9, -11.9)
+      .lineTo(0.5, -8.5)
+      .moveTo(0.5, -11.9)
+      .lineTo(-2.9, -8.5)
+      .moveTo(6.3, -11.9)
+      .lineTo(9.7, -8.5)
+      .moveTo(9.7, -11.9)
+      .lineTo(6.3, -8.5)
+      .stroke({ color: PALETTE.outline, width: 2.1, cap: 'round' });
     this.eyesLockout.visible = false;
 
     // Eyebrows (neutral / focused / stressed — aligned cleanly above each eye)
     this.browsNeutral
-      .moveTo(-2.6, -15.0)
-      .quadraticCurveTo(-0.4, -16.0, 1.8, -15.0)
-      .moveTo(5.2, -15.0)
-      .quadraticCurveTo(7.4, -16.0, 9.6, -15.0)
-      .stroke({ color: PALETTE.hair, width: 1.8 });
+      .moveTo(-3.1, -14.6)
+      .quadraticCurveTo(-1.2, -15.5, 0.7, -14.6)
+      .moveTo(6.1, -14.6)
+      .quadraticCurveTo(8.0, -15.5, 9.9, -14.6)
+      .stroke({ color: PALETTE.hair, width: 1.7, cap: 'round' });
 
     this.browsFocused
-      .moveTo(-2.6, -15.5)
-      .lineTo(2.0, -13.9)
-      .moveTo(5.0, -13.9)
-      .lineTo(9.7, -15.5)
-      .stroke({ color: PALETTE.outline, width: 2.0 });
+      .moveTo(-3.2, -15.1)
+      .lineTo(0.9, -13.7)
+      .moveTo(5.9, -13.7)
+      .lineTo(10.0, -15.1)
+      .stroke({ color: PALETTE.outline, width: 1.9, cap: 'round' });
     this.browsFocused.visible = false;
 
     this.browsStressed
-      .moveTo(-2.8, -14.2)
-      .lineTo(1.8, -16.0)
-      .moveTo(5.2, -16.0)
-      .lineTo(9.8, -14.2)
-      .stroke({ color: PALETTE.outline, width: 2.0 });
+      .moveTo(-3.2, -13.9)
+      .lineTo(0.8, -15.5)
+      .moveTo(6.0, -15.5)
+      .lineTo(10.0, -13.9)
+      .stroke({ color: PALETTE.outline, width: 1.9, cap: 'round' });
     this.browsStressed.visible = false;
 
-    // Mouths (centered cleanly at x = 3.6 between the two eyes)
+    // Mouths (centered cleanly at x = 3.4 between the two eyes)
     this.mouthNeutral
-      .moveTo(0.8, -4.4)
-      .quadraticCurveTo(3.6, -2.5, 6.4, -4.5)
-      .stroke({ color: PALETTE.outline, width: 1.8 });
+      .moveTo(1.0, -4.4)
+      .quadraticCurveTo(3.4, -2.7, 5.8, -4.5)
+      .stroke({ color: PALETTE.outline, width: 1.75, cap: 'round' });
 
     this.mouthFocused
-      .moveTo(1.1, -4.2)
-      .lineTo(6.2, -4.2)
-      .stroke({ color: PALETTE.outline, width: 1.9 });
+      .moveTo(1.2, -4.2)
+      .lineTo(5.6, -4.2)
+      .stroke({ color: PALETTE.outline, width: 1.85, cap: 'round' });
     this.mouthFocused.visible = false;
 
     this.mouthHappy
-      .moveTo(0.6, -5.0)
-      .lineTo(6.8, -5.0)
-      .quadraticCurveTo(3.7, -0.6, 0.6, -5.0)
+      .moveTo(0.8, -5.0)
+      .lineTo(6.2, -5.0)
+      .quadraticCurveTo(3.5, -0.9, 0.8, -5.0)
       .fill({ color: PALETTE.outline })
-      .stroke({ color: PALETTE.outline, width: 1.5 });
+      .stroke({ color: PALETTE.outline, width: 1.4 });
     this.mouthHappy
-      .ellipse(3.7, -3.0, 1.9, 1.05)
+      .ellipse(3.5, -3.1, 1.7, 0.95)
       .fill({ color: PALETTE.cheekBlush });
     this.mouthHappy.visible = false;
 
     this.mouthStressed
-      .moveTo(0.6, -4.0)
-      .quadraticCurveTo(2.1, -5.3, 3.6, -4.0)
-      .quadraticCurveTo(5.1, -2.7, 6.6, -4.0)
-      .stroke({ color: PALETTE.outline, width: 1.8 });
+      .moveTo(0.8, -4.0)
+      .quadraticCurveTo(2.1, -5.2, 3.4, -4.0)
+      .quadraticCurveTo(4.7, -2.8, 6.0, -4.0)
+      .stroke({ color: PALETTE.outline, width: 1.75, cap: 'round' });
     this.mouthStressed.visible = false;
 
     this.mouthLockout
-      .ellipse(3.6, -4.0, 2.2, 1.8)
+      .ellipse(3.4, -4.0, 2.0, 1.65)
       .fill({ color: PALETTE.outline });
     this.mouthLockout.visible = false;
 
@@ -670,51 +648,41 @@ export class DevOpsEngineerSprite {
     hairG
       .moveTo(-7.8, -15.2)
       .lineTo(-4.8, -17.6)
-      .stroke({ color: PALETTE.hairHighlight, width: 1.4 });
+      .stroke({ color: PALETTE.hairHighlight, width: 1.4, cap: 'round' });
     this.headGroup.addChild(hairG);
 
-    // --- Well-Integrated Gaming / NOC Headset with Boom Mic ---
+    // --- Clean Chunky NOC Headset with Crisp Boom Mic (zero stray pixels/strokes) ---
     const headHpG = new Graphics();
-    // Contoured padded headband hugging the hair crown cleanly
+    // Contoured padded headband hugging the hair crown cleanly with rounded caps
     headHpG
-      .arc(-0.2, -12.4, 13.0, Math.PI * 1.08, Math.PI * 1.9)
-      .stroke({ color: PALETTE.outline, width: 4.8 });
+      .arc(-0.2, -12.4, 12.8, Math.PI * 1.14, Math.PI * 1.84)
+      .stroke({ color: PALETTE.outline, width: 4.4, cap: 'round' });
     headHpG
-      .arc(-0.2, -12.4, 13.0, Math.PI * 1.1, Math.PI * 1.88)
-      .stroke({ color: PALETTE.headphoneBand, width: 2.5 });
+      .arc(-0.2, -12.4, 12.8, Math.PI * 1.16, Math.PI * 1.82)
+      .stroke({ color: PALETTE.headphoneBand, width: 2.3, cap: 'round' });
     // Top cyan NOC headband accent strip
     headHpG
-      .arc(-0.2, -12.4, 13.0, Math.PI * 1.38, Math.PI * 1.62)
-      .stroke({ color: PALETTE.computeBright, width: 1.9 });
+      .arc(-0.2, -12.4, 12.8, Math.PI * 1.4, Math.PI * 1.6)
+      .stroke({ color: PALETTE.computeBright, width: 1.8, cap: 'round' });
     // Sleek over-ear padded NOC cup
     headHpG
-      .roundRect(-14.2, -14.6, 7.0, 10.4, 3.3)
+      .roundRect(-13.8, -14.0, 6.4, 9.4, 3.0)
       .fill({ color: 0x1e293b })
-      .stroke({ color: PALETTE.outline, width: 2.1 });
-    // Inner soft ear cushion
+      .stroke({ color: PALETTE.outline, width: 2.0 });
+    // Clean cyan NOC ring LED
     headHpG
-      .roundRect(-8.8, -13.6, 2.2, 8.4, 1.1)
-      .fill({ color: 0x334155 });
-    // Glowing cyan gaming/NOC ring LED
-    headHpG
-      .circle(-11.2, -9.4, 2.2)
+      .circle(-10.6, -9.3, 1.8)
       .fill({ color: PALETTE.compute })
       .stroke({ color: PALETTE.outline, width: 1.1 });
-    headHpG.circle(-11.2, -9.4, 0.9).fill({ color: 0xe0f2fe });
-    // Articulated boom microphone curving cleanly toward mouth with foam windscreen + cyan LED
+    // Clean single-stroke boom microphone curving beside the cheek (never overlapping the mouth)
     headHpG
-      .moveTo(-10.2, -5.0)
-      .quadraticCurveTo(-5.8, -1.6, 0.2, -3.4)
-      .stroke({ color: PALETTE.outline, width: 2.2, cap: 'round' });
+      .moveTo(-10.2, -5.2)
+      .quadraticCurveTo(-6.6, -2.4, -2.2, -3.6)
+      .stroke({ color: PALETTE.outline, width: 1.9, cap: 'round' });
     headHpG
-      .moveTo(-10.2, -5.0)
-      .quadraticCurveTo(-5.8, -1.6, 0.2, -3.4)
-      .stroke({ color: 0x475569, width: 1.0, cap: 'round' });
-    headHpG
-      .roundRect(-0.8, -4.6, 3.0, 2.4, 1.1)
+      .roundRect(-3.2, -4.6, 2.6, 2.1, 1.0)
       .fill({ color: 0x1e293b })
       .stroke({ color: PALETTE.outline, width: 1.1 });
-    headHpG.circle(1.4, -3.4, 0.65).fill({ color: PALETTE.visor });
     this.headHeadphones.addChild(headHpG);
     this.headGroup.addChild(this.headHeadphones);
 
@@ -1121,8 +1089,8 @@ export class DevOpsEngineerSprite {
     this.mouthStressed.visible = expression === 'stressed';
     this.mouthLockout.visible = expression === 'lockout';
 
-    this.faceGroup.position.set(headTurnX, 0);
-    this.pupilsGroup.position.set(gazeX, gazeY);
+    this.faceGroup.position.set(headTurnX * 0.65, 0);
+    this.pupilsGroup.position.set(gazeX * 0.45, gazeY * 0.45);
   }
 
   private setHeadphonesMode(wornOnHead: boolean): void {
@@ -1210,30 +1178,48 @@ export class DevOpsEngineerSprite {
       return;
     }
 
-    // 1b. Priority 1b: Active Debug Terminal session -> sprint to DevOps Desk, lean in & type rapidly with cyan face glow
+    // 1b. Priority 1b: Active Debug Terminal session -> sprint to frontal ergonomic chair, sit facing monitors & type rapidly
     if (debugAtDesk) {
       this.tapCommand = null;
       this.celebrationTimer = 0;
-      const distToDesk = Math.hypot(
-        this.gx - DESK_STAND_TILE.gx,
-        this.gy - DESK_STAND_TILE.gy,
+      const distToSeat = Math.hypot(
+        this.gx - DESK_SEAT_TILE.gx,
+        this.gy - DESK_SEAT_TILE.gy,
       );
-      let arrived = distToDesk <= WAYPOINT_EPSILON;
+      let arrived = distToSeat <= WAYPOINT_EPSILON;
       if (!arrived) {
-        this.setPathTo(DESK_STAND_TILE, blockedTiles);
-        arrived = this.stepAlongPath(
-          SPRINT_TILES_PER_SEC * 1.45,
-          dt,
-          true,
-          isStressed,
-          onEmitFx,
-          false,
+        const distToStand = Math.hypot(
+          this.gx - DESK_STAND_TILE.gx,
+          this.gy - DESK_STAND_TILE.gy,
         );
+        if (distToSeat > 0.95 && distToStand > 0.35) {
+          this.setPathTo(DESK_STAND_TILE, blockedTiles);
+          this.stepAlongPath(
+            SPRINT_TILES_PER_SEC * 1.45,
+            dt,
+            true,
+            isStressed,
+            onEmitFx,
+            false,
+          );
+        } else {
+          // Step smoothly from aisle directly into the frontal chair seat
+          this.activePath = [DESK_SEAT_TILE];
+          this.pathGoalKey = 'desk_seat';
+          arrived = this.stepAlongPath(
+            SPRINT_TILES_PER_SEC * 1.45,
+            dt,
+            true,
+            isStressed,
+            onEmitFx,
+            false,
+          );
+        }
       }
       if (arrived) {
-        this.gx = DESK_STAND_TILE.gx;
-        this.gy = DESK_STAND_TILE.gy;
-        this.faceTowardsTile(DESK_TILE);
+        this.gx = DESK_SEAT_TILE.gx;
+        this.gy = DESK_SEAT_TILE.gy;
+        this.facing = -1;
         this.applyDebugDeskPose(isStressed, animDt, onEmitFx);
       }
       this.syncScreenTransform();
@@ -1700,26 +1686,25 @@ export class DevOpsEngineerSprite {
     animDt: number,
     onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void,
   ): void {
-    const engineerPos = isoToScreen(this.gx, this.gy);
     const deskPos = isoToScreen(DESK_TILE.gx, DESK_TILE.gy);
     const tap = Math.sin(this.clock * 28);
     const tapAlt = Math.cos(this.clock * 28);
     const screenPulse = 0.5 + 0.5 * Math.sin(this.clock * 9.5);
 
     this.rig.scale.set(this.facing, 1);
-    // Seated / perched leaned-forward height & angle facing the monitors
-    this.rig.position.y = 5.4;
-    this.rig.rotation = 0.14 + Math.abs(tap) * 0.015;
+    // Seated cleanly on the frontal ergonomic chair cushion, leaning slightly forward toward the monitors
+    this.rig.position.y = 1.6;
+    this.rig.rotation = 0.08 + Math.abs(tap) * 0.015;
     this.torsoGroup.position.y = TORSO_BASE_Y;
     this.torsoGroup.scale.set(1, 1);
     this.torsoGroup.rotation = 0.04;
 
-    // Seated / bent knees posture
+    // Seated / bent knees posture tucked neatly under the desk edge
     this.frontLegPivot.rotation = -0.84;
     this.backLegPivot.rotation = -0.68;
     this.frontShinPivot.rotation = 0.86;
     this.backShinPivot.rotation = 0.74;
-    this.shadow.scale.set(1.12, 1.04);
+    this.shadow.scale.set(0.72, 0.68);
 
     // Rapid alternating hands typing over the desk mechanical keyboard
     this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
@@ -1746,8 +1731,8 @@ export class DevOpsEngineerSprite {
 
     if (this.codeCooldown <= 0) {
       this.codeCooldown = 0.24;
-      const fxX = engineerPos.x + (deskPos.x - engineerPos.x) * 0.72;
-      const fxY = engineerPos.y + (deskPos.y - engineerPos.y) * 0.72 - 36;
+      const fxX = deskPos.x + 12;
+      const fxY = deskPos.y - 46;
       onEmitFx('code', fxX, fxY);
     }
   }

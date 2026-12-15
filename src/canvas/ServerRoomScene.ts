@@ -2812,6 +2812,11 @@ export class ServerRoomScene {
       this.deskHandle.monitorGlow.visible = this.debugMode;
     }
     this.sortableLayer.addChild(this.deskHandle.container);
+    if (this.deskHandle.extraContainers) {
+      for (const extra of this.deskHandle.extraContainers) {
+        this.sortableLayer.addChild(extra);
+      }
+    }
     this.blockedTiles.add(tileKey(DESK_TILE.gx, DESK_TILE.gy));
 
     if (!state) return;

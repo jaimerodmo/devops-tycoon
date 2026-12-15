@@ -78,6 +78,7 @@ export interface IsoMachineHandle {
   readonly danglingCable?: Container;
   readonly monitorGlow?: Graphics;
   readonly coffeeSteam?: Graphics;
+  readonly extraContainers?: readonly Container[];
 }
 
 export interface SpriteTextStyles {
@@ -403,12 +404,7 @@ export function buildDevOpsDeskSprite(params: {
 
   const g = new Graphics();
 
-  // 1. Soft projected isometric floor shadow under L-desk, chair & mini test-rack
-  const shChair = p(-23, -5, 0);
-  g.ellipse(shChair[0] + 2, shChair[1] + 2, 13, 6.5).fill({
-    color: PALETTE.outline,
-    alpha: 0.22,
-  });
+  // 1. Soft projected isometric floor shadow under L-desk & mini test-rack
   const shL0 = p(-17, -20, 0);
   const shL1 = p(21, -18, 0);
   const shL2 = p(21, 10, 0);
@@ -430,106 +426,7 @@ export function buildDevOpsDeskSprite(params: {
     shL5[1] + 3,
   ]).fill({ color: PALETTE.outline, alpha: 0.2 });
 
-  // 2. Ergonomic DevOps Chair with high contoured backrest on the interior upper-left side
-  const chairBaseC = p(-23, -5, 0);
-  // 5-spoke dark steel caster star base
-  const spokeAngles = [0.25, 1.5, 2.75, 4.0, 5.25];
-  for (const ang of spokeAngles) {
-    const sx = chairBaseC[0] + Math.cos(ang) * 9.5;
-    const sy = chairBaseC[1] + Math.sin(ang) * 4.7;
-    g.moveTo(chairBaseC[0], chairBaseC[1] - 1)
-      .lineTo(sx, sy)
-      .stroke({ color: PALETTE.outline, width: 3.4 });
-    g.moveTo(chairBaseC[0], chairBaseC[1] - 1)
-      .lineTo(sx, sy)
-      .stroke({ color: 0x475569, width: 1.6 });
-    g.circle(sx, sy + 0.8, 1.7).fill({ color: 0x1e293b });
-  }
-  // Pneumatic cylinder column
-  g.rect(chairBaseC[0] - 2.2, chairBaseC[1] - 13, 4.4, 12.5)
-    .fill({ color: 0x334155 })
-    .stroke({ color: PALETTE.outline, width: 1.7 });
-
-  // Tall contoured ergonomic backrest (outer upper-left edge so silhouette is unmistakable)
-  drawCuboid(g, {
-    u0: -32.5,
-    u1: -27.5,
-    v0: -11.5,
-    v1: 1.5,
-    z0: 16,
-    z1: 35,
-    top: 0x475569,
-    left: 0x1e293b,
-    right: 0x334155,
-    strokeWidth: 2.0,
-  });
-  // Breathable cyan-blue lumbar mesh inlay on backrest front (+u face)
-  const bm0 = p(-27.4, -9.8, 33.2);
-  const bm1 = p(-27.4, -0.2, 33.2);
-  const bm2 = p(-27.4, -0.2, 18.5);
-  const bm3 = p(-27.4, -9.8, 18.5);
-  g.poly([bm0[0], bm0[1], bm1[0], bm1[1], bm2[0], bm2[1], bm3[0], bm3[1]])
-    .fill({ color: PALETTE.hoodie })
-    .stroke({ color: PALETTE.outline, width: 1.2 });
-  // Cyan top lumbar highlight stripe
-  const bl0 = p(-27.3, -8.5, 29.5);
-  const bl1 = p(-27.3, -1.5, 29.5);
-  g.moveTo(bl0[0], bl0[1])
-    .lineTo(bl1[0], bl1[1])
-    .stroke({ color: PALETTE.computeBright, width: 1.6 });
-  // Ergonomic headrest pillow
-  drawCuboid(g, {
-    u0: -32.2,
-    u1: -27.2,
-    v0: -9.5,
-    v1: -0.5,
-    z0: 35.5,
-    z1: 41.2,
-    top: PALETTE.computeBright,
-    left: PALETTE.hoodieShade,
-    right: PALETTE.hoodie,
-    strokeWidth: 1.8,
-  });
-  // Contoured ergonomic seat cushion
-  drawCuboid(g, {
-    u0: -29,
-    u1: -14.5,
-    v0: -12,
-    v1: 2,
-    z0: 12.5,
-    z1: 16.5,
-    top: PALETTE.hoodieLight,
-    left: PALETTE.hoodie,
-    right: PALETTE.hoodieShade,
-    strokeWidth: 1.9,
-  });
-  // Compact dark ergonomic armrests
-  drawCuboid(g, {
-    u0: -27.5,
-    u1: -17.5,
-    v0: -13.2,
-    v1: -10.8,
-    z0: 19.5,
-    z1: 22,
-    top: 0x475569,
-    left: 0x1e293b,
-    right: 0x334155,
-    strokeWidth: 1.4,
-  });
-  drawCuboid(g, {
-    u0: -27.5,
-    u1: -17.5,
-    v0: 0.8,
-    v1: 3.2,
-    z0: 19.5,
-    z1: 22,
-    top: 0x475569,
-    left: 0x1e293b,
-    right: 0x334155,
-    strokeWidth: 1.4,
-  });
-
-  // 3. Dark Steel Technical Frame, Legs & Under-Desk Cable Management Tray (canaleta)
+  // 2. Dark Steel Technical Frame (two clean right-side legs; left L-wing supported by mini test-rack)
   const drawSteelLeg = (u: number, v: number): void => {
     drawCuboid(g, {
       u0: u - 1.6,
@@ -544,8 +441,7 @@ export function buildDevOpsDeskSprite(params: {
       strokeWidth: 1.7,
     });
   };
-  // Back legs (drawn behind cable tray & mini-rack)
-  drawSteelLeg(-13.5, -17.5);
+  // Back-right leg (drawn behind cable tray)
   drawSteelLeg(15.5, -17.5);
 
   // Under-desk cable management tray (canaleta de cables) spanning the rear/side frame
@@ -662,9 +558,8 @@ export function buildDevOpsDeskSprite(params: {
       .stroke({ color: 0x0f172a, width: 1.4 });
   }
 
-  // Front steel legs
+  // Front-right steel leg (left L-wing rests cleanly on the mini test-rack)
   drawSteelLeg(15.5, 6.5);
-  drawSteelLeg(1.0, 21.0);
 
   // 5. Clean Technical L-Shaped Tabletop (z = 20..24.5)
   const zBot = 20;
@@ -1061,12 +956,134 @@ export function buildDevOpsDeskSprite(params: {
   monitorGlow.visible = false;
   visualRoot.addChild(monitorGlow);
 
+  // 9. Frontal Ergonomic DevOps Chair (bottom-right, in front of keyboard, partially tucked under desk)
+  // Split into base/seat (behind seated DevOps) and backrest/headrest (in front of seated DevOps's back)
+  // so depth sorting (7.0 desk < 7.35 seat < 7.83 seated DevOps < 7.95 backrest < 8.15 aisle) is exact!
+  const chairBaseContainer = new Container();
+  chairBaseContainer.position.set(pos.x, pos.y);
+  chairBaseContainer.zIndex = gx + gy + 0.35;
+
+  const chairBaseG = new Graphics();
+  const chairBaseC = p(14.5, 13.5, 0);
+  // Soft floor shadow under frontal chair
+  chairBaseG
+    .ellipse(chairBaseC[0] + 1.5, chairBaseC[1] + 2, 12.5, 6.2)
+    .fill({ color: PALETTE.outline, alpha: 0.22 });
+  // 5-spoke dark steel caster star base
+  const spokeAngles = [0.25, 1.5, 2.75, 4.0, 5.25];
+  for (const ang of spokeAngles) {
+    const sx = chairBaseC[0] + Math.cos(ang) * 9.0;
+    const sy = chairBaseC[1] + Math.sin(ang) * 4.5;
+    chairBaseG
+      .moveTo(chairBaseC[0], chairBaseC[1] - 1)
+      .lineTo(sx, sy)
+      .stroke({ color: PALETTE.outline, width: 3.3 });
+    chairBaseG
+      .moveTo(chairBaseC[0], chairBaseC[1] - 1)
+      .lineTo(sx, sy)
+      .stroke({ color: 0x475569, width: 1.5 });
+    chairBaseG.circle(sx, sy + 0.8, 1.65).fill({ color: 0x1e293b });
+  }
+  // Pneumatic cylinder column
+  chairBaseG
+    .rect(chairBaseC[0] - 2.1, chairBaseC[1] - 12.5, 4.2, 12.0)
+    .fill({ color: 0x334155 })
+    .stroke({ color: PALETTE.outline, width: 1.7 });
+  // Far/upper-right ergonomic armrest (behind seated engineer)
+  drawCuboid(chairBaseG, {
+    u0: 10.6,
+    u1: 19.0,
+    v0: 7.4,
+    v1: 9.5,
+    z0: 17.8,
+    z1: 20.1,
+    top: 0x475569,
+    left: 0x1e293b,
+    right: 0x334155,
+    strokeWidth: 1.4,
+  });
+  // Contoured ergonomic seat cushion (tucked cleanly toward tabletop, oriented up-left toward monitors)
+  drawCuboid(chairBaseG, {
+    u0: 8.2,
+    u1: 19.6,
+    v0: 8.4,
+    v1: 18.4,
+    z0: 11.5,
+    z1: 15.5,
+    top: PALETTE.hoodieLight,
+    left: PALETTE.hoodie,
+    right: PALETTE.hoodieShade,
+    strokeWidth: 1.9,
+  });
+  chairBaseContainer.addChild(chairBaseG);
+
+  const chairBackContainer = new Container();
+  chairBackContainer.position.set(pos.x, pos.y);
+  chairBackContainer.zIndex = gx + gy + 0.95;
+
+  const chairBackG = new Graphics();
+  // Near/lower-left ergonomic armrest (in front of seated engineer's hip)
+  drawCuboid(chairBackG, {
+    u0: 10.6,
+    u1: 19.0,
+    v0: 17.3,
+    v1: 19.4,
+    z0: 17.8,
+    z1: 20.1,
+    top: 0x475569,
+    left: 0x1e293b,
+    right: 0x334155,
+    strokeWidth: 1.4,
+  });
+  // Tall contoured ergonomic backrest on down-right (+u) side, facing up-left toward monitors
+  drawCuboid(chairBackG, {
+    u0: 17.6,
+    u1: 21.6,
+    v0: 8.8,
+    v1: 18.2,
+    z0: 15.0,
+    z1: 31.2,
+    top: 0x475569,
+    left: 0x1e293b,
+    right: 0x334155,
+    strokeWidth: 2.0,
+  });
+  // Outer back-shell lumbar accent panel + cyan DevOps stripe facing down-right (+u)
+  const bk0 = p(21.7, 10.1, 29.6);
+  const bk1 = p(21.7, 16.9, 29.6);
+  const bk2 = p(21.7, 16.9, 17.2);
+  const bk3 = p(21.7, 10.1, 17.2);
+  chairBackG
+    .poly([bk0[0], bk0[1], bk1[0], bk1[1], bk2[0], bk2[1], bk3[0], bk3[1]])
+    .fill({ color: PALETTE.hoodieShade })
+    .stroke({ color: PALETTE.outline, width: 1.2 });
+  const bl0 = p(21.8, 11.2, 26.8);
+  const bl1 = p(21.8, 15.8, 26.8);
+  chairBackG
+    .moveTo(bl0[0], bl0[1])
+    .lineTo(bl1[0], bl1[1])
+    .stroke({ color: PALETTE.computeBright, width: 1.7, cap: 'round' });
+  // Ergonomic headrest pillow
+  drawCuboid(chairBackG, {
+    u0: 17.9,
+    u1: 21.4,
+    v0: 10.2,
+    v1: 16.8,
+    z0: 31.7,
+    z1: 36.2,
+    top: PALETTE.computeBright,
+    left: PALETTE.hoodieShade,
+    right: PALETTE.hoodie,
+    strokeWidth: 1.8,
+  });
+  chairBackContainer.addChild(chairBackG);
+
   const pill = createPillBadge({
     text: 'DEVOPS DESK',
     style: styles.pillMono,
     borderColor: PALETTE.compute,
   });
-  pill.position.set(0, 25);
+  pill.position.set(0, 30);
   visualRoot.addChild(pill);
 
   return {
@@ -1082,7 +1099,7 @@ export function buildDevOpsDeskSprite(params: {
       x: pos.x - 44,
       y: pos.y - 54,
       w: 88,
-      h: 90,
+      h: 94,
     },
     packetAnchor: { x: pos.x, y: pos.y - 26 },
     fxOrigin: { x: pos.x, y: pos.y - 50 },
@@ -1092,6 +1109,7 @@ export function buildDevOpsDeskSprite(params: {
     incidentKind: null,
     monitorGlow,
     coffeeSteam,
+    extraContainers: [chairBaseContainer, chairBackContainer],
   };
 }
 
