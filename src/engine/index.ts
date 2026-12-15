@@ -4,6 +4,8 @@ export {
   computeNextSlaTrafficMultiplier,
   getBurnoutBand,
   getDerivedModifiers,
+  getEffectiveOverclockTier,
+  getOverclockProfile,
   getSlaBand,
   getThermalBand,
 } from './modifiers.ts';

@@ -213,6 +213,17 @@ export interface TariffPhaseDefinition {
   readonly durationTicks: number;
 }
 
+export type OverclockTier = 0 | 1 | 2;
+
+export interface OverclockTierProfile {
+  readonly tier: OverclockTier;
+  readonly label: string;
+  readonly rpsMultiplier: number;
+  readonly powerMultiplier: number;
+  readonly heatMultiplier: number;
+  readonly incidentRiskMultiplier: number;
+}
+
 export interface PowerGridConfig {
   readonly electricityCostPerKwTick: number;
   readonly baseGridLimitWatts: number;
@@ -225,6 +236,8 @@ export interface PowerGridConfig {
   readonly upsPeakShavingEnabled: boolean;
   readonly ecoModePowerMultiplier: number;
   readonly ecoModeRpsMultiplier: number;
+  readonly serverIdlePowerRatio: number;
+  readonly serverPowerToggleCooldownTicks: number;
   readonly pueMin: number;
   readonly pueMax: number;
   readonly pueOptimalTempC: number;
@@ -238,6 +251,7 @@ export interface PowerGridConfig {
   readonly microOutageDurationTicksMax: number;
   readonly tariffSchedule: readonly TariffPhaseDefinition[];
   readonly tariffCycleTicks: number;
+  readonly overclockTiers: readonly OverclockTierProfile[];
 }
 
 export type IncidentScope = 'server' | 'network' | 'room' | 'global';

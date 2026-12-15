@@ -10,6 +10,8 @@ import type { ThermalBand } from '../data/index.ts';
 import {
   appendLog,
   deriveHardwareStatus,
+  getEffectiveOverclockTier,
+  getOverclockProfile,
   isHardwareOperational,
 } from './modifiers.ts';
 import type {
@@ -482,7 +484,7 @@ export function simulateTrafficAndComputeStep(params: {
       isBreakerTripped,
     );
 
-    if (!isHardwareOperational(derivedStatus)) {
+    if (!unit.isPoweredOn || !isHardwareOperational(derivedStatus)) {
       capacities.push(0);
       continue;
     }
@@ -541,9 +543,12 @@ export function simulateTrafficAndComputeStep(params: {
       unit.rackId !== null ? racks.find((r) => r.id === unit.rackId) : undefined;
     const ecoActive = roomEcoModeActive || (hostRack?.ecoModeActive ?? false);
     const ecoRpsFactor = ecoActive ? POWER_CONFIG.ecoModeRpsMultiplier : 1.0;
+    const effectiveOcTier = getEffectiveOverclockTier(unit, ecoActive);
+    const ocRpsFactor = getOverclockProfile(effectiveOcTier).rpsMultiplier;
 
     const effectiveRps =
       spec.specs.nominalRps *
+      ocRpsFactor *
       (1 - modifiers.serverCpuOverheadRatio) *
       ramFactor *
       thermalBand.performanceMultiplier *

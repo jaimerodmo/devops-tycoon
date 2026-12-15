@@ -1526,14 +1526,14 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     expect(HARDWARE_BY_ID.hw_firewall_edge.powerDrawWatts).toBe(50);
     expect(HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts).toBe(450);
 
-    // Server idle draw is ~40% of peak
+    // Server idle draw is 25% of peak
     for (const id of [
       'hw_tower_recycled',
       'hw_rack_1u',
       'hw_rack_2u_ent',
     ] as const) {
       const item = HARDWARE_BY_ID[id];
-      expect(item.idlePowerDrawWatts / item.powerDrawWatts).toBeCloseTo(0.4, 2);
+      expect(item.idlePowerDrawWatts / item.powerDrawWatts).toBeCloseTo(0.25, 2);
     }
 
     expect(SIMULATION_CONFIG.initialMaxPowerWatts).toBe(3500);
@@ -1647,5 +1647,114 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
       Math.max(0, threeRacksHeat - twoSplitsCooling) /
         THERMAL_CONFIG.ambientDissipationPerDegree;
     expect(threeRacksEqTemp).toBeLessThan(28.0);
+  });
+
+  it('calibrates Overclocking tiers and electricity/RPS economics so Flat/Valley OC OpEx beats new-server CapEx over dozens of ticks while Peak/high-PUE penalizes heavy OC', () => {
+    // 1. Validate OVERCLOCK_TIERS exact multipliers
+    expect(POWER_CONFIG.serverIdlePowerRatio).toBeCloseTo(0.25, 6);
+    expect(POWER_CONFIG.serverPowerToggleCooldownTicks).toBe(2);
+    expect(POWER_CONFIG.overclockTiers).toHaveLength(3);
+
+    const [t0, t1, t2] = POWER_CONFIG.overclockTiers;
+    expect(t0).toMatchObject({
+      tier: 0,
+      rpsMultiplier: 1.0,
+      powerMultiplier: 1.0,
+      heatMultiplier: 1.0,
+      incidentRiskMultiplier: 1.0,
+    });
+    expect(t1).toMatchObject({
+      tier: 1,
+      rpsMultiplier: 1.2,
+      powerMultiplier: 1.45,
+      heatMultiplier: 1.3,
+      incidentRiskMultiplier: 1.15,
+    });
+    expect(t2).toMatchObject({
+      tier: 2,
+      rpsMultiplier: 1.4,
+      powerMultiplier: 2.1,
+      heatMultiplier: 1.75,
+      incidentRiskMultiplier: 1.35,
+    });
+
+    // Linear RPS gain vs strictly super-linear (exponential-like) Watt draw
+    const rpsGain1 = t1.rpsMultiplier - t0.rpsMultiplier;
+    const rpsGain2 = t2.rpsMultiplier - t1.rpsMultiplier;
+    const wattJump1 = t1.powerMultiplier - t0.powerMultiplier;
+    const wattJump2 = t2.powerMultiplier - t1.powerMultiplier;
+    expect(rpsGain1).toBeCloseTo(0.2, 6);
+    expect(rpsGain2).toBeCloseTo(0.2, 6);
+    expect(wattJump1).toBeGreaterThan(rpsGain1);
+    expect(wattJump2).toBeGreaterThan(wattJump1);
+
+    // 2. Economic calibration: Extra OC OpEx in Flat (1.0x) and Valley (0.8x) at PUE 1.15
+    // stays vastly cheaper over 60-90 ticks than buying a new server (CapEx), while Peak (2.3x) / high PUE (1.50) makes Tier 2 costly.
+    const srv1u = HARDWARE_BY_ID.hw_rack_1u;
+    const rps1u = getComputeSpecs(srv1u).nominalRps;
+    const valleyMult = ELECTRICITY_TARIFF_SCHEDULE.find(
+      (p) => p.period === 'TARIFF_VALLEY',
+    )!.multiplier;
+    const flatMult = ELECTRICITY_TARIFF_SCHEDULE.find(
+      (p) => p.period === 'TARIFF_FLAT',
+    )!.multiplier;
+    const peakMult = ELECTRICITY_TARIFF_SCHEDULE.find(
+      (p) => p.period === 'TARIFF_PEAK',
+    )!.multiplier;
+
+    const extraWattsT1Kw = (srv1u.powerDrawWatts * (t1.powerMultiplier - 1)) / 1000;
+    const extraWattsT2Kw = (srv1u.powerDrawWatts * (t2.powerMultiplier - 1)) / 1000;
+
+    const extraOpexT1Flat =
+      extraWattsT1Kw *
+      POWER_CONFIG.pueMin *
+      flatMult *
+      ECONOMY_CONFIG.electricityCostPerKwTick;
+    const extraOpexT2Flat =
+      extraWattsT2Kw *
+      POWER_CONFIG.pueMin *
+      flatMult *
+      ECONOMY_CONFIG.electricityCostPerKwTick;
+    const extraOpexT2Valley =
+      extraWattsT2Kw *
+      POWER_CONFIG.pueMin *
+      valleyMult *
+      ECONOMY_CONFIG.electricityCostPerKwTick;
+    const extraOpexT2Peak =
+      extraWattsT2Kw *
+      POWER_CONFIG.pueMin *
+      peakMult *
+      ECONOMY_CONFIG.electricityCostPerKwTick;
+    const extraOpexT2PeakHot =
+      extraWattsT2Kw *
+      POWER_CONFIG.pueMax *
+      peakMult *
+      ECONOMY_CONFIG.electricityCostPerKwTick;
+
+    // Extra RPS revenue covers Flat/Valley OC OpEx with massive margin
+    const extraRevT1 = rps1u * (t1.rpsMultiplier - 1) * ECONOMY_CONFIG.revenuePerRequest;
+    const extraRevT2 = rps1u * (t2.rpsMultiplier - 1) * ECONOMY_CONFIG.revenuePerRequest;
+    expect(extraRevT1).toBeGreaterThan(extraOpexT1Flat * 5);
+    expect(extraRevT2).toBeGreaterThan(extraOpexT2Flat * 5);
+
+    // Over 60-90 ticks in Flat/Valley, cumulative OC OpEx is far below new server CapEx ($750)
+    const horizonTicks = 90;
+    expect(extraOpexT1Flat * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.15);
+    expect(extraOpexT2Flat * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.15);
+    expect(extraOpexT2Valley * horizonTicks).toBeLessThan(srv1u.purchaseCost * 0.15);
+
+    // In Flat/Valley, OC Tier 2 extra OpEx/tick is even lower than the per-tick OpEx of running an additional 1U server at 40% load
+    const second1uOpexAt40Pct =
+      srv1u.maintenanceCostPerTick +
+      (((srv1u.idlePowerDrawWatts + (srv1u.powerDrawWatts - srv1u.idlePowerDrawWatts) * 0.4) *
+        POWER_CONFIG.pueMin) /
+        1000) *
+        flatMult *
+        ECONOMY_CONFIG.electricityCostPerKwTick;
+    expect(extraOpexT2Flat).toBeLessThan(second1uOpexAt40Pct);
+
+    // In Peak (2.3x) or Peak + max PUE (1.50), OC Tier 2 OpEx spikes past a second server's base OpEx
+    expect(extraOpexT2Peak).toBeGreaterThan(second1uOpexAt40Pct);
+    expect(extraOpexT2PeakHot).toBeGreaterThan(extraOpexT2Flat * 2.5);
   });
 });

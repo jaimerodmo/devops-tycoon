@@ -9,6 +9,7 @@ import {
   INCIDENT_FIX_BY_ROOT_CAUSE,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  POWER_CONFIG,
   POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
@@ -28,6 +29,7 @@ import {
   formatHostname,
   getBurnoutBand,
   getDerivedModifiers,
+  getOverclockProfile,
   getThermalBand,
   isHardwareOperational,
   syncRacksUsage,
@@ -36,6 +38,7 @@ import {
   getElectricityTariffForTick,
   getGridTierDefinition,
   getNextGridTierDefinition,
+  isServerInEcoMode,
 } from './power.ts';
 import type {
   ActiveIncident,
@@ -74,6 +77,8 @@ function applyUsageToRoom(
     pendingRackUnits: usage.pendingRackUnits,
     maxPowerWatts: usage.contractedGridWatts,
     contractedGridWatts: usage.contractedGridWatts,
+    installedMaxWatts: usage.installedMaxWatts,
+    overprovisionRatio: usage.overprovisionRatio,
     gridFixedCostPerTick: usage.gridFixedCostPerTick,
     pue: usage.pue,
     itAndCoolingWatts: usage.itAndCoolingWatts,
@@ -1012,7 +1017,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       let hardware: readonly HardwareInstance[];
       let message: string;
 
-      if (target.status === 'OFFLINE_MANUAL') {
+      if (target.status === 'OFFLINE_MANUAL' || !target.isPoweredOn) {
         if (state.room.isBreakerTripped) {
           return rejectAction(
             state,
@@ -1030,7 +1035,11 @@ export function applyAction(state: GameState, action: GameAction): GameState {
 
         hardware = state.hardware.map((u) => {
           if (u.id !== target.id) return u;
-          const powered = { ...u, status: 'ONLINE' as const };
+          const powered = {
+            ...u,
+            isPoweredOn: true,
+            status: 'ONLINE' as const,
+          };
           return {
             ...powered,
             status: deriveHardwareStatus(
@@ -1048,6 +1057,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           u.id === target.id
             ? {
                 ...u,
+                isPoweredOn: false,
                 status: 'OFFLINE_MANUAL' as const,
                 effectiveRps: 0,
                 servedRps: 0,
@@ -1097,6 +1107,265 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           },
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'TOGGLE_SERVER_POWER': {
+      const target = state.hardware.find((u) => u.id === action.nodeId);
+      if (!target) {
+        return rejectAction(state, action, 'Server instance not found');
+      }
+      if (target.category !== 'compute') {
+        return rejectAction(
+          state,
+          action,
+          `${target.hostname} is not a compute server`,
+        );
+      }
+      if (target.powerToggleCooldownRemaining > 0) {
+        return rejectAction(
+          state,
+          action,
+          `Power toggle cooldown active (${target.powerToggleCooldownRemaining}t remaining)`,
+        );
+      }
+      if (
+        target.status === 'AWAITING_INSTALL' ||
+        target.status === 'INSTALLING' ||
+        target.status === 'OFFLINE_BROKEN' ||
+        target.status === 'OFFLINE_FAULT' ||
+        target.status === 'REBOOTING'
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Cannot toggle server power when status is ${target.status}`,
+        );
+      }
+
+      const currentlyOn =
+        target.isPoweredOn && target.status !== 'OFFLINE_MANUAL';
+      const nextPoweredOn =
+        action.enabled !== undefined ? action.enabled : !currentlyOn;
+
+      if (nextPoweredOn && state.room.isBreakerTripped) {
+        return rejectAction(
+          state,
+          action,
+          'Cannot power on server while electrical breaker is tripped',
+        );
+      }
+
+      if (nextPoweredOn === currentlyOn) {
+        return rejectAction(
+          state,
+          action,
+          `${target.hostname} is already ${nextPoweredOn ? 'ON' : 'OFF'}`,
+        );
+      }
+
+      const cooldownTicks = POWER_CONFIG.serverPowerToggleCooldownTicks;
+      let hardware: readonly HardwareInstance[];
+      let message: string;
+
+      if (nextPoweredOn) {
+        const thermalBand = getThermalBand(
+          state.room.temperatureC,
+          state.room.thermalShutdownActive,
+        );
+        const isThrottling =
+          !state.room.thermalShutdownActive && thermalBand.id === 'throttling';
+
+        hardware = state.hardware.map((u) => {
+          if (u.id !== target.id) return u;
+          const powered = {
+            ...u,
+            isPoweredOn: true,
+            status: 'ONLINE' as const,
+            powerToggleCooldownRemaining: cooldownTicks,
+          };
+          return {
+            ...powered,
+            status: deriveHardwareStatus(
+              powered,
+              state.activeIncidents,
+              state.room.thermalShutdownActive,
+              isThrottling,
+              state.room.isBreakerTripped,
+            ),
+          };
+        });
+        message = 'Servidor encendido (ON)';
+      } else {
+        hardware = state.hardware.map((u) =>
+          u.id === target.id
+            ? {
+                ...u,
+                isPoweredOn: false,
+                status: 'OFFLINE_MANUAL' as const,
+                effectiveRps: 0,
+                servedRps: 0,
+                dropped503Rps: 0,
+                cpuLoadRatio: 0,
+                powerToggleCooldownRemaining: cooldownTicks,
+              }
+            : u,
+        );
+        message = 'Servidor apagado manualmente (OFF · 0W / 0 RPS)';
+      }
+
+      const racks = syncRacksUsage(
+        state.racks,
+        hardware,
+        state.pendingDeliveries,
+      );
+      const usage = computeRoomResourceUsage(
+        hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        racks,
+        buildUsageOptions(state.room, state.tick),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        target.hostname,
+        message,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'hardware',
+        target.id,
+        nextPoweredOn ? 'Power ON' : 'Power OFF (0W)',
+        nextPoweredOn ? 'success' : 'info',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          racks,
+          hardware,
+          room: applyUsageToRoom(state.room, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'SET_SERVER_OVERCLOCK': {
+      if (action.tier !== 0 && action.tier !== 1 && action.tier !== 2) {
+        return rejectAction(
+          state,
+          action,
+          `Invalid overclock tier: ${String(action.tier)}`,
+        );
+      }
+      const target = state.hardware.find((u) => u.id === action.nodeId);
+      if (!target) {
+        return rejectAction(state, action, 'Server instance not found');
+      }
+      if (target.category !== 'compute') {
+        return rejectAction(
+          state,
+          action,
+          `${target.hostname} is not a compute server`,
+        );
+      }
+      if (
+        target.status === 'AWAITING_INSTALL' ||
+        target.status === 'INSTALLING' ||
+        target.status === 'OFFLINE_BROKEN' ||
+        target.status === 'OFFLINE_FAULT' ||
+        target.status === 'REBOOTING'
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Cannot configure overclock when status is ${target.status}`,
+        );
+      }
+      if (action.tier > 0) {
+        if (!target.isPoweredOn || target.status === 'OFFLINE_MANUAL') {
+          return rejectAction(
+            state,
+            action,
+            `Cannot overclock powered-off server ${target.hostname}`,
+          );
+        }
+        if (isServerInEcoMode(target, state.room.ecoModeActive, state.racks)) {
+          return rejectAction(
+            state,
+            action,
+            `Cannot overclock ${target.hostname} while Eco Mode is active`,
+          );
+        }
+      }
+
+      const hardware = state.hardware.map((u) =>
+        u.id === target.id ? { ...u, overclockTier: action.tier } : u,
+      );
+      const usage = computeRoomResourceUsage(
+        hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        state.racks,
+        buildUsageOptions(state.room, state.tick),
+      );
+      const profile = getOverclockProfile(action.tier);
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        action.tier === 2 ? 'WARN' : 'INFO',
+        target.hostname,
+        `Overclock ajustado a ${profile.label} (${profile.rpsMultiplier.toFixed(2)}x RPS · ${profile.powerMultiplier.toFixed(2)}x W · ${profile.heatMultiplier.toFixed(2)}x Calor)`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'hardware',
+        target.id,
+        profile.label,
+        action.tier === 0 ? 'info' : 'warning',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          hardware,
+          room: applyUsageToRoom(state.room, usage),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: usage.energyCostPerTick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
         },
         action,
       );
@@ -3003,7 +3272,8 @@ export function advanceEngineerStep(params: {
   let engineer = params.engineer;
   let hardware = params.hardware.map((unit) =>
     unit.maintenanceCooldownRemaining > 0 ||
-    unit.maintenanceBoostRemainingTicks > 0
+    unit.maintenanceBoostRemainingTicks > 0 ||
+    unit.powerToggleCooldownRemaining > 0
       ? {
           ...unit,
           maintenanceCooldownRemaining: Math.max(
@@ -3013,6 +3283,10 @@ export function advanceEngineerStep(params: {
           maintenanceBoostRemainingTicks: Math.max(
             0,
             unit.maintenanceBoostRemainingTicks - 1,
+          ),
+          powerToggleCooldownRemaining: Math.max(
+            0,
+            unit.powerToggleCooldownRemaining - 1,
           ),
         }
       : unit,
