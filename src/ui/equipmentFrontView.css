@@ -383,6 +383,7 @@
 /* Integrated Chassis Action Row (>= 44x44px touch targets) */
 .efv-action-dock {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
@@ -428,6 +429,20 @@
   flex: 1 1 auto;
   background: #059669;
   color: #ecfdf5;
+}
+
+.efv-btn-debug {
+  flex: 1.25 1 auto;
+  background: linear-gradient(180deg, #065f46 0%, #064e3b 100%);
+  border-color: #4ade80;
+  color: #ecfdf5;
+  box-shadow:
+    0 3px 0 #020617,
+    0 0 12px rgba(74, 222, 128, 0.35);
+}
+
+.efv-btn-debug:active {
+  background: #047857;
 }
 
 .efv-btn-alert {

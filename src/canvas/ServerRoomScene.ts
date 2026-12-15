@@ -131,11 +131,12 @@ const MIN_SCREEN_TOUCH_PX = 44;
 const POP_DURATION_SEC = 0.46;
 
 /**
- * Target entity for smooth interactive camera zoom (either a 5U rack cabinet or any floor/wall hardware unit).
+ * Target entity for smooth interactive camera zoom (5U rack cabinet, floor/wall hardware unit, or DevOps Desk).
  */
 export type CameraFocusTarget =
   | { readonly kind: 'rack'; readonly id: string }
-  | { readonly kind: 'hardware'; readonly id: string };
+  | { readonly kind: 'hardware'; readonly id: string }
+  | { readonly kind: 'desk'; readonly id: 'devops_desk' };
 
 /**
  * 2.5D Isometric (2:1) CPD Server Room Scene in PixiJS 8.
@@ -214,6 +215,7 @@ export class ServerRoomScene {
   private cameraUserMoved = false;
 
   private focusTarget: CameraFocusTarget | null = null;
+  private debugMode = false;
   private savedCameraBeforeFocus: {
     x: number;
     y: number;
@@ -1185,6 +1187,17 @@ export class ServerRoomScene {
   }
 
   /**
+   * Toggles active DevOps Desk debugging visuals (engineer typing at desk + pulsing green/cyan monitor glow).
+   */
+  public setDebugMode(active: boolean): void {
+    if (this.destroyed) return;
+    this.debugMode = active;
+    if (this.deskHandle?.monitorGlow) {
+      this.deskHandle.monitorGlow.visible = active;
+    }
+  }
+
+  /**
    * Convenience wrapper focusing a 5U rack cabinet by id.
    */
   public setFocusedRack(rackId: string | null): void {
@@ -1199,8 +1212,13 @@ export class ServerRoomScene {
     let gx: number;
     let gy: number;
     let elevation = 36;
+    const isDesk = target.kind === 'desk';
 
-    if (target.kind === 'rack') {
+    if (target.kind === 'desk') {
+      gx = DESK_TILE.gx + 0.35;
+      gy = DESK_TILE.gy;
+      elevation = 28;
+    } else if (target.kind === 'rack') {
       const handle = this.machineHandles.find(
         (h) => h.kind === 'rackCabinet5u' && h.rackCabinetId === target.id,
       );
@@ -1239,17 +1257,25 @@ export class ServerRoomScene {
       MIN_ZOOM,
       Math.min(
         MAX_ZOOM,
-        isCompact
-          ? Math.max(this.defaultZoom * 1.78, 1.28)
-          : Math.max(this.defaultZoom * 1.5, 1.38),
+        isDesk
+          ? isCompact
+            ? Math.max(this.defaultZoom * 1.92, 1.38)
+            : Math.max(this.defaultZoom * 1.68, 1.48)
+          : isCompact
+            ? Math.max(this.defaultZoom * 1.78, 1.28)
+            : Math.max(this.defaultZoom * 1.5, 1.38),
       ),
     );
     const anchor = isoToScreen(gx, gy, elevation);
     const screenTargetX = this.viewportW * 0.5;
-    // Frame the zoomed equipment cleanly in the upper viewport window above the front-view drawer
-    const screenTargetY = isCompact
-      ? Math.max(136, this.viewportH * 0.25)
-      : Math.max(130, this.viewportH * 0.29);
+    // Frame the zoomed equipment or DevOps desk cleanly in the upper viewport window above the drawer/terminal
+    const screenTargetY = isDesk
+      ? isCompact
+        ? Math.max(120, this.viewportH * 0.2)
+        : Math.max(126, this.viewportH * 0.25)
+      : isCompact
+        ? Math.max(136, this.viewportH * 0.25)
+        : Math.max(130, this.viewportH * 0.29);
 
     const rawX = screenTargetX - anchor.x * targetZoom;
     const rawY = screenTargetY - anchor.y * targetZoom;
@@ -2291,6 +2317,9 @@ export class ServerRoomScene {
       installedCount,
       styles: this.spriteStyles,
     });
+    if (this.deskHandle.monitorGlow) {
+      this.deskHandle.monitorGlow.visible = this.debugMode;
+    }
     this.sortableLayer.addChild(this.deskHandle.container);
     this.blockedTiles.add(tileKey(DESK_TILE.gx, DESK_TILE.gy));
 
@@ -3413,18 +3442,19 @@ export class ServerRoomScene {
     }
 
     // 4b. Advance Pooled Binary Code Particles ('0' / '1')
+    const codeDt = this.debugMode ? Math.max(animDt, dt) : animDt;
     for (let i = 0; i < this.codeParticles.length; i++) {
       const cp = this.codeParticles[i];
       if (!cp.active) continue;
-      cp.life += animDt;
+      cp.life += codeDt;
       if (cp.life >= cp.maxLife) {
         cp.active = false;
         cp.label.visible = false;
         continue;
       }
       const t = cp.life / cp.maxLife;
-      cp.x += cp.vx * animDt;
-      cp.y += cp.vy * animDt;
+      cp.x += cp.vx * codeDt;
+      cp.y += cp.vy * codeDt;
       cp.label.position.set(cp.x, cp.y);
       cp.label.scale.set(0.85 + t * 0.25);
       cp.label.alpha = (1 - t) * 0.96;
@@ -3586,7 +3616,18 @@ export class ServerRoomScene {
       this.emitEngineerFx('dust', courierRes.dropWorldX, courierRes.dropWorldY);
     }
 
-    // 8. Update Chunky Isometric DevOps Engineer (delivery carry/install / patrol / repair / depth-sorted)
+    // 8. Update Chunky Isometric DevOps Engineer (delivery carry/install / debug at desk / patrol / repair / depth-sorted)
+    if (this.deskHandle?.monitorGlow) {
+      if (this.debugMode) {
+        this.deskHandle.monitorGlow.visible = true;
+        const glowPulse = 0.5 + 0.5 * Math.sin(this.visualClock * 7.2);
+        this.deskHandle.monitorGlow.alpha = 0.58 + glowPulse * 0.36;
+        this.deskHandle.monitorGlow.scale.set(0.98 + glowPulse * 0.04);
+      } else {
+        this.deskHandle.monitorGlow.visible = false;
+      }
+    }
+
     const activeDelivery = this.resolveActiveDeliveryInstall();
     const taskDest = activeDelivery
       ? { standTile: null, faceTile: null, tool: null }
@@ -3600,6 +3641,7 @@ export class ServerRoomScene {
       taskFaceTile: taskDest.faceTile,
       taskTool: taskDest.tool,
       deliveryInstall: activeDelivery?.directive ?? null,
+      debugAtDesk: this.debugMode,
       patrolTiles: this.patrolTiles,
       isPaused,
       onEmitFx: this.emitEngineerFx,

@@ -694,6 +694,7 @@ export function App({
         selectedHardwareId={selectedHardwareId}
         selectedRackId={selectedRackId}
         focusTarget={focusTarget}
+        isDebugging={focusTarget?.kind === 'desk'}
         onSelectHardware={handleCanvasSelectHardware}
         onSelectRack={handleCanvasSelectRack}
         onSmartMaintain={handleSmartMaintain}
