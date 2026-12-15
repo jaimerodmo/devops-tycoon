@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CameraFocusTarget } from '../canvas/PixiCanvas.tsx';
 import {
   ERA1_HARDWARE,
@@ -11,6 +11,7 @@ import {
   TECH_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
+import { getEffectiveHardwarePrice } from '../engine/index.ts';
 import type {
   GameAction,
   GameState,
@@ -30,6 +31,8 @@ import {
   type CloudSyncStatus,
 } from './ProfileSheet.tsx';
 import { RackFrontView } from './RackFrontView.tsx';
+import { WorldNewsModal } from './WorldNewsModal.tsx';
+import { formatMarketMultiplier } from './worldNewsHelpers.ts';
 import './hud.css';
 
 interface HudOverlayProps {
@@ -48,6 +51,7 @@ interface HudOverlayProps {
   readonly onReset: () => void;
   readonly onSignOut: () => Promise<void>;
   readonly onManualSave: () => Promise<void>;
+  readonly initialOpenTab?: DrawerTab;
 }
 
 type DrawerTab = 'node' | 'shop' | 'tech' | 'logs' | 'traffic' | 'power' | null;
@@ -75,15 +79,77 @@ export function HudOverlay({
   onReset,
   onSignOut,
   onManualSave,
+  initialOpenTab = null,
 }: HudOverlayProps) {
-  const [openTab, setOpenTab] = useState<DrawerTab>(null);
+  const [openTab, setOpenTab] = useState<DrawerTab>(initialOpenTab);
   const [profileOpen, setProfileOpen] = useState(false);
   const [tempBreakdownOpen, setTempBreakdownOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(false);
+  const [newsToast, setNewsToast] = useState<{
+    readonly headline: string;
+    readonly elecPercent: string;
+    readonly elecTone: 'good' | 'bad' | 'neutral';
+    readonly hwPercent: string;
+    readonly hwTone: 'good' | 'bad' | 'neutral';
+  } | null>(null);
+  const prevWorldEventKeyRef = useRef<string>(
+    `${gameState.worldEventHistory.length}:${gameState.activeWorldEvent.id}`,
+  );
+  const prevWorldHistoryLenRef = useRef<number>(
+    gameState.worldEventHistory.length,
+  );
   const [debugSession, setDebugSession] = useState<{
     readonly incidentId: string;
     readonly hardwareId: string;
     readonly hostname: string;
   } | null>(null);
+
+  // Show a discrete non-blocking toast whenever a fresh World News edition arrives
+  useEffect(() => {
+    const historyLen = gameState.worldEventHistory.length;
+    const currentKey = `${historyLen}:${gameState.activeWorldEvent.id}`;
+    if (
+      gameState.tick === 0 ||
+      historyLen < prevWorldHistoryLenRef.current
+    ) {
+      prevWorldEventKeyRef.current = currentKey;
+      prevWorldHistoryLenRef.current = historyLen;
+      setNewsToast(null);
+      return;
+    }
+    if (currentKey !== prevWorldEventKeyRef.current) {
+      prevWorldEventKeyRef.current = currentKey;
+      prevWorldHistoryLenRef.current = historyLen;
+      const elec = formatMarketMultiplier(
+        gameState.activeWorldEvent.electricityMultiplier,
+      );
+      const hw = formatMarketMultiplier(
+        gameState.activeWorldEvent.hardwarePriceMultiplier,
+      );
+      setNewsToast({
+        headline: gameState.activeWorldEvent.headline,
+        elecPercent: elec.percentText,
+        elecTone: elec.tone,
+        hwPercent: hw.percentText,
+        hwTone: hw.tone,
+      });
+    }
+  }, [
+    gameState.activeWorldEvent.electricityMultiplier,
+    gameState.activeWorldEvent.hardwarePriceMultiplier,
+    gameState.activeWorldEvent.headline,
+    gameState.activeWorldEvent.id,
+    gameState.tick,
+    gameState.worldEventHistory.length,
+  ]);
+
+  useEffect(() => {
+    if (newsToast === null) return;
+    const timer = window.setTimeout(() => {
+      setNewsToast(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [newsToast]);
 
   // Automatically open the interactive front view when the user taps any rack or floor/wall equipment on the canvas
   useEffect(() => {
@@ -232,6 +298,13 @@ export function HudOverlay({
   const isBreakerTripped = gameState.room.isBreakerTripped;
   const isUpsDischarging = gameState.room.upsDischargingWatts > 0.01;
   const tariffMeta = getTariffUiMeta(gameState.room.tariffPeriod);
+  const newsElec = formatMarketMultiplier(
+    gameState.activeWorldEvent.electricityMultiplier,
+  );
+  const newsHw = formatMarketMultiplier(
+    gameState.activeWorldEvent.hardwarePriceMultiplier,
+  );
+  const hasHwPriceShift = newsHw.signedPercent !== 0;
   const powerState: 'ok' | 'warn' | 'err' =
     isBreakerTripped ||
     gameState.room.totalPowerWatts > gameState.room.contractedGridWatts + 1e-6 ||
@@ -459,6 +532,36 @@ export function HudOverlay({
                   className={`hud-power-fill hud-power-fill-${powerState}`}
                   style={{ width: `${powerPct}%` }}
                 />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`hud-pill hud-pill-btn hud-pill-news hud-pill-news-${newsElec.tone} ${
+                newsOpen ? 'hud-pill-btn-active' : ''
+              }`}
+              aria-expanded={newsOpen}
+              aria-controls="world-news-modal"
+              aria-label={`Prensa y Mercado: ${gameState.activeWorldEvent.headline} · Luz ${newsElec.percentText} · Hardware ${newsHw.percentText} — Abrir El Diario del Silicio`}
+              onClick={() => {
+                setNewsToast(null);
+                setTempBreakdownOpen(false);
+                setNewsOpen((prev) => !prev);
+              }}
+            >
+              <span className="hud-news-pill-icon" aria-hidden="true">
+                📰
+              </span>
+              <span
+                className={`hud-pill-value ${
+                  newsElec.tone === 'good'
+                    ? 'hud-val-ok'
+                    : newsElec.tone === 'bad'
+                      ? 'hud-val-err'
+                      : ''
+                }`}
+              >
+                {newsElec.percentText}
               </span>
             </button>
 
@@ -798,6 +901,30 @@ export function HudOverlay({
       </div>
 
       <div className="hud-bottom-stack">
+        {debugSession === null && !newsOpen && newsToast !== null ? (
+          <button
+            type="button"
+            className="hud-news-toast"
+            role="status"
+            aria-live="polite"
+            aria-label={`Nueva edición: ${newsToast.headline}. Toca para abrir El Diario del Silicio`}
+            onClick={() => {
+              setNewsToast(null);
+              setNewsOpen(true);
+            }}
+          >
+            <span className="hud-news-toast-icon" aria-hidden="true">
+              📰
+            </span>
+            <span className="hud-news-toast-headline">{newsToast.headline}</span>
+            <span
+              className={`hud-news-toast-delta hud-news-toast-delta-${newsToast.elecTone}`}
+            >
+              ⚡ {newsToast.elecPercent}
+            </span>
+          </button>
+        ) : null}
+
         {debugSession === null && gameState.engineer.activeTask ? (
           <div className="hud-feedback-toast" role="status">
             Tarea: {gameState.engineer.activeTask.label} (
@@ -826,6 +953,10 @@ export function HudOverlay({
             gameState={gameState}
             onClose={() => setOpenTab(null)}
             onOpenShop={() => setOpenTab('shop')}
+            onOpenNews={() => {
+              setNewsToast(null);
+              setNewsOpen(true);
+            }}
             onDispatch={onDispatch}
           />
         ) : openTab === 'node' && selectedRack !== null ? (
@@ -1051,8 +1182,67 @@ export function HudOverlay({
               </div>
             ) : null}
 
-            {openTab === 'shop' ? (
+            {openTab === 'shop' ? (() => {
+              const renderPriceBadge = (
+                baseCost: number,
+                effectiveCost: number,
+              ) => {
+                if (!hasHwPriceShift || effectiveCost === baseCost) return null;
+                return (
+                  <span
+                    className={`hud-badge ${
+                      newsHw.tone === 'good' ? 'hud-badge-ok' : 'hud-badge-err'
+                    }`}
+                  >
+                    📰 {newsHw.percentText}
+                  </span>
+                );
+              };
+
+              const renderButtonPrice = (
+                baseCost: number,
+                effectiveCost: number,
+              ) => {
+                if (!hasHwPriceShift || effectiveCost === baseCost) {
+                  return `$${effectiveCost}`;
+                }
+                return (
+                  <span className="hud-btn-price-wrap">
+                    <s className="hud-price-strike">${baseCost}</s>
+                    <span
+                      className={`hud-price-live hud-price-live-${newsHw.tone}`}
+                    >
+                      ${effectiveCost}
+                    </span>
+                  </span>
+                );
+              };
+
+              return (
               <div className="hud-list">
+                {hasHwPriceShift ? (
+                  <button
+                    type="button"
+                    className={`hud-shop-market-banner hud-shop-market-${newsHw.tone}`}
+                    aria-label={`Noticia de mercado hardware: ${newsHw.percentText} (${newsHw.multiplierText}). Abrir periódico`}
+                    onClick={() => {
+                      setNewsToast(null);
+                      setNewsOpen(true);
+                    }}
+                  >
+                    <div className="hud-shop-market-head">
+                      <span className="hud-shop-market-title">
+                        📰 Mercado Hardware: {newsHw.percentText} ({newsHw.multiplierText})
+                      </span>
+                      <span className="hud-shop-market-cta">Ver prensa →</span>
+                    </div>
+                    <span className="hud-shop-market-sub">
+                      {gameState.activeWorldEvent.headline} ·{' '}
+                      {gameState.activeWorldEvent.remainingTicks}t
+                    </span>
+                  </button>
+                ) : null}
+
                 {gameState.pendingDeliveries.length > 0 ? (
                   <>
                     <h3 className="hud-section-title">
@@ -1123,7 +1313,11 @@ export function HudOverlay({
                   Armarios (5U · 1U ToR + 4U Equipos)
                 </h3>
                 {ERA1_RACK_CABINETS.map((cabinet) => {
-                  const canAfford = gameState.money >= cabinet.purchaseCost;
+                  const effectiveCost = getEffectiveHardwarePrice(
+                    cabinet.purchaseCost,
+                    gameState.activeWorldEvent,
+                  );
+                  const canAfford = gameState.money >= effectiveCost;
                   const atMaxCabinets =
                     gameState.racks.length >= cabinet.maxCabinetsInRoom;
                   return (
@@ -1142,6 +1336,7 @@ export function HudOverlay({
                             {gameState.racks.length}/{cabinet.maxCabinetsInRoom}{' '}
                             en sala
                           </span>
+                          {renderPriceBadge(cabinet.purchaseCost, effectiveCost)}
                         </div>
                         <span className="hud-card-sub">
                           1U superior exclusiva para Switch ToR + 4U inferiores
@@ -1160,9 +1355,18 @@ export function HudOverlay({
                           })
                         }
                       >
-                        {atMaxCabinets
-                          ? 'Sala llena'
-                          : `Comprar Armario 5U ($${cabinet.purchaseCost})`}
+                        {atMaxCabinets ? (
+                          'Sala llena'
+                        ) : (
+                          <>
+                            Comprar Armario 5U (
+                            {renderButtonPrice(
+                              cabinet.purchaseCost,
+                              effectiveCost,
+                            )}
+                            )
+                          </>
+                        )}
                       </button>
                     </div>
                   );
@@ -1177,7 +1381,11 @@ export function HudOverlay({
                     gameState.research.completedTechIds.includes(
                       item.requiredTechId,
                     );
-                  const canAfford = gameState.money >= item.purchaseCost;
+                  const effectiveCost = getEffectiveHardwarePrice(
+                    item.purchaseCost,
+                    gameState.activeWorldEvent,
+                  );
+                  const canAfford = gameState.money >= effectiveCost;
                   const isPerimeter = item.mountType === 'floor';
                   const isTor = item.mountType === 'rack_tor';
                   const netMaxRps =
@@ -1209,6 +1417,7 @@ export function HudOverlay({
                           <span className="hud-badge">
                             Entrega {item.deliveryTicks}t
                           </span>
+                          {renderPriceBadge(item.purchaseCost, effectiveCost)}
                         </div>
                         <span className="hud-card-sub">
                           {isPerimeter
@@ -1252,11 +1461,19 @@ export function HudOverlay({
                             })
                           }
                         >
-                          {perimeterAtCap
-                            ? 'Máx. entrada'
-                            : needsTorSlot
-                              ? 'Sin bahía ToR'
-                              : `Pedir $${item.purchaseCost}`}
+                          {perimeterAtCap ? (
+                            'Máx. entrada'
+                          ) : needsTorSlot ? (
+                            'Sin bahía ToR'
+                          ) : (
+                            <>
+                              Pedir{' '}
+                              {renderButtonPrice(
+                                item.purchaseCost,
+                                effectiveCost,
+                              )}
+                            </>
+                          )}
                         </button>
                       )}
                     </div>
@@ -1272,7 +1489,11 @@ export function HudOverlay({
                     gameState.research.completedTechIds.includes(
                       item.requiredTechId,
                     );
-                  const canAfford = gameState.money >= item.purchaseCost;
+                  const effectiveCost = getEffectiveHardwarePrice(
+                    item.purchaseCost,
+                    gameState.activeWorldEvent,
+                  );
+                  const canAfford = gameState.money >= effectiveCost;
                   const needsRackSpace =
                     item.mountType === 'rack' &&
                     maxPayloadFreeUInAnyRack < item.rackUnits;
@@ -1308,10 +1529,21 @@ export function HudOverlay({
                               ★ -33% luz/RPS
                             </span>
                           ) : null}
+                          {renderPriceBadge(item.purchaseCost, effectiveCost)}
                         </div>
                         <span className="hud-card-sub">
-                          Coste ${item.purchaseCost} · Entrega{' '}
-                          {item.deliveryTicks}t · Mant. $
+                          Coste{' '}
+                          {hasHwPriceShift && effectiveCost !== item.purchaseCost ? (
+                            <>
+                              <s className="hud-price-strike">
+                                ${item.purchaseCost}
+                              </s>{' '}
+                              <strong>${effectiveCost}</strong>
+                            </>
+                          ) : (
+                            `$${effectiveCost}`
+                          )}{' '}
+                          · Entrega {item.deliveryTicks}t · Mant. $
                           {item.maintenanceCostPerTick.toFixed(2)}/t
                         </span>
                         {!isUnlocked && item.requiredTechId ? (
@@ -1346,9 +1578,18 @@ export function HudOverlay({
                             })
                           }
                         >
-                          {needsRackSpace
-                            ? 'Sin huecos 4U inf.'
-                            : `Comprar ${sizeLabel} ($${item.purchaseCost})`}
+                          {needsRackSpace ? (
+                            'Sin huecos 4U inf.'
+                          ) : (
+                            <>
+                              Comprar {sizeLabel} (
+                              {renderButtonPrice(
+                                item.purchaseCost,
+                                effectiveCost,
+                              )}
+                              )
+                            </>
+                          )}
                         </button>
                       )}
                     </div>
@@ -1408,7 +1649,11 @@ export function HudOverlay({
                       gameState.research.completedTechIds.includes(
                         item.requiredTechId,
                       );
-                  const canAfford = gameState.money >= item.purchaseCost;
+                  const effectiveCost = getEffectiveHardwarePrice(
+                    item.purchaseCost,
+                    gameState.activeWorldEvent,
+                  );
+                  const canAfford = gameState.money >= effectiveCost;
                   const needsRackSpace =
                     item.mountType === 'rack' &&
                     maxPayloadFreeUInAnyRack < item.rackUnits;
@@ -1445,6 +1690,7 @@ export function HudOverlay({
                           <span className="hud-badge">
                             Entrega {item.deliveryTicks}t
                           </span>
+                          {renderPriceBadge(item.purchaseCost, effectiveCost)}
                         </div>
                         <span className="hud-card-sub">
                           {isFloorUps
@@ -1483,13 +1729,21 @@ export function HudOverlay({
                           })
                         }
                       >
-                        {!isUnlocked
-                          ? 'Bloqueado'
-                          : powerZoneFull
-                            ? 'Zona llena'
-                            : needsRackSpace
-                              ? 'Sin 2U libres'
-                              : `Pedir $${item.purchaseCost}`}
+                        {!isUnlocked ? (
+                          'Bloqueado'
+                        ) : powerZoneFull ? (
+                          'Zona llena'
+                        ) : needsRackSpace ? (
+                          'Sin 2U libres'
+                        ) : (
+                          <>
+                            Pedir{' '}
+                            {renderButtonPrice(
+                              item.purchaseCost,
+                              effectiveCost,
+                            )}
+                          </>
+                        )}
                       </button>
                     </div>
                   );
@@ -1497,7 +1751,11 @@ export function HudOverlay({
 
                 <h3 className="hud-section-title">Climatización (Pared 0U)</h3>
                 {coolingShopItems.map((item) => {
-                  const canAfford = gameState.money >= item.purchaseCost;
+                  const effectiveCost = getEffectiveHardwarePrice(
+                    item.purchaseCost,
+                    gameState.activeWorldEvent,
+                  );
+                  const canAfford = gameState.money >= effectiveCost;
                   const isUnlocked =
                     item.requiredTechId === null ||
                     gameState.research.completedTechIds.includes(
@@ -1533,6 +1791,7 @@ export function HudOverlay({
                           <span className="hud-badge">
                             Entrega {item.deliveryTicks}t
                           </span>
+                          {renderPriceBadge(item.purchaseCost, effectiveCost)}
                         </div>
                         {!isUnlocked && requiredTechName ? (
                           <span className="hud-badge hud-badge-warn">
@@ -1556,11 +1815,19 @@ export function HudOverlay({
                           })
                         }
                       >
-                        {!isUnlocked
-                          ? 'Bloqueado'
-                          : coolingAtCap
-                            ? 'Máx. pared'
-                            : `Pedir $${item.purchaseCost}`}
+                        {!isUnlocked ? (
+                          'Bloqueado'
+                        ) : coolingAtCap ? (
+                          'Máx. pared'
+                        ) : (
+                          <>
+                            Pedir{' '}
+                            {renderButtonPrice(
+                              item.purchaseCost,
+                              effectiveCost,
+                            )}
+                          </>
+                        )}
                       </button>
                     </div>
                   );
@@ -1571,7 +1838,8 @@ export function HudOverlay({
                   ticks · Rep: {Math.round(gameState.sla.reputation)}/100
                 </div>
               </div>
-            ) : null}
+              );
+            })() : null}
 
             {openTab === 'tech' ? (
               <div className="hud-list">
@@ -1724,9 +1992,18 @@ export function HudOverlay({
         onManualSave={onManualSave}
         onReset={() => {
           setDebugSession(null);
+          setNewsOpen(false);
+          setNewsToast(null);
           onReset();
         }}
       />
+
+      {newsOpen ? (
+        <WorldNewsModal
+          gameState={gameState}
+          onClose={() => setNewsOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

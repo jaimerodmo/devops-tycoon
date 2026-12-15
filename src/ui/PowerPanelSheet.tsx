@@ -4,17 +4,21 @@ import {
   TECH_BY_ID,
 } from '../data/index.ts';
 import {
-  getElectricityTariffForTick,
   getGridTierDefinition,
   getNextGridTierDefinition,
 } from '../engine/index.ts';
 import type { GameAction, GameState } from '../engine/index.ts';
-import { getTariffUiMeta } from './tariffMeta.ts';
+import {
+  formatMarketMultiplier,
+  getNewsSectionKicker,
+  getWorldEventCategory,
+} from './worldNewsHelpers.ts';
 
 interface PowerPanelSheetProps {
   readonly gameState: GameState;
   readonly onClose: () => void;
   readonly onOpenShop: () => void;
+  readonly onOpenNews?: () => void;
   readonly onDispatch: (action: GameAction) => void;
 }
 
@@ -27,30 +31,21 @@ export function PowerPanelSheet({
   gameState,
   onClose,
   onOpenShop,
+  onOpenNews,
   onDispatch,
 }: PowerPanelSheetProps) {
-  const { room } = gameState;
-  const tariff = getElectricityTariffForTick(gameState.tick);
-  const tariffMeta = getTariffUiMeta(tariff.period);
+  const { room, activeWorldEvent } = gameState;
+  const elecMarket = formatMarketMultiplier(
+    activeWorldEvent.electricityMultiplier,
+  );
+  const hwMarket = formatMarketMultiplier(
+    activeWorldEvent.hardwarePriceMultiplier,
+  );
+  const newsKicker = getNewsSectionKicker(
+    getWorldEventCategory(activeWorldEvent),
+  );
   const currentGridTier = getGridTierDefinition(room.gridTierId);
   const nextGridTier = getNextGridTierDefinition(room.gridTierId);
-
-  // Resolve active phase index & next tariff phase from schedule
-  let activePhaseIndex = 0;
-  let phaseCursor = 0;
-  for (let i = 0; i < POWER_CONFIG.tariffSchedule.length; i++) {
-    const phase = POWER_CONFIG.tariffSchedule[i];
-    if (tariff.cycleTick < phaseCursor + phase.durationTicks) {
-      activePhaseIndex = i;
-      break;
-    }
-    phaseCursor += phase.durationTicks;
-  }
-  const nextPhase =
-    POWER_CONFIG.tariffSchedule[
-      (activePhaseIndex + 1) % POWER_CONFIG.tariffSchedule.length
-    ];
-  const nextPhaseMeta = getTariffUiMeta(nextPhase.period);
 
   // Power load bar breakdown (purely derived from engine room telemetry)
   const contractedWatts = Math.max(1, room.contractedGridWatts);
@@ -122,7 +117,7 @@ export function PowerPanelSheet({
   const estimatedSavedCostPerTick =
     (estimatedSavedWatts / 1000) *
     POWER_CONFIG.electricityCostPerKwTick *
-    tariff.multiplier;
+    activeWorldEvent.electricityMultiplier;
   const estimatedRpsCut = baselineComputeRps * ecoRpsCutRatio;
   const ecoRpsCutPct = Math.round(ecoRpsCutRatio * 100);
 
@@ -369,42 +364,40 @@ export function PowerPanelSheet({
           </div>
         </button>
 
-        {/* 3. Estado de Tarifa Horaria */}
-        <div className="hud-card hud-power-card">
-          <div className="hud-card-meta">
-            <div className="hud-traffic-stage-row">
-              <span className="hud-card-title">Tarifa Horaria</span>
-              <span
-                className={`hud-tariff-pill hud-tariff-${tariffMeta.cssClass}`}
-              >
-                {tariffMeta.fullName} · x{tariff.multiplier.toFixed(1)}
-              </span>
-            </div>
+        {/* 3. Noticia Económica Activa (pulsable para abrir El Diario del Silicio) */}
+        <button
+          type="button"
+          className="hud-power-news-btn"
+          aria-label={`Noticia económica activa: ${activeWorldEvent.headline}. Coste eléctrico ${elecMarket.multiplierText} (${elecMarket.percentText}). Toca para abrir el periódico`}
+          onClick={() => onOpenNews?.()}
+        >
+          <div className="hud-power-news-head">
+            <span className="hud-power-news-kicker">
+              📰 Noticia Económica · {newsKicker}
+            </span>
+            <span className="hud-power-news-cta">Abrir diario →</span>
+          </div>
 
-            <div className="hud-tariff-timeline" aria-hidden="true">
-              {POWER_CONFIG.tariffSchedule.map((phase, idx) => {
-                const meta = getTariffUiMeta(phase.period);
-                const isCurrent = idx === activePhaseIndex;
-                return (
-                  <div
-                    key={`${phase.period}-${idx}`}
-                    className={`hud-tariff-step hud-tariff-step-${meta.cssClass} ${
-                      isCurrent ? 'hud-tariff-step-active' : ''
-                    }`}
-                  >
-                    <span>{meta.shortName}</span>
-                    <span>x{phase.multiplier.toFixed(1)}</span>
-                  </div>
-                );
-              })}
-            </div>
+          <span className="hud-power-news-headline">
+            {activeWorldEvent.headline}
+          </span>
 
-            <span className="hud-card-sub">
-              Cambio en <strong>{tariff.ticksRemainingInPhase}t</strong> →{' '}
-              {nextPhaseMeta.fullName} (x{nextPhase.multiplier.toFixed(1)})
+          <div className="hud-power-news-badges">
+            <span
+              className={`hud-power-news-chip hud-power-news-chip-${elecMarket.tone}`}
+            >
+              ⚡ Luz: {elecMarket.multiplierText} ({elecMarket.percentText})
+            </span>
+            <span
+              className={`hud-power-news-chip hud-power-news-chip-${hwMarket.tone}`}
+            >
+              🛒 Tienda: {hwMarket.multiplierText} ({hwMarket.percentText})
+            </span>
+            <span className="hud-power-news-chip">
+              ⏳ {activeWorldEvent.remainingTicks}t restantes
             </span>
           </div>
-        </div>
+        </button>
 
         {/* 4. Estado de SAIs (Baterías) */}
         <div className="hud-card hud-power-card">

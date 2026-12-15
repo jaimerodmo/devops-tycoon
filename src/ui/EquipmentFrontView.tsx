@@ -6,6 +6,7 @@ import {
   MAINTENANCE_CONFIG,
   THERMAL_CONFIG,
 } from '../data/index.ts';
+import { getEffectiveHardwarePrice } from '../engine/index.ts';
 import type {
   ActiveIncident,
   GameAction,
@@ -665,7 +666,11 @@ export function EquipmentFrontView({
               aria-label="Mejoras de climatización disponibles"
             >
               {unlockedUpgrades.map((target) => {
-                const upgradeCost = Math.max(0, target.purchaseCost - refund);
+                const effectiveTargetCost = getEffectiveHardwarePrice(
+                  target.purchaseCost,
+                  gameState.activeWorldEvent,
+                );
+                const upgradeCost = Math.max(0, effectiveTargetCost - refund);
                 const canAfford = gameState.money >= upgradeCost;
                 const shortName =
                   target.id === 'hw_cooling_chiller' ? 'Chiller' : 'CRAC';

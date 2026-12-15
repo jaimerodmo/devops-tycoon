@@ -11,6 +11,7 @@ import {
 import type { OverclockTier } from '../data/index.ts';
 import {
   getDerivedModifiers,
+  getEffectiveHardwarePrice,
   getEffectiveOverclockTier,
   getOverclockProfile,
   getThermalBand,
@@ -765,7 +766,16 @@ export function RackFrontView({
           </button>
         </div>
 
-        {torPickerOpen ? (
+        {torPickerOpen ? (() => {
+          const torBasicCost = getEffectiveHardwarePrice(
+            torBasicSpec.purchaseCost,
+            gameState.activeWorldEvent,
+          );
+          const torGigabitCost = getEffectiveHardwarePrice(
+            torGigabitSpec.purchaseCost,
+            gameState.activeWorldEvent,
+          );
+          return (
           <div
             className="rfv-quick-picker"
             role="group"
@@ -774,7 +784,7 @@ export function RackFrontView({
             <button
               type="button"
               className="rfv-pick-option"
-              disabled={gameState.money < torBasicSpec.purchaseCost}
+              disabled={gameState.money < torBasicCost}
               onClick={() => {
                 setOpenPickerKey(null);
                 onDispatch({
@@ -786,7 +796,7 @@ export function RackFrontView({
             >
               <span className="rfv-pick-name">ToR FE 1U</span>
               <span className="rfv-pick-meta">
-                ${torBasicSpec.purchaseCost} · {torBasicSpec.powerDrawWatts}W
+                ${torBasicCost} · {torBasicSpec.powerDrawWatts}W
               </span>
             </button>
 
@@ -794,7 +804,7 @@ export function RackFrontView({
               <button
                 type="button"
                 className="rfv-pick-option rfv-pick-option-net"
-                disabled={gameState.money < torGigabitSpec.purchaseCost}
+                disabled={gameState.money < torGigabitCost}
                 onClick={() => {
                   setOpenPickerKey(null);
                   onDispatch({
@@ -806,8 +816,7 @@ export function RackFrontView({
               >
                 <span className="rfv-pick-name">ToR GbE 1U</span>
                 <span className="rfv-pick-meta">
-                  ${torGigabitSpec.purchaseCost} ·{' '}
-                  {torGigabitSpec.powerDrawWatts}W
+                  ${torGigabitCost} · {torGigabitSpec.powerDrawWatts}W
                 </span>
               </button>
             ) : (
@@ -824,7 +833,8 @@ export function RackFrontView({
               </button>
             )}
           </div>
-        ) : null}
+          );
+        })() : null}
       </div>
     );
   };
@@ -945,7 +955,20 @@ export function RackFrontView({
             </button>
           </div>
 
-          {pickerOpen ? (
+          {pickerOpen ? (() => {
+            const server1uCost = getEffectiveHardwarePrice(
+              server1uSpec.purchaseCost,
+              gameState.activeWorldEvent,
+            );
+            const server2uCost = getEffectiveHardwarePrice(
+              server2uSpec.purchaseCost,
+              gameState.activeWorldEvent,
+            );
+            const rackUps2uCost = getEffectiveHardwarePrice(
+              rackUps2uSpec.purchaseCost,
+              gameState.activeWorldEvent,
+            );
+            return (
             <div
               className="rfv-quick-picker"
               role="group"
@@ -956,7 +979,7 @@ export function RackFrontView({
                 className="rfv-pick-option"
                 disabled={
                   rack.payloadFreeU < server1uSpec.rackUnits ||
-                  gameState.money < server1uSpec.purchaseCost
+                  gameState.money < server1uCost
                 }
                 onClick={() => {
                   setOpenPickerKey(null);
@@ -969,7 +992,7 @@ export function RackFrontView({
               >
                 <span className="rfv-pick-name">Srv 1U</span>
                 <span className="rfv-pick-meta">
-                  ${server1uSpec.purchaseCost} · {server1uSpec.powerDrawWatts}W
+                  ${server1uCost} · {server1uSpec.powerDrawWatts}W
                 </span>
               </button>
 
@@ -978,7 +1001,7 @@ export function RackFrontView({
                   <button
                     type="button"
                     className="rfv-pick-option rfv-pick-option-ent"
-                    disabled={gameState.money < server2uSpec.purchaseCost}
+                    disabled={gameState.money < server2uCost}
                     onClick={() => {
                       setOpenPickerKey(null);
                       onDispatch({
@@ -990,8 +1013,7 @@ export function RackFrontView({
                   >
                     <span className="rfv-pick-name">Srv 2U</span>
                     <span className="rfv-pick-meta">
-                      ${server2uSpec.purchaseCost} ·{' '}
-                      {server2uSpec.powerDrawWatts}W
+                      ${server2uCost} · {server2uSpec.powerDrawWatts}W
                     </span>
                   </button>
                 ) : (
@@ -1005,7 +1027,7 @@ export function RackFrontView({
                   >
                     <span className="rfv-pick-name">🔒 Srv 2U</span>
                     <span className="rfv-pick-meta">
-                      ${server2uSpec.purchaseCost} · I+D
+                      ${server2uCost} · I+D
                     </span>
                   </button>
                 )
@@ -1015,7 +1037,7 @@ export function RackFrontView({
                 <button
                   type="button"
                   className="rfv-pick-option rfv-pick-option-ups"
-                  disabled={gameState.money < rackUps2uSpec.purchaseCost}
+                  disabled={gameState.money < rackUps2uCost}
                   onClick={() => {
                     setOpenPickerKey(null);
                     onDispatch({
@@ -1027,13 +1049,13 @@ export function RackFrontView({
                 >
                   <span className="rfv-pick-name">SAI 2U</span>
                   <span className="rfv-pick-meta">
-                    ${rackUps2uSpec.purchaseCost} ·{' '}
-                    {rackUps2uSpec.powerDrawWatts}W
+                    ${rackUps2uCost} · {rackUps2uSpec.powerDrawWatts}W
                   </span>
                 </button>
               ) : null}
             </div>
-          ) : null}
+            );
+          })() : null}
         </div>
       );
     }
