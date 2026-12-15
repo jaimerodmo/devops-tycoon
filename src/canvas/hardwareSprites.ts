@@ -77,6 +77,7 @@ export interface IsoMachineHandle {
   readonly alertBadge?: Container;
   readonly danglingCable?: Container;
   readonly monitorGlow?: Graphics;
+  readonly coffeeSteam?: Graphics;
 }
 
 export interface SpriteTextStyles {
@@ -289,8 +290,11 @@ function createIsoSelectionHalo(halfW: number, halfH: number): Graphics {
 }
 
 /**
- * Starter DevOps Desk at (gx, gy) with bright top-face lighting, soft projected shadow,
- * dark pill badge, and automatic environmental progression clutter as hardware count grows.
+ * High-detail 2:1 isometric L-shaped DevOps Workstation at (gx, gy).
+ * Matches the 5U cabinet crispness (#0f172a chunky outlines, top-face lighting, soft shadows)
+ * with an interior upper-left ergonomic chair, dark steel frame & cable tray, integrated mini
+ * test-rack/toolbox underneath, two camera-facing panoramic monitors (green graphs + cyan terminal),
+ * mechanical keyboard, mouse, steaming coffee mug, and pre-allocated Debug monitor glow.
  */
 export function buildDevOpsDeskSprite(params: {
   readonly gx: number;
@@ -307,197 +311,753 @@ export function buildDevOpsDeskSprite(params: {
   const visualRoot = new Container();
   container.addChild(visualRoot);
 
-  const g = new Graphics();
-  drawProjectedIsoShadow(g, 32, 16, 11);
-
-  // Desk steel legs
-  const legPoints: readonly [number, number][] = [
-    [-22, 0],
-    [22, 0],
-    [0, 12],
-    [0, -10],
+  // Exact local 2:1 isometric projection:
+  // +u moves down-right (+gx), +v moves down-left (+gy), +z moves upward.
+  const p = (u: number, v: number, z = 0): readonly [number, number] => [
+    u - v,
+    (u + v) * 0.5 - z,
   ];
-  for (const [lx, ly] of legPoints) {
-    g.rect(lx - 2.5, ly - 18, 5, 19)
-      .fill({ color: 0x475569 })
-      .stroke({ color: PALETTE.outline, width: 2 });
+
+  const drawCuboid = (
+    target: Graphics,
+    cfg: {
+      readonly u0: number;
+      readonly u1: number;
+      readonly v0: number;
+      readonly v1: number;
+      readonly z0: number;
+      readonly z1: number;
+      readonly top: number;
+      readonly left: number;
+      readonly right: number;
+      readonly stroke?: number;
+      readonly strokeWidth?: number;
+    },
+  ): void => {
+    const {
+      u0,
+      u1,
+      v0,
+      v1,
+      z0,
+      z1,
+      top,
+      left,
+      right,
+      stroke = PALETTE.outline,
+      strokeWidth = 2.0,
+    } = cfg;
+    const p001 = p(u0, v0, z1);
+    const p101 = p(u1, v0, z1);
+    const p111 = p(u1, v1, z1);
+    const p011 = p(u0, v1, z1);
+    const p100 = p(u1, v0, z0);
+    const p110 = p(u1, v1, z0);
+    const p010 = p(u0, v1, z0);
+
+    // Visible +v face (down-left)
+    target
+      .poly([
+        p011[0],
+        p011[1],
+        p111[0],
+        p111[1],
+        p110[0],
+        p110[1],
+        p010[0],
+        p010[1],
+      ])
+      .fill({ color: left })
+      .stroke({ color: stroke, width: strokeWidth });
+
+    // Visible +u face (down-right)
+    target
+      .poly([
+        p101[0],
+        p101[1],
+        p111[0],
+        p111[1],
+        p110[0],
+        p110[1],
+        p100[0],
+        p100[1],
+      ])
+      .fill({ color: right })
+      .stroke({ color: stroke, width: strokeWidth });
+
+    // Top horizontal face
+    target
+      .poly([
+        p001[0],
+        p001[1],
+        p101[0],
+        p101[1],
+        p111[0],
+        p111[1],
+        p011[0],
+        p011[1],
+      ])
+      .fill({ color: top })
+      .stroke({ color: stroke, width: strokeWidth });
+  };
+
+  const g = new Graphics();
+
+  // 1. Soft projected isometric floor shadow under L-desk, chair & mini test-rack
+  const shChair = p(-23, -5, 0);
+  g.ellipse(shChair[0] + 2, shChair[1] + 2, 13, 6.5).fill({
+    color: PALETTE.outline,
+    alpha: 0.22,
+  });
+  const shL0 = p(-17, -20, 0);
+  const shL1 = p(21, -18, 0);
+  const shL2 = p(21, 10, 0);
+  const shL3 = p(6, 10, 0);
+  const shL4 = p(6, 24, 0);
+  const shL5 = p(-17, 24, 0);
+  g.poly([
+    shL0[0],
+    shL0[1] + 3,
+    shL1[0] + 5,
+    shL1[1] + 4,
+    shL2[0] + 5,
+    shL2[1] + 4,
+    shL3[0] + 4,
+    shL3[1] + 4,
+    shL4[0] + 4,
+    shL4[1] + 4,
+    shL5[0] + 2,
+    shL5[1] + 3,
+  ]).fill({ color: PALETTE.outline, alpha: 0.2 });
+
+  // 2. Ergonomic DevOps Chair with high contoured backrest on the interior upper-left side
+  const chairBaseC = p(-23, -5, 0);
+  // 5-spoke dark steel caster star base
+  const spokeAngles = [0.25, 1.5, 2.75, 4.0, 5.25];
+  for (const ang of spokeAngles) {
+    const sx = chairBaseC[0] + Math.cos(ang) * 9.5;
+    const sy = chairBaseC[1] + Math.sin(ang) * 4.7;
+    g.moveTo(chairBaseC[0], chairBaseC[1] - 1)
+      .lineTo(sx, sy)
+      .stroke({ color: PALETTE.outline, width: 3.4 });
+    g.moveTo(chairBaseC[0], chairBaseC[1] - 1)
+      .lineTo(sx, sy)
+      .stroke({ color: 0x475569, width: 1.6 });
+    g.circle(sx, sy + 0.8, 1.7).fill({ color: 0x1e293b });
   }
+  // Pneumatic cylinder column
+  g.rect(chairBaseC[0] - 2.2, chairBaseC[1] - 13, 4.4, 12.5)
+    .fill({ color: 0x334155 })
+    .stroke({ color: PALETTE.outline, width: 1.7 });
 
-  // Bright birch/steel tabletop (high contrast against dark monitor bezels)
-  drawIsoBox({
-    g,
-    cx: 0,
-    cy: -16,
-    halfW: 32,
-    halfH: 16,
-    height: 7,
-    topColor: 0xe2e8f0,
-    leftColor: 0x94a3b8,
-    rightColor: 0x64748b,
-    outlineColor: PALETTE.outline,
-    strokeWidth: 2.4,
+  // Tall contoured ergonomic backrest (outer upper-left edge so silhouette is unmistakable)
+  drawCuboid(g, {
+    u0: -32.5,
+    u1: -27.5,
+    v0: -11.5,
+    v1: 1.5,
+    z0: 16,
+    z1: 35,
+    top: 0x475569,
+    left: 0x1e293b,
+    right: 0x334155,
+    strokeWidth: 2.0,
   });
-
-  // Left glowing cyan monitor
-  drawIsoBox({
-    g,
-    cx: -8,
-    cy: -24,
-    halfW: 11,
-    halfH: 5.5,
-    height: 15,
-    topColor: 0x475569,
-    leftColor: 0x1e293b,
-    rightColor: PALETTE.compute,
-    outlineColor: PALETTE.outline,
-    strokeWidth: 2.1,
+  // Breathable cyan-blue lumbar mesh inlay on backrest front (+u face)
+  const bm0 = p(-27.4, -9.8, 33.2);
+  const bm1 = p(-27.4, -0.2, 33.2);
+  const bm2 = p(-27.4, -0.2, 18.5);
+  const bm3 = p(-27.4, -9.8, 18.5);
+  g.poly([bm0[0], bm0[1], bm1[0], bm1[1], bm2[0], bm2[1], bm3[0], bm3[1]])
+    .fill({ color: PALETTE.hoodie })
+    .stroke({ color: PALETTE.outline, width: 1.2 });
+  // Cyan top lumbar highlight stripe
+  const bl0 = p(-27.3, -8.5, 29.5);
+  const bl1 = p(-27.3, -1.5, 29.5);
+  g.moveTo(bl0[0], bl0[1])
+    .lineTo(bl1[0], bl1[1])
+    .stroke({ color: PALETTE.computeBright, width: 1.6 });
+  // Ergonomic headrest pillow
+  drawCuboid(g, {
+    u0: -32.2,
+    u1: -27.2,
+    v0: -9.5,
+    v1: -0.5,
+    z0: 35.5,
+    z1: 41.2,
+    top: PALETTE.computeBright,
+    left: PALETTE.hoodieShade,
+    right: PALETTE.hoodie,
+    strokeWidth: 1.8,
   });
-  // Right glowing emerald terminal monitor
-  drawIsoBox({
-    g,
-    cx: 8,
-    cy: -27,
-    halfW: 9,
-    halfH: 4.5,
-    height: 13,
-    topColor: 0x475569,
-    leftColor: 0x1e293b,
-    rightColor: PALETTE.network,
-    outlineColor: PALETTE.outline,
-    strokeWidth: 2,
-  });
-
-  // Keyboard pad
-  drawIsoDiamond(g, 2, -20, 8, 4)
-    .fill({ color: 0x1e293b })
-    .stroke({ color: PALETTE.outline, width: 1.5 });
-
-  // Starter coffee mug
-  drawIsoBox({
-    g,
-    cx: 18,
-    cy: -21,
-    halfW: 4,
-    halfH: 2,
-    height: 6,
-    topColor: PALETTE.power,
-    leftColor: PALETTE.coffeeCup,
-    rightColor: 0xcbd5e1,
-    outlineColor: PALETTE.outline,
-    strokeWidth: 1.5,
-  });
-
-  // Vibrant DevOps swivel chair
-  g.circle(16, 6, 8)
-    .fill({ color: 0x475569 })
-    .stroke({ color: PALETTE.outline, width: 2 });
-  drawIsoBox({
-    g,
-    cx: 16,
-    cy: -2,
-    halfW: 9,
-    halfH: 4.5,
-    height: 5,
-    topColor: PALETTE.hoodieLight,
-    leftColor: PALETTE.hoodie,
-    rightColor: 0x0369a1,
-    outlineColor: PALETTE.outline,
+  // Contoured ergonomic seat cushion
+  drawCuboid(g, {
+    u0: -29,
+    u1: -14.5,
+    v0: -12,
+    v1: 2,
+    z0: 12.5,
+    z1: 16.5,
+    top: PALETTE.hoodieLight,
+    left: PALETTE.hoodie,
+    right: PALETTE.hoodieShade,
     strokeWidth: 1.9,
   });
+  // Compact dark ergonomic armrests
+  drawCuboid(g, {
+    u0: -27.5,
+    u1: -17.5,
+    v0: -13.2,
+    v1: -10.8,
+    z0: 19.5,
+    z1: 22,
+    top: 0x475569,
+    left: 0x1e293b,
+    right: 0x334155,
+    strokeWidth: 1.4,
+  });
+  drawCuboid(g, {
+    u0: -27.5,
+    u1: -17.5,
+    v0: 0.8,
+    v1: 3.2,
+    z0: 19.5,
+    z1: 22,
+    top: 0x475569,
+    left: 0x1e293b,
+    right: 0x334155,
+    strokeWidth: 1.4,
+  });
 
-  // Environmental progression #1 (>= 3 equipment): spare parts crate & coiled cyan cable
+  // 3. Dark Steel Technical Frame, Legs & Under-Desk Cable Management Tray (canaleta)
+  const drawSteelLeg = (u: number, v: number): void => {
+    drawCuboid(g, {
+      u0: u - 1.6,
+      u1: u + 1.6,
+      v0: v - 1.6,
+      v1: v + 1.6,
+      z0: 0,
+      z1: 20.5,
+      top: 0x475569,
+      left: 0x334155,
+      right: 0x1e293b,
+      strokeWidth: 1.7,
+    });
+  };
+  // Back legs (drawn behind cable tray & mini-rack)
+  drawSteelLeg(-13.5, -17.5);
+  drawSteelLeg(15.5, -17.5);
+
+  // Under-desk cable management tray (canaleta de cables) spanning the rear/side frame
+  drawCuboid(g, {
+    u0: -11,
+    u1: 14,
+    v0: -16.5,
+    v1: -12.5,
+    z0: 14,
+    z1: 18.5,
+    top: 0x334155,
+    left: 0x1e293b,
+    right: 0x0f172a,
+    strokeWidth: 1.6,
+  });
+  // Bundled cyan & emerald patch cables neatly routed along the cable tray & down rear leg
+  const c0 = p(-9, -12.4, 16.4);
+  const c1 = p(13.5, -12.4, 16.4);
+  const c2 = p(15.2, -16.0, 15.0);
+  const c3 = p(15.2, -16.0, 2.5);
+  g.moveTo(c0[0], c0[1])
+    .lineTo(c1[0], c1[1])
+    .lineTo(c2[0], c2[1])
+    .lineTo(c3[0], c3[1])
+    .stroke({ color: PALETTE.compute, width: 1.8 });
+  g.moveTo(c0[0], c0[1] + 2)
+    .lineTo(c1[0], c1[1] + 2)
+    .lineTo(c2[0] + 1.2, c2[1] + 1.6)
+    .lineTo(c3[0] + 1.2, c3[1])
+    .stroke({ color: PALETTE.network, width: 1.5 });
+
+  // Lower steel stabilizer crossbar along main wing right side
+  const barA = p(15.5, -17.5, 3.2);
+  const barB = p(15.5, 6.5, 3.2);
+  g.moveTo(barA[0], barA[1])
+    .lineTo(barB[0], barB[1])
+    .stroke({ color: PALETTE.outline, width: 4.2 });
+  g.moveTo(barA[0], barA[1])
+    .lineTo(barB[0], barB[1])
+    .stroke({ color: 0x334155, width: 2.0 });
+
+  // 4. Integrated 3U Mini Test-Rack / Toolbox tucked cleanly underneath the L-return wing
+  // (replaces loose floating orange crate with a cohesive 5U-style lab unit!)
+  const mrU0 = -13.5;
+  const mrU1 = 0.5;
+  const mrV0 = 9.5;
+  const mrV1 = 21.2;
+  drawCuboid(g, {
+    u0: mrU0,
+    u1: mrU1,
+    v0: mrV0,
+    v1: mrV1,
+    z0: 0.5,
+    z1: 19.6,
+    top: 0x64748b,
+    left: 0x3b4a62,
+    right: 0x263244,
+    strokeWidth: 2.0,
+  });
+  // Recessed dark rack cavity on front-left (+v) face of mini test-rack
+  const mrFacePt = (fu: number, fz: number): readonly [number, number] =>
+    p(mrU0 + (mrU1 - mrU0) * fu, mrV1 + 0.1, 1.5 + fz * 17);
+  const mrQuad = (
+    fu0: number,
+    fz0: number,
+    fu1: number,
+    fz1: number,
+  ): Graphics => {
+    const q0 = mrFacePt(fu0, fz1);
+    const q1 = mrFacePt(fu1, fz1);
+    const q2 = mrFacePt(fu1, fz0);
+    const q3 = mrFacePt(fu0, fz0);
+    return g.poly([q0[0], q0[1], q1[0], q1[1], q2[0], q2[1], q3[0], q3[1]]);
+  };
+  mrQuad(0.08, 0.06, 0.92, 0.94)
+    .fill({ color: PALETTE.rackInner })
+    .stroke({ color: PALETTE.outline, width: 1.2 });
+  // Top 1U lab test switch blade with cyan & green LEDs
+  mrQuad(0.12, 0.66, 0.88, 0.9)
+    .fill({ color: 0x334155 })
+    .stroke({ color: PALETTE.outline, width: 1 });
+  const mrLed1 = mrFacePt(0.24, 0.78);
+  const mrLed2 = mrFacePt(0.39, 0.78);
+  const mrLed3 = mrFacePt(0.54, 0.78);
+  g.circle(mrLed1[0], mrLed1[1], 1.15).fill({ color: PALETTE.ledGreen });
+  g.circle(mrLed2[0], mrLed2[1], 1.15).fill({ color: PALETTE.computeBright });
+  g.circle(mrLed3[0], mrLed3[1], 1.15).fill({ color: PALETTE.networkBright });
+  // Middle 1U test node with vent grille
+  mrQuad(0.12, 0.37, 0.88, 0.61)
+    .fill({ color: 0x475569 })
+    .stroke({ color: PALETTE.outline, width: 1 });
+  const mrLed4 = mrFacePt(0.24, 0.49);
+  g.circle(mrLed4[0], mrLed4[1], 1.15).fill({ color: PALETTE.compute });
+  const mv0 = mrFacePt(0.42, 0.49);
+  const mv1 = mrFacePt(0.82, 0.49);
+  g.moveTo(mv0[0], mv0[1])
+    .lineTo(mv1[0], mv1[1])
+    .stroke({ color: 0x0f172a, width: 1.4 });
+  // Bottom tool drawer with crisp amber pull handle
+  mrQuad(0.12, 0.1, 0.88, 0.32)
+    .fill({ color: 0x334155 })
+    .stroke({ color: PALETTE.outline, width: 1 });
+  const mh0 = mrFacePt(0.36, 0.21);
+  const mh1 = mrFacePt(0.64, 0.21);
+  g.moveTo(mh0[0], mh0[1])
+    .lineTo(mh1[0], mh1[1])
+    .stroke({ color: PALETTE.powerBright, width: 1.8 });
+  // Right-face ventilation louvers matching 5U racks
+  for (let lv = 0; lv < 3; lv++) {
+    const la = p(mrU1 + 0.1, mrV0 + 2.2, 5 + lv * 4.5);
+    const lb = p(mrU1 + 0.1, mrV1 - 2.2, 5 + lv * 4.5);
+    g.moveTo(la[0], la[1])
+      .lineTo(lb[0], lb[1])
+      .stroke({ color: 0x0f172a, width: 1.4 });
+  }
+
+  // Front steel legs
+  drawSteelLeg(15.5, 6.5);
+  drawSteelLeg(1.0, 21.0);
+
+  // 5. Clean Technical L-Shaped Tabletop (z = 20..24.5)
+  const zBot = 20;
+  const zTop = 24.5;
+  // L-polygon vertices clockwise from top-back (-15, -19):
+  // A(-15,-19) -> B(17,-19) -> C(17,8) -> D(2,8) -> E(2,22) -> F(-15,22)
+  const tA = p(-15, -19, zTop);
+  const tB = p(17, -19, zTop);
+  const tC = p(17, 8, zTop);
+  const tD = p(2, 8, zTop);
+  const tE = p(2, 22, zTop);
+  const tF = p(-15, 22, zTop);
+
+  const bB = p(17, -19, zBot);
+  const bC = p(17, 8, zBot);
+  const bD = p(2, 8, zBot);
+  const bE = p(2, 22, zBot);
+  const bF = p(-15, 22, zBot);
+
+  // Visible front-right edge faces (+u): B->C and D->E
+  g.poly([tB[0], tB[1], tC[0], tC[1], bC[0], bC[1], bB[0], bB[1]])
+    .fill({ color: 0x475569 })
+    .stroke({ color: PALETTE.outline, width: 2.3 });
+  g.poly([tD[0], tD[1], tE[0], tE[1], bE[0], bE[1], bD[0], bD[1]])
+    .fill({ color: 0x475569 })
+    .stroke({ color: PALETTE.outline, width: 2.3 });
+  // Visible front-left edge faces (+v): C->D and E->F
+  g.poly([tC[0], tC[1], tD[0], tD[1], bD[0], bD[1], bC[0], bC[1]])
+    .fill({ color: 0x64748b })
+    .stroke({ color: PALETTE.outline, width: 2.3 });
+  g.poly([tE[0], tE[1], tF[0], tF[1], bF[0], bF[1], bE[0], bE[1]])
+    .fill({ color: 0x64748b })
+    .stroke({ color: PALETTE.outline, width: 2.3 });
+  // Clean bright top surface of L-shaped technical desk
+  g.poly([
+    tA[0],
+    tA[1],
+    tB[0],
+    tB[1],
+    tC[0],
+    tC[1],
+    tD[0],
+    tD[1],
+    tE[0],
+    tE[1],
+    tF[0],
+    tF[1],
+  ])
+    .fill({ color: 0xdbe5f0 })
+    .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
+  // Subtle rear cable grommet slot behind monitors
+  const gr0 = p(-2, -17.5, zTop + 0.1);
+  const gr1 = p(5, -17.5, zTop + 0.1);
+  g.moveTo(gr0[0], gr0[1])
+    .lineTo(gr1[0], gr1[1])
+    .stroke({ color: 0x1e293b, width: 2.8, cap: 'round' });
+
+  // Sleek dark matte carbon desk mat in front of monitors
+  const m0 = p(-9.5, -7.5, zTop + 0.1);
+  const m1 = p(14.5, -7.5, zTop + 0.1);
+  const m2 = p(14.5, 4.5, zTop + 0.1);
+  const m3 = p(-9.5, 4.5, zTop + 0.1);
+  g.poly([m0[0], m0[1], m1[0], m1[1], m2[0], m2[1], m3[0], m3[1]])
+    .fill({ color: 0x1e293b })
+    .stroke({ color: 0x334155, width: 1.2 });
+
+  // 6. Dual VESA Monitor Arm + Two Tilted Panoramic Monitors Facing Camera!
+  // Articulated steel monitor arm post clamped to back-right desk edge
+  const armBase = p(1.5, -17.2, zTop);
+  const armTop = p(1.5, -17.2, zTop + 9.5);
+  const armL = p(-6.5, -15.6, zTop + 9.5);
+  const armR = p(9.5, -15.6, zTop + 9.5);
+  g.moveTo(armBase[0], armBase[1])
+    .lineTo(armTop[0], armTop[1])
+    .moveTo(armL[0], armL[1])
+    .lineTo(armTop[0], armTop[1])
+    .lineTo(armR[0], armR[1])
+    .stroke({ color: PALETTE.outline, width: 4.4, cap: 'round' });
+  g.moveTo(armBase[0], armBase[1])
+    .lineTo(armTop[0], armTop[1])
+    .moveTo(armL[0], armL[1])
+    .lineTo(armTop[0], armTop[1])
+    .lineTo(armR[0], armR[1])
+    .stroke({ color: 0x475569, width: 2.0, cap: 'round' });
+
+  // Helper to draw a chunky 3D panoramic monitor whose lit front screen faces down-left (+v / camera)
+  const drawPanoramicMonitor = (cfg: {
+    readonly uL: number;
+    readonly vL: number;
+    readonly uR: number;
+    readonly vR: number;
+    readonly zB: number;
+    readonly zT: number;
+    readonly mode: 'graphs' | 'terminal';
+  }): readonly [
+    readonly [number, number],
+    readonly [number, number],
+    readonly [number, number],
+    readonly [number, number],
+  ] => {
+    const { uL, vL, uR, vR, zB, zT, mode } = cfg;
+    const depthV = -2.4;
+    // Slight ergonomic backward screen tilt (+0.6 in -v at top edge)
+    const tiltV = -0.8;
+
+    const fLT = p(uL, vL + tiltV, zT);
+    const fRT = p(uR, vR + tiltV, zT);
+    const fRB = p(uR, vR, zB);
+    const fLB = p(uL, vL, zB);
+
+    const bLT = p(uL, vL + tiltV + depthV, zT);
+    const bRT = p(uR, vR + tiltV + depthV, zT);
+    const bRB = p(uR, vR + depthV, zB);
+
+    // Top 3D metallic monitor casing edge
+    g.poly([bLT[0], bLT[1], bRT[0], bRT[1], fRT[0], fRT[1], fLT[0], fLT[1]])
+      .fill({ color: 0x475569 })
+      .stroke({ color: PALETTE.outline, width: 1.7 });
+    // Right 3D casing thickness
+    g.poly([fRT[0], fRT[1], bRT[0], bRT[1], bRB[0], bRB[1], fRB[0], fRB[1]])
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 1.7 });
+    // Front panoramic bezel frame
+    g.poly([fLT[0], fLT[1], fRT[0], fRT[1], fRB[0], fRB[1], fLB[0], fLB[1]])
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 2.0 });
+
+    // Screen UV projection inside the bezel
+    const scrPt = (su: number, sv: number): readonly [number, number] => {
+      const topX = fLT[0] + (fRT[0] - fLT[0]) * su;
+      const topY = fLT[1] + (fRT[1] - fLT[1]) * su;
+      const botX = fLB[0] + (fRB[0] - fLB[0]) * su;
+      const botY = fLB[1] + (fRB[1] - fLB[1]) * su;
+      return [topX + (botX - topX) * sv, topY + (botY - topY) * sv];
+    };
+
+    const s0 = scrPt(0.08, 0.11);
+    const s1 = scrPt(0.92, 0.11);
+    const s2 = scrPt(0.92, 0.87);
+    const s3 = scrPt(0.08, 0.87);
+    g.poly([s0[0], s0[1], s1[0], s1[1], s2[0], s2[1], s3[0], s3[1]]).fill({
+      color: 0x071726,
+    });
+
+    if (mode === 'graphs') {
+      // Subtle emerald glow wash + header bar
+      g.poly([s0[0], s0[1], s1[0], s1[1], s2[0], s2[1], s3[0], s3[1]]).fill({
+        color: PALETTE.network,
+        alpha: 0.16,
+      });
+      const h0 = scrPt(0.12, 0.19);
+      const h1 = scrPt(0.86, 0.19);
+      g.moveTo(h0[0], h0[1])
+        .lineTo(h1[0], h1[1])
+        .stroke({ color: PALETTE.networkBright, width: 1.1, alpha: 0.8 });
+
+      // Green telemetry micro-graph sparkline curve (left half)
+      const gPts: readonly (readonly [number, number])[] = [
+        scrPt(0.14, 0.68),
+        scrPt(0.26, 0.46),
+        scrPt(0.38, 0.56),
+        scrPt(0.5, 0.32),
+        scrPt(0.62, 0.42),
+      ];
+      g.moveTo(gPts[0][0], gPts[0][1]);
+      for (let i = 1; i < gPts.length; i++) {
+        g.lineTo(gPts[i][0], gPts[i][1]);
+      }
+      g.stroke({ color: 0x4ade80, width: 1.45, alpha: 0.96 });
+
+      // 3 miniature green vertical metric bars (right half)
+      const barHeights = [0.42, 0.64, 0.34];
+      for (let b = 0; b < barHeights.length; b++) {
+        const bu = 0.7 + b * 0.085;
+        const bBot = scrPt(bu, 0.78);
+        const bTop = scrPt(bu, 0.78 - barHeights[b] * 0.5);
+        g.moveTo(bBot[0], bBot[1])
+          .lineTo(bTop[0], bTop[1])
+          .stroke({
+            color: b === 1 ? PALETTE.ledGreen : 0x4ade80,
+            width: 1.7,
+            alpha: 0.95,
+          });
+      }
+    } else {
+      // Subtle cyan terminal backlight + crisp scrolling cyan code lines
+      g.poly([s0[0], s0[1], s1[0], s1[1], s2[0], s2[1], s3[0], s3[1]]).fill({
+        color: PALETTE.compute,
+        alpha: 0.18,
+      });
+      const lines: readonly {
+        readonly u0: number;
+        readonly u1: number;
+        readonly v: number;
+        readonly color: number;
+      }[] = [
+        { u0: 0.14, u1: 0.58, v: 0.25, color: 0x22d3ee },
+        { u0: 0.18, u1: 0.82, v: 0.42, color: 0x7dd3fc },
+        { u0: 0.18, u1: 0.68, v: 0.58, color: 0x38bdf8 },
+        { u0: 0.14, u1: 0.48, v: 0.74, color: 0xe0f2fe },
+      ];
+      for (const ln of lines) {
+        const a = scrPt(ln.u0, ln.v);
+        const b = scrPt(ln.u1, ln.v);
+        g.moveTo(a[0], a[1])
+          .lineTo(b[0], b[1])
+          .stroke({ color: ln.color, width: 1.35, alpha: 0.95 });
+      }
+      // Crisp bright terminal cursor block
+      const cur = scrPt(0.55, 0.74);
+      g.circle(cur[0], cur[1], 1.1).fill({ color: 0x4ade80 });
+    }
+
+    // Tiny green monitor power LED on lower bezel lip
+    const pwrLed = scrPt(0.86, 0.94);
+    g.circle(pwrLed[0], pwrLed[1], 0.85).fill({ color: PALETTE.ledGreen });
+
+    return [s0, s1, s2, s3];
+  };
+
+  // Monitor 1 (left panoramic, green telemetry micro-graphs) & Monitor 2 (right panoramic, cyan terminal)
+  const mon1Screen = drawPanoramicMonitor({
+    uL: -14.2,
+    vL: -14.8,
+    uR: 0.6,
+    vR: -16.6,
+    zB: zTop + 4.4,
+    zT: zTop + 16.4,
+    mode: 'graphs',
+  });
+  const mon2Screen = drawPanoramicMonitor({
+    uL: 2.2,
+    vL: -16.4,
+    uR: 16.8,
+    vR: -14.6,
+    zB: zTop + 4.4,
+    zT: zTop + 16.4,
+    mode: 'terminal',
+  });
+
+  // 7. Mechanical Keyboard, Mouse & Steaming Coffee Mug on the Tabletop
+  // Mechanical keyboard aligned in front of the dual monitors
+  drawCuboid(g, {
+    u0: -5.8,
+    u1: 7.4,
+    v0: -4.4,
+    v1: 1.0,
+    z0: zTop + 0.1,
+    z1: zTop + 1.9,
+    top: 0x334155,
+    left: 0x1e293b,
+    right: 0x0f172a,
+    strokeWidth: 1.4,
+  });
+  // Crisp keycap rows & cyan ESC accent on mechanical keyboard
+  for (let kr = 0; kr < 2; kr++) {
+    const kv = -3.1 + kr * 2.2;
+    const ka = p(-4.4, kv, zTop + 2.0);
+    const kb = p(6.0, kv, zTop + 2.0);
+    g.moveTo(ka[0], ka[1])
+      .lineTo(kb[0], kb[1])
+      .stroke({ color: 0x94a3b8, width: 1.35, alpha: 0.9 });
+  }
+  const escPt = p(-4.5, -3.2, zTop + 2.0);
+  g.circle(escPt[0], escPt[1], 1.15).fill({ color: PALETTE.computeBright });
+
+  // Ergonomic mouse right beside the keyboard
+  drawCuboid(g, {
+    u0: 9.8,
+    u1: 13.4,
+    v0: -2.0,
+    v1: 1.8,
+    z0: zTop + 0.1,
+    z1: zTop + 1.7,
+    top: 0x475569,
+    left: 0x334155,
+    right: 0x1e293b,
+    strokeWidth: 1.3,
+  });
+  const scrollPt = p(11.3, -0.4, zTop + 1.8);
+  g.circle(scrollPt[0], scrollPt[1], 0.9).fill({ color: PALETTE.visor });
+
+  // Steaming Coffee Mug perched cleanly on the front-left tabletop wing
+  const mugPos = p(-5.5, 11.2, zTop + 0.2);
+  // Curved handle
+  g.arc(mugPos[0] + 3.6, mugPos[1] - 3.2, 2.2, -Math.PI * 0.45, Math.PI * 0.45)
+    .stroke({ color: PALETTE.outline, width: 2.6 });
+  g.arc(mugPos[0] + 3.6, mugPos[1] - 3.2, 2.2, -Math.PI * 0.42, Math.PI * 0.42)
+    .stroke({ color: PALETTE.coffeeCup, width: 1.2 });
+  // Ceramic mug cylinder body + cyan DevOps band
+  g.roundRect(mugPos[0] - 3.6, mugPos[1] - 6.8, 7.2, 7.2, 1.8)
+    .fill({ color: PALETTE.coffeeCup })
+    .stroke({ color: PALETTE.outline, width: 1.6 });
+  g.rect(mugPos[0] - 2.9, mugPos[1] - 4.0, 5.8, 2.0).fill({
+    color: PALETTE.compute,
+  });
+  // Hot dark coffee rim
+  g.ellipse(mugPos[0], mugPos[1] - 6.4, 3.1, 1.3)
+    .fill({ color: PALETTE.coffeeLiquid })
+    .stroke({ color: PALETTE.outline, width: 1.2 });
+
+  // 8. Clean Integrated Environmental Progression Props on the L-Return Wing
   if (installedCount >= 3) {
-    drawIsoBox({
-      g,
-      cx: -34,
-      cy: 6,
-      halfW: 11,
-      halfH: 5.5,
-      height: 12,
-      topColor: PALETTE.crateTop,
-      leftColor: PALETTE.crateLight,
-      rightColor: PALETTE.crateWood,
-      outlineColor: PALETTE.outline,
-      strokeWidth: 2,
+    // Neatly coiled cyan console patch cable on L-wing
+    const coilPos = p(-10.5, 16.5, zTop + 0.4);
+    g.ellipse(coilPos[0], coilPos[1], 5.2, 2.6).stroke({
+      color: PALETTE.outline,
+      width: 3.4,
     });
-    g.ellipse(-20, 12, 8, 4).stroke({ color: PALETTE.outline, width: 4.4 });
-    g.ellipse(-20, 12, 8, 4).stroke({ color: PALETTE.networkBright, width: 2.2 });
+    g.ellipse(coilPos[0], coilPos[1], 5.2, 2.6).stroke({
+      color: PALETTE.networkBright,
+      width: 1.6,
+    });
   }
-
-  // Environmental progression #2 (>= 5 equipment): extra coffee mug + red tool caddy
   if (installedCount >= 5) {
-    drawIsoBox({
-      g,
-      cx: -14,
-      cy: -18,
-      halfW: 3.5,
-      halfH: 1.8,
-      height: 5,
-      topColor: PALETTE.power,
-      leftColor: PALETTE.coffeeCup,
-      rightColor: 0xcbd5e1,
-      outlineColor: PALETTE.outline,
-      strokeWidth: 1.4,
-    });
-    drawIsoBox({
-      g,
-      cx: -32,
-      cy: -7,
-      halfW: 9,
-      halfH: 4.5,
-      height: 9,
-      topColor: 0xf87171,
-      leftColor: PALETTE.danger,
-      rightColor: 0xb91c1c,
-      outlineColor: PALETTE.outline,
-      strokeWidth: 1.9,
+    // Compact precision red/slate hardware tool case on L-wing edge
+    drawCuboid(g, {
+      u0: -13.2,
+      u1: -7.2,
+      v0: 15.2,
+      v1: 20.2,
+      z0: zTop + 0.1,
+      z1: zTop + 3.6,
+      top: 0xf87171,
+      left: PALETTE.danger,
+      right: 0xb91c1c,
+      strokeWidth: 1.5,
     });
   }
-
-  // Environmental progression #3 (>= 7 equipment): stacked deployment box
   if (installedCount >= 7) {
-    drawIsoBox({
-      g,
-      cx: -34,
-      cy: -6,
-      halfW: 9,
-      halfH: 4.5,
-      height: 10,
-      topColor: 0xfde047,
-      leftColor: PALETTE.crateTop,
-      rightColor: PALETTE.crateWood,
-      outlineColor: PALETTE.outline,
-      strokeWidth: 1.8,
+    // Compact glowing telemetry status tablet propped on L-wing
+    drawCuboid(g, {
+      u0: -5.2,
+      u1: 0.4,
+      v0: 14.8,
+      v1: 18.8,
+      z0: zTop + 0.1,
+      z1: zTop + 2.2,
+      top: 0x0284c7,
+      left: 0x1e293b,
+      right: 0x0f172a,
+      strokeWidth: 1.4,
     });
   }
 
   visualRoot.addChild(g);
 
+  // Pre-allocated subtle animated steam wisps rising from the coffee mug (zero per-frame allocations)
+  const coffeeSteam = new Graphics();
+  coffeeSteam.position.set(mugPos[0], mugPos[1] - 8.5);
+  coffeeSteam
+    .moveTo(-1.6, 0)
+    .bezierCurveTo(-3.4, -3.2, 0.2, -5.8, -1.2, -9.2)
+    .moveTo(1.5, -0.8)
+    .bezierCurveTo(3.2, -4.0, -0.2, -6.6, 1.4, -10.2)
+    .stroke({ color: 0xe0f2fe, width: 1.45, alpha: 0.72, cap: 'round' });
+  visualRoot.addChild(coffeeSteam);
+
   // Pre-allocated green/cyan terminal glow overlay (toggled & pulsed during Debug mode with zero allocations)
   const monitorGlow = new Graphics();
-  // Ambient cyan/emerald light cone cast onto desk surface and keyboard
+  const deskGlowC = p(2, -4, zTop + 1);
   monitorGlow
-    .ellipse(0, -24, 30, 14)
+    .ellipse(deskGlowC[0], deskGlowC[1], 28, 12)
     .fill({ color: 0x22d3ee, alpha: 0.24 });
   monitorGlow
-    .ellipse(6, -26, 22, 11)
-    .fill({ color: 0x4ade80, alpha: 0.26 });
-  // Left monitor bright cyan screen highlight
+    .ellipse(deskGlowC[0] - 6, deskGlowC[1] - 3, 20, 9)
+    .fill({ color: 0x4ade80, alpha: 0.22 });
+  // Monitor 1 bright emerald boost overlay
   monitorGlow
-    .poly([-8, -39, 3, -33.5, 3, -18.5, -8, -24])
+    .poly([
+      mon1Screen[0][0],
+      mon1Screen[0][1],
+      mon1Screen[1][0],
+      mon1Screen[1][1],
+      mon1Screen[2][0],
+      mon1Screen[2][1],
+      mon1Screen[3][0],
+      mon1Screen[3][1],
+    ])
+    .fill({ color: 0x4ade80, alpha: 0.45 });
+  // Monitor 2 bright cyan terminal boost overlay
+  monitorGlow
+    .poly([
+      mon2Screen[0][0],
+      mon2Screen[0][1],
+      mon2Screen[1][0],
+      mon2Screen[1][1],
+      mon2Screen[2][0],
+      mon2Screen[2][1],
+      mon2Screen[3][0],
+      mon2Screen[3][1],
+    ])
     .fill({ color: 0x38bdf8, alpha: 0.52 });
-  // Right monitor bright emerald terminal screen highlight + crisp code lines
-  monitorGlow
-    .poly([8, -40, 17, -35.5, 17, -22.5, 8, -27])
-    .fill({ color: 0x4ade80, alpha: 0.62 });
-  monitorGlow
-    .moveTo(10, -35)
-    .lineTo(15, -32.5)
-    .moveTo(10, -32)
-    .lineTo(14.2, -30)
-    .moveTo(10, -29)
-    .lineTo(15.2, -26.4)
-    .stroke({ color: 0xecfdf5, width: 1.4, alpha: 0.9 });
   monitorGlow.visible = false;
   visualRoot.addChild(monitorGlow);
 
@@ -506,7 +1066,7 @@ export function buildDevOpsDeskSprite(params: {
     style: styles.pillMono,
     borderColor: PALETTE.compute,
   });
-  pill.position.set(0, 24);
+  pill.position.set(0, 25);
   visualRoot.addChild(pill);
 
   return {
@@ -519,18 +1079,19 @@ export function buildDevOpsDeskSprite(params: {
     container,
     visualRoot,
     hitBox: {
-      x: pos.x - 42,
-      y: pos.y - 46,
-      w: 84,
-      h: 82,
+      x: pos.x - 44,
+      y: pos.y - 54,
+      w: 88,
+      h: 90,
     },
-    packetAnchor: { x: pos.x, y: pos.y - 24 },
-    fxOrigin: { x: pos.x, y: pos.y - 48 },
+    packetAnchor: { x: pos.x, y: pos.y - 26 },
+    fxOrigin: { x: pos.x, y: pos.y - 50 },
     isOperational: true,
     loadRatio: 0,
     hasIncident: false,
     incidentKind: null,
     monitorGlow,
+    coffeeSteam,
   };
 }
 

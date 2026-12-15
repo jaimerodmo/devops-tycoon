@@ -109,6 +109,7 @@ export class DevOpsEngineerSprite {
   private readonly mouthStressed = new Graphics();
   private readonly mouthLockout = new Graphics();
   private readonly headHeadphones = new Container();
+  private readonly faceCyanGlow = new Graphics();
   private readonly sweatProp = new Container();
   private readonly dizzyStars = new Container();
 
@@ -181,13 +182,13 @@ export class DevOpsEngineerSprite {
   }
 
   private buildCharacterRig(): void {
-    // 1. Dynamic two-layer ground shadow (soft directional cast + tight contact AO)
+    // 1. Soft two-layer ground shadow (ambient cast + crisp contact shadow)
     this.shadow
-      .ellipse(5.5, 3, 17.5, 7)
-      .fill({ color: PALETTE.outline, alpha: 0.15 });
+      .ellipse(4.5, 2.8, 17, 6.8)
+      .fill({ color: PALETTE.outline, alpha: 0.14 });
     this.shadow
-      .ellipse(0, 0.8, 13.5, 5.2)
-      .fill({ color: PALETTE.outline, alpha: 0.34 });
+      .ellipse(0, 0.9, 13, 5)
+      .fill({ color: PALETTE.outline, alpha: 0.3 });
 
     // 2. Build articulated limbs, torso, head, and tools
     this.buildLegs();
@@ -212,218 +213,218 @@ export class DevOpsEngineerSprite {
   }
 
   private buildLegs(): void {
-    // --- Back leg (slightly darker 2-tone for depth separation) ---
+    // --- Back leg (darker 2-tone dark-slate pants + defined sneaker) ---
     const backThigh = new Graphics();
     backThigh
-      .roundRect(-3.6, -1, 7.4, 9.5, 3.2)
+      .roundRect(-3.6, -1, 7.2, 9.4, 3.1)
       .fill({ color: PALETTE.pantsShade })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
     backThigh
-      .roundRect(-0.2, 0.5, 2.8, 7, 1.4)
-      .fill({ color: PALETTE.pants, alpha: 0.8 });
+      .roundRect(-0.2, 0.6, 2.6, 6.8, 1.3)
+      .fill({ color: PALETTE.pants, alpha: 0.85 });
     this.backLegPivot.addChild(backThigh);
 
     const backShin = new Graphics();
-    // Lower leg
     backShin
-      .roundRect(-3.2, -1, 6.6, 7.6, 2.8)
+      .roundRect(-3.1, -1, 6.4, 7.5, 2.7)
       .fill({ color: PALETTE.pantsShade })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
-    // Chunky cartoon sneaker (back)
+    // Defined chunky sneaker (back)
     backShin
-      .roundRect(-3.6, 4.4, 11.4, 5.2, 2.6)
-      .fill({ color: PALETTE.pantsLight })
+      .roundRect(-3.5, 4.3, 11.4, 5.2, 2.5)
+      .fill({ color: 0x334155 })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
-    // White rubber sole
+    // Subtle cyan accent & toe cap
     backShin
-      .roundRect(-4, 7.8, 12, 2.6, 1.3)
+      .roundRect(-1.4, 5.8, 4.2, 1.7, 0.8)
+      .fill({ color: PALETTE.hoodie, alpha: 0.9 });
+    backShin
+      .roundRect(5.2, 5.4, 2.4, 2.6, 1)
+      .fill({ color: 0xcbd5e1 });
+    // Crisp rubber sole
+    backShin
+      .roundRect(-3.9, 7.8, 12.2, 2.6, 1.3)
       .fill({ color: PALETTE.coffeeShade })
       .stroke({ color: PALETTE.outline, width: 1.7 });
     this.backShinPivot.addChild(backShin);
     this.backShinPivot.position.set(0, 7.2);
     this.backLegPivot.addChild(this.backShinPivot);
-    this.backLegPivot.position.set(-2.6, TORSO_BASE_Y);
+    this.backLegPivot.position.set(-2.5, TORSO_BASE_Y);
 
-    // --- Front leg (2-tone pants + vibrant chunky sneaker) ---
+    // --- Front leg (dark technical pants + crisp defined chunky sneaker) ---
     const frontThigh = new Graphics();
     frontThigh
-      .roundRect(-3.8, -1, 7.8, 9.5, 3.2)
+      .roundRect(-3.7, -1, 7.6, 9.4, 3.2)
       .fill({ color: PALETTE.pants })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
     frontThigh
-      .roundRect(0.4, 0.5, 2.8, 7.2, 1.4)
+      .roundRect(0.4, 0.5, 2.8, 7, 1.4)
       .fill({ color: PALETTE.pantsLight });
     this.frontLegPivot.addChild(frontThigh);
 
     const frontShin = new Graphics();
-    // Lower leg with 2-tone highlight
     frontShin
-      .roundRect(-3.3, -1, 7, 7.6, 2.8)
+      .roundRect(-3.2, -1, 6.8, 7.5, 2.7)
       .fill({ color: PALETTE.pants })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
     frontShin
-      .roundRect(0.4, 0.4, 2.4, 5.2, 1.2)
+      .roundRect(0.4, 0.4, 2.3, 5.1, 1.1)
       .fill({ color: PALETTE.pantsLight });
-    // Chunky sneaker upper
+    // Defined chunky sneaker upper
     frontShin
-      .roundRect(-4, 4.2, 12.6, 5.6, 2.8)
-      .fill({ color: PALETTE.boots })
+      .roundRect(-3.9, 4.1, 12.6, 5.7, 2.7)
+      .fill({ color: 0x334155 })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
-    // Sneaker sporty cyan side stripe + toe highlight
+    // Sporty cyan side stripe + heel collar + crisp white toe cap
     frontShin
-      .roundRect(-1.5, 5.6, 6.2, 2, 1)
+      .roundRect(-1.8, 5.6, 5.4, 2.0, 1)
       .fill({ color: PALETTE.hoodieLight });
+    frontShin
+      .roundRect(5.6, 5.1, 2.8, 3.0, 1.2)
+      .fill({ color: PALETTE.sneakerSole });
     // Bright white chunky rubber sole
     frontShin
-      .roundRect(-4.3, 7.9, 13.2, 2.8, 1.4)
+      .roundRect(-4.2, 7.9, 13.4, 2.8, 1.4)
       .fill({ color: PALETTE.sneakerSole })
       .stroke({ color: PALETTE.outline, width: 1.8 });
     this.frontShinPivot.addChild(frontShin);
     this.frontShinPivot.position.set(0, 7.2);
     this.frontLegPivot.addChild(this.frontShinPivot);
-    this.frontLegPivot.position.set(2.8, TORSO_BASE_Y);
+    this.frontLegPivot.position.set(2.7, TORSO_BASE_Y);
   }
 
   private buildTorso(): void {
-    // --- Tech Backpack (mounted behind torso inside torsoGroup so it moves with breath/lean) ---
+    // --- Compact Tech Backpack (behind torso inside torsoGroup) ---
     const packG = new Graphics();
-    // Main rounded pack silhouette
     packG
-      .roundRect(-14.5, -19.5, 10.5, 17.5, 4.2)
+      .roundRect(-13.8, -19, 9.6, 16.5, 4)
       .fill({ color: PALETTE.backpackShade })
-      .stroke({ color: PALETTE.outline, width: 2.4 });
-    // Flat 2-tone lit top/front face
+      .stroke({ color: PALETTE.outline, width: 2.3 });
     packG
-      .roundRect(-13.2, -18.2, 6.2, 13.5, 2.8)
+      .roundRect(-12.6, -17.8, 5.6, 12.6, 2.6)
       .fill({ color: PALETTE.backpackMain });
     packG
-      .roundRect(-12.5, -17.5, 4.2, 4.5, 1.8)
+      .roundRect(-12, -17, 3.8, 4.2, 1.6)
       .fill({ color: PALETTE.backpackHighlight });
-    // Side zip tool pouch with amber clasp
+    // Tool pocket + amber clasp + green telemetry LED
     packG
-      .roundRect(-13.8, -11, 7.6, 6.2, 2)
+      .roundRect(-13.2, -10.8, 7.0, 5.8, 1.9)
       .fill({ color: PALETTE.backpackHighlight })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
+      .stroke({ color: PALETTE.outline, width: 1.5 });
     packG
-      .roundRect(-11.8, -11.6, 3.6, 2.6, 1)
+      .roundRect(-11.4, -11.4, 3.2, 2.3, 0.9)
       .fill({ color: PALETTE.power })
-      .stroke({ color: PALETTE.outline, width: 1.2 });
-    // Tiny green telemetry LED + coiled cyan patch cable loop
+      .stroke({ color: PALETTE.outline, width: 1.1 });
     packG
-      .circle(-9.8, -4.6, 1.8)
+      .circle(-9.5, -4.8, 1.6)
       .fill({ color: PALETTE.ledGreen })
-      .stroke({ color: PALETTE.outline, width: 1 });
-    packG
-      .arc(-14.2, -14.5, 2.5, Math.PI * 0.5, Math.PI * 1.5)
-      .stroke({ color: PALETTE.computeBright, width: 1.8 });
+      .stroke({ color: PALETTE.outline, width: 0.9 });
     this.backpackGroup.addChild(packG);
     this.torsoGroup.addChild(this.backpackGroup);
 
-    // --- 2-Tone DevOps Tech Hoodie ---
+    // --- Cyan-Blue Tech Hoodie + Dark Slate Tactical Vest ---
     const torsoG = new Graphics();
-    // Hood collar resting behind neck
+    // Cyan hoodie collar resting behind neck
     torsoG
-      .roundRect(-10, -21.8, 16, 6.4, 3.2)
-      .fill({ color: PALETTE.hoodieShade })
+      .roundRect(-9.4, -21.5, 15.6, 6.0, 3)
+      .fill({ color: PALETTE.hoodie })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
 
-    // Main chunky hoodie body (flat 2-tone shaded)
+    // Base cyan-blue hoodie silhouette
     torsoG
-      .roundRect(-9.2, -19.5, 19.2, 20.5, 6.2)
+      .roundRect(-9.0, -19.2, 18.8, 20.0, 6.0)
       .fill({ color: PALETTE.hoodie })
       .stroke({ color: PALETTE.outline, width: 2.4 });
-    // Back/bottom flat shadow band (2nd tone)
+    // Cyan top shoulder highlight
     torsoG
-      .roundRect(-8.2, -17.5, 6.2, 17, 3)
-      .fill({ color: PALETTE.hoodieShade, alpha: 0.92 });
-    // Upper chest flat highlight (lit side)
-    torsoG
-      .roundRect(-1.5, -18, 9.8, 7.5, 3.2)
-      .fill({ color: PALETTE.hoodieLight, alpha: 0.45 });
+      .roundRect(-2.5, -18.2, 10.4, 5.4, 2.6)
+      .fill({ color: PALETTE.hoodieLight, alpha: 0.65 });
 
-    // Hoodie collar V-trim & drawstrings
+    // Structured dark-slate technical vest panel worn over hoodie
     torsoG
-      .moveTo(-2, -19)
-      .lineTo(2.5, -15.5)
-      .lineTo(6.5, -19)
-      .stroke({ color: PALETTE.hoodieCuff, width: 1.8 });
+      .roundRect(-7.4, -17.8, 16.0, 15.0, 4.2)
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 1.9 });
+    // Vest lit right-front chest panel (2-tone)
     torsoG
-      .moveTo(0.8, -16.5)
-      .lineTo(0.4, -12.5)
-      .moveTo(4.2, -16.5)
-      .lineTo(4.6, -12.8)
-      .stroke({ color: PALETTE.wallLedCore, width: 1.3 });
+      .roundRect(-0.8, -16.8, 8.4, 13.0, 2.6)
+      .fill({ color: 0x334155 });
+    // Crisp vertical cyan zipper seam & collar V-piping
+    torsoG
+      .moveTo(-0.8, -16.8)
+      .lineTo(-0.8, -3.6)
+      .stroke({ color: PALETTE.compute, width: 1.5 });
+    torsoG
+      .moveTo(-3.4, -18.2)
+      .lineTo(-0.8, -15.4)
+      .lineTo(3.2, -18.2)
+      .stroke({ color: PALETTE.computeBright, width: 1.6 });
 
-    // Minimalist DevOps terminal prompt logo ">_" on chest
+    // Minimalist DevOps terminal prompt emblem ">_" on vest chest
     torsoG
-      .moveTo(0.2, -11.4)
-      .lineTo(3.2, -9.6)
-      .lineTo(0.2, -7.8)
-      .stroke({ color: PALETTE.wallLedCore, width: 1.7 });
+      .moveTo(0.8, -12.2)
+      .lineTo(3.4, -10.6)
+      .lineTo(0.8, -9.0)
+      .stroke({ color: PALETTE.wallLedCore, width: 1.6 });
     torsoG
-      .moveTo(4.2, -7.8)
-      .lineTo(7.4, -7.8)
-      .stroke({ color: PALETTE.visor, width: 1.7 });
+      .moveTo(4.2, -9.0)
+      .lineTo(6.8, -9.0)
+      .stroke({ color: PALETTE.visor, width: 1.6 });
 
-    // Subtle front kangaroo pocket seam
+    // Subtle chest utility pocket seam on lower vest
     torsoG
-      .moveTo(-3, -4.6)
-      .lineTo(6.8, -4.6)
-      .stroke({ color: PALETTE.hoodieCuff, width: 1.4, alpha: 0.8 });
+      .roundRect(1.0, -7.2, 5.4, 2.8, 1)
+      .fill({ color: 0x1e293b })
+      .stroke({ color: 0x475569, width: 1 });
 
-    // Dark utility belt + metallic amber buckle + mini clip
+    // Dark utility belt + metallic amber buckle
     torsoG
-      .roundRect(-9.2, -3.4, 19, 3.8, 1.5)
+      .roundRect(-9.0, -3.4, 18.8, 3.8, 1.5)
       .fill({ color: PALETTE.outline });
     torsoG
-      .roundRect(-0.5, -4.2, 6, 5.2, 1.5)
+      .roundRect(-0.5, -4.1, 5.8, 5.0, 1.4)
       .fill({ color: PALETTE.power })
       .stroke({ color: PALETTE.outline, width: 1.6 });
     torsoG
-      .roundRect(1, -2.9, 3, 2.4, 0.8)
+      .roundRect(0.9, -2.8, 2.8, 2.3, 0.8)
       .fill({ color: PALETTE.powerBright });
     this.torsoGroup.addChild(torsoG);
 
-    // --- Swinging Access Accreditation Badge (Lanyard / Hip Clip) ---
+    // --- Swinging Access Accreditation Badge ---
     const badgeG = new Graphics();
-    // Short lanyard strap clip
     badgeG
       .moveTo(0, 0)
       .lineTo(0, 2.2)
       .stroke({ color: PALETTE.compute, width: 1.8 });
-    // White laminated ID card
     badgeG
-      .roundRect(-2.7, 2, 5.6, 6.8, 1.3)
+      .roundRect(-2.6, 2, 5.4, 6.6, 1.3)
       .fill({ color: PALETTE.sneakerSole })
       .stroke({ color: PALETTE.outline, width: 1.4 });
-    // Cyan top stripe + tiny ID photo dot
-    badgeG.rect(-2, 2.7, 4.2, 1.8).fill({ color: PALETTE.compute });
-    badgeG.circle(-0.6, 6.1, 1.1).fill({ color: PALETTE.hoodie });
-    badgeG.rect(1, 5.5, 1.4, 1.2).fill({ color: PALETTE.outline, alpha: 0.55 });
+    badgeG.rect(-1.9, 2.7, 4.0, 1.7).fill({ color: PALETTE.compute });
+    badgeG.circle(-0.5, 6.0, 1.05).fill({ color: PALETTE.hoodie });
+    badgeG.rect(1, 5.4, 1.3, 1.1).fill({ color: PALETTE.outline, alpha: 0.55 });
     this.badgePivot.addChild(badgeG);
-    this.badgePivot.position.set(5.4, -1.2);
+    this.badgePivot.position.set(5.2, -1.2);
     this.torsoGroup.addChild(this.badgePivot);
 
     // --- Neck Headphones (worn around collar during relaxed coffee break / desk idle) ---
     const neckHpG = new Graphics();
     neckHpG
-      .arc(1.2, -18.5, 7.6, 0.15, Math.PI - 0.15)
+      .arc(1.0, -18.5, 7.6, 0.15, Math.PI - 0.15)
       .stroke({ color: PALETTE.outline, width: 3.6 });
     neckHpG
-      .arc(1.2, -18.5, 7.6, 0.2, Math.PI - 0.2)
+      .arc(1.0, -18.5, 7.6, 0.2, Math.PI - 0.2)
       .stroke({ color: PALETTE.headphoneBand, width: 2 });
-    // Left resting earcup
     neckHpG
-      .roundRect(-8.2, -19.2, 5.2, 6.6, 2.4)
+      .roundRect(-8.2, -19.2, 5.2, 6.4, 2.4)
       .fill({ color: PALETTE.headphoneCup })
       .stroke({ color: PALETTE.outline, width: 1.8 });
-    neckHpG.circle(-5.6, -15.9, 1.5).fill({ color: PALETTE.compute });
-    // Right resting earcup
+    neckHpG.circle(-5.6, -16.0, 1.45).fill({ color: PALETTE.compute });
     neckHpG
-      .roundRect(5.2, -18.8, 5.2, 6.4, 2.4)
+      .roundRect(5.0, -18.8, 5.2, 6.2, 2.4)
       .fill({ color: PALETTE.headphoneCup })
       .stroke({ color: PALETTE.outline, width: 1.8 });
-    neckHpG.circle(7.8, -15.6, 1.5).fill({ color: PALETTE.compute });
+    neckHpG.circle(7.6, -15.7, 1.45).fill({ color: PALETTE.compute });
     this.neckHeadphones.addChild(neckHpG);
     this.neckHeadphones.visible = false;
     this.torsoGroup.addChild(this.neckHeadphones);
@@ -432,170 +433,181 @@ export class DevOpsEngineerSprite {
   }
 
   private buildHead(): void {
-    // --- Chunky 2-Tone Cartoon Head Base ---
+    // --- Crisp Chibi-Isometric 2-Tone Head Base ---
     const headBaseG = new Graphics();
-    // Neck cylinder connecting head to hoodie
+    // Neck cylinder connecting head cleanly to hoodie collar
     headBaseG
-      .roundRect(-3.6, -2.5, 7.4, 5.5, 2.2)
+      .roundRect(-3.4, -2.6, 7.2, 5.4, 2.2)
       .fill({ color: PALETTE.skinShade })
       .stroke({ color: PALETTE.outline, width: 1.8 });
 
-    // Back ear
+    // Back ear (tucked cleanly under NOC earcup)
     headBaseG
-      .circle(-10.4, -10.2, 3.6)
+      .circle(-11.0, -10.2, 3.4)
       .fill({ color: PALETTE.skinShade })
       .stroke({ color: PALETTE.outline, width: 2 });
 
-    // Rounded square-chunky cartoon head (Jetpack Joyride hero silhouette)
+    // Clean chibi-proportioned rounded head (generous face width so eyes never crowd or overlap)
     headBaseG
-      .roundRect(-11.2, -20, 22.8, 19.6, 8.2)
+      .roundRect(-11.8, -20.8, 24.4, 20.2, 8.8)
       .fill({ color: PALETTE.skin })
       .stroke({ color: PALETTE.outline, width: OUTLINE_HEAD });
-    // Flat 2-tone side/jaw shadow
+    // Flat 2-tone jaw/side shade
     headBaseG
-      .roundRect(-9.8, -17.8, 5.8, 15.8, 3.5)
-      .fill({ color: PALETTE.skinShade, alpha: 0.75 });
-    // Subtle forehead specular highlight
+      .roundRect(-10.4, -18.4, 5.4, 16.0, 3.4)
+      .fill({ color: PALETTE.skinShade, alpha: 0.72 });
+    // Soft forehead specular highlight
     headBaseG
-      .roundRect(1, -18.2, 7.6, 3.4, 1.7)
-      .fill({ color: PALETTE.skinHighlight, alpha: 0.55 });
+      .roundRect(0.2, -18.6, 8.2, 3.2, 1.6)
+      .fill({ color: PALETTE.skinHighlight, alpha: 0.52 });
     this.headGroup.addChild(headBaseG);
 
-    // --- Expressive Face Module (shifts subtly to look toward racks!) ---
-    // 1. Normal open eyes (white sclera + shiftable pupils)
+    // --- Expressive Face Module (wide, cleanly separated eyes at x = -0.4 and x = +7.4) ---
+    // 1. Normal open eyes (white sclera + dark iris/pupil + dual cartoon catchlights)
     const scleraG = new Graphics();
     scleraG
-      .ellipse(1.2, -10.5, 3, 3.6)
+      .ellipse(-0.4, -10.3, 2.55, 3.35)
       .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
+      .stroke({ color: PALETTE.outline, width: 1.55 });
     scleraG
-      .ellipse(7.8, -10.5, 2.8, 3.5)
+      .ellipse(7.4, -10.3, 2.45, 3.25)
       .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
+      .stroke({ color: PALETTE.outline, width: 1.55 });
+    // Crisp upper lash accent arcs for chibi expressiveness
+    scleraG
+      .moveTo(-2.9, -11.5)
+      .quadraticCurveTo(-0.4, -14.1, 2.1, -11.5)
+      .moveTo(5.0, -11.5)
+      .quadraticCurveTo(7.4, -14.0, 9.8, -11.5)
+      .stroke({ color: PALETTE.outline, width: 1.9 });
     this.eyesNormal.addChild(scleraG);
 
     const pupilsG = new Graphics();
-    pupilsG.circle(1.9, -10.4, 1.65).fill({ color: PALETTE.outline });
-    pupilsG.circle(8.4, -10.4, 1.6).fill({ color: PALETTE.outline });
-    // Bright cartoon specular catchlights
-    pupilsG.circle(2.4, -11.3, 0.72).fill({ color: 0xffffff });
-    pupilsG.circle(8.9, -11.3, 0.7).fill({ color: 0xffffff });
+    // Subtle dark-blue iris ring + crisp black pupil
+    pupilsG.circle(0.1, -10.1, 1.65).fill({ color: 0x0c4a6e });
+    pupilsG.circle(7.8, -10.1, 1.58).fill({ color: 0x0c4a6e });
+    pupilsG.circle(0.2, -10.1, 1.25).fill({ color: PALETTE.outline });
+    pupilsG.circle(7.9, -10.1, 1.2).fill({ color: PALETTE.outline });
+    // Bright dual cartoon specular catchlights
+    pupilsG.circle(0.75, -11.1, 0.72).fill({ color: 0xffffff });
+    pupilsG.circle(8.4, -11.1, 0.7).fill({ color: 0xffffff });
+    pupilsG.circle(-0.5, -9.2, 0.38).fill({ color: 0xe0f2fe });
+    pupilsG.circle(7.2, -9.2, 0.36).fill({ color: 0xe0f2fe });
     this.pupilsGroup.addChild(pupilsG);
     this.eyesNormal.addChild(this.pupilsGroup);
 
-    // 2. Blinking closed eyelids
+    // 2. Blinking closed eyelids (cleanly separated)
     this.eyesBlink
-      .moveTo(-1.4, -10.2)
-      .quadraticCurveTo(1.2, -8.5, 3.8, -10.2)
-      .moveTo(5.3, -10.2)
-      .quadraticCurveTo(7.8, -8.5, 10.2, -10.2)
+      .moveTo(-2.7, -10.0)
+      .quadraticCurveTo(-0.4, -8.3, 1.9, -10.0)
+      .moveTo(5.1, -10.0)
+      .quadraticCurveTo(7.4, -8.3, 9.7, -10.0)
       .stroke({ color: PALETTE.outline, width: 2.1 });
     this.eyesBlink.visible = false;
 
     // 3. Happy "^ ^" celebratory eyes + warm cheek blush
     this.eyesHappy
-      .moveTo(-1.3, -9.8)
-      .quadraticCurveTo(1.2, -13.2, 3.7, -9.8)
-      .moveTo(5.3, -9.8)
-      .quadraticCurveTo(7.8, -13.2, 10.1, -9.8)
+      .moveTo(-2.7, -9.6)
+      .quadraticCurveTo(-0.4, -13.0, 1.9, -9.6)
+      .moveTo(5.1, -9.6)
+      .quadraticCurveTo(7.4, -13.0, 9.7, -9.6)
       .stroke({ color: PALETTE.outline, width: 2.2 });
     this.eyesHappy
-      .ellipse(-1.4, -6.8, 2.2, 1.3)
-      .fill({ color: PALETTE.cheekBlush, alpha: 0.58 });
+      .ellipse(-2.4, -6.5, 2.2, 1.25)
+      .fill({ color: PALETTE.cheekBlush, alpha: 0.56 });
     this.eyesHappy
-      .ellipse(9.4, -6.8, 2, 1.2)
-      .fill({ color: PALETTE.cheekBlush, alpha: 0.58 });
+      .ellipse(9.5, -6.5, 2.0, 1.2)
+      .fill({ color: PALETTE.cheekBlush, alpha: 0.56 });
     this.eyesHappy.visible = false;
 
-    // 4. Stressed wide eyes with tired under-eye lines (Burnout >= 50)
+    // 4. Stressed wide eyes with tired under-eye lines (Burnout >= 50, still cleanly separated!)
     this.eyesStressed
-      .ellipse(1.2, -10.5, 3.3, 3.9)
+      .ellipse(-0.4, -10.3, 2.8, 3.6)
       .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.7 });
+      .stroke({ color: PALETTE.outline, width: 1.6 });
     this.eyesStressed
-      .ellipse(7.8, -10.5, 3.1, 3.8)
+      .ellipse(7.4, -10.3, 2.7, 3.5)
       .fill({ color: PALETTE.sneakerSole })
-      .stroke({ color: PALETTE.outline, width: 1.7 });
-    this.eyesStressed.circle(1.8, -10.3, 1.15).fill({ color: PALETTE.outline });
-    this.eyesStressed.circle(8.2, -10.3, 1.1).fill({ color: PALETTE.outline });
-    // Under-eye fatigue marks
+      .stroke({ color: PALETTE.outline, width: 1.6 });
+    this.eyesStressed.circle(0.1, -10.1, 1.05).fill({ color: PALETTE.outline });
+    this.eyesStressed.circle(7.8, -10.1, 1.0).fill({ color: PALETTE.outline });
     this.eyesStressed
-      .moveTo(-1.2, -6.2)
-      .lineTo(2.8, -6.2)
-      .moveTo(5.6, -6.2)
-      .lineTo(9.4, -6.2)
+      .moveTo(-2.6, -6.0)
+      .lineTo(1.4, -6.0)
+      .moveTo(5.2, -6.0)
+      .lineTo(9.2, -6.0)
       .stroke({ color: PALETTE.skinShade, width: 1.5 });
     this.eyesStressed.visible = false;
 
-    // 5. Lockout "X X" exhausted eyes
+    // 5. Lockout "X X" exhausted eyes (cleanly separated)
     this.eyesLockout
-      .moveTo(-0.8, -12.3)
-      .lineTo(3.2, -8.5)
-      .moveTo(3.2, -12.3)
-      .lineTo(-0.8, -8.5)
-      .moveTo(5.8, -12.3)
-      .lineTo(9.6, -8.5)
-      .moveTo(9.6, -12.3)
-      .lineTo(5.8, -8.5)
+      .moveTo(-2.3, -12.1)
+      .lineTo(1.5, -8.5)
+      .moveTo(1.5, -12.1)
+      .lineTo(-2.3, -8.5)
+      .moveTo(5.5, -12.1)
+      .lineTo(9.3, -8.5)
+      .moveTo(9.3, -12.1)
+      .lineTo(5.5, -8.5)
       .stroke({ color: PALETTE.outline, width: 2.2 });
     this.eyesLockout.visible = false;
 
-    // Eyebrows (neutral / focused / stressed)
+    // Eyebrows (neutral / focused / stressed — aligned cleanly above each eye)
     this.browsNeutral
-      .moveTo(-1.2, -15)
-      .quadraticCurveTo(1.2, -16, 3.6, -15)
-      .moveTo(5.6, -15)
-      .quadraticCurveTo(7.8, -16, 10, -15)
+      .moveTo(-2.6, -15.0)
+      .quadraticCurveTo(-0.4, -16.0, 1.8, -15.0)
+      .moveTo(5.2, -15.0)
+      .quadraticCurveTo(7.4, -16.0, 9.6, -15.0)
       .stroke({ color: PALETTE.hair, width: 1.8 });
 
     this.browsFocused
-      .moveTo(-1.2, -15.6)
-      .lineTo(3.8, -13.8)
-      .moveTo(5.4, -13.8)
-      .lineTo(10.2, -15.6)
-      .stroke({ color: PALETTE.outline, width: 2.1 });
+      .moveTo(-2.6, -15.5)
+      .lineTo(2.0, -13.9)
+      .moveTo(5.0, -13.9)
+      .lineTo(9.7, -15.5)
+      .stroke({ color: PALETTE.outline, width: 2.0 });
     this.browsFocused.visible = false;
 
     this.browsStressed
-      .moveTo(-1.4, -14.2)
-      .lineTo(3.4, -16.1)
-      .moveTo(5.8, -16.1)
-      .lineTo(10.2, -14.2)
-      .stroke({ color: PALETTE.outline, width: 2 });
+      .moveTo(-2.8, -14.2)
+      .lineTo(1.8, -16.0)
+      .moveTo(5.2, -16.0)
+      .lineTo(9.8, -14.2)
+      .stroke({ color: PALETTE.outline, width: 2.0 });
     this.browsStressed.visible = false;
 
-    // Mouths (neutral / focused / happy / stressed / lockout)
+    // Mouths (centered cleanly at x = 3.6 between the two eyes)
     this.mouthNeutral
-      .moveTo(1.5, -4.6)
-      .quadraticCurveTo(4.6, -2.8, 7.6, -4.8)
+      .moveTo(0.8, -4.4)
+      .quadraticCurveTo(3.6, -2.5, 6.4, -4.5)
       .stroke({ color: PALETTE.outline, width: 1.8 });
 
     this.mouthFocused
-      .moveTo(1.8, -4.4)
-      .lineTo(7.2, -4.4)
-      .stroke({ color: PALETTE.outline, width: 2 });
+      .moveTo(1.1, -4.2)
+      .lineTo(6.2, -4.2)
+      .stroke({ color: PALETTE.outline, width: 1.9 });
     this.mouthFocused.visible = false;
 
     this.mouthHappy
-      .moveTo(1.2, -5.2)
-      .lineTo(8.2, -5.2)
-      .quadraticCurveTo(4.8, -0.6, 1.2, -5.2)
+      .moveTo(0.6, -5.0)
+      .lineTo(6.8, -5.0)
+      .quadraticCurveTo(3.7, -0.6, 0.6, -5.0)
       .fill({ color: PALETTE.outline })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
+      .stroke({ color: PALETTE.outline, width: 1.5 });
     this.mouthHappy
-      .ellipse(4.8, -3.1, 2, 1.1)
+      .ellipse(3.7, -3.0, 1.9, 1.05)
       .fill({ color: PALETTE.cheekBlush });
     this.mouthHappy.visible = false;
 
     this.mouthStressed
-      .moveTo(1.2, -4.2)
-      .quadraticCurveTo(2.8, -5.6, 4.4, -4.2)
-      .quadraticCurveTo(6, -2.8, 7.6, -4.2)
-      .stroke({ color: PALETTE.outline, width: 1.9 });
+      .moveTo(0.6, -4.0)
+      .quadraticCurveTo(2.1, -5.3, 3.6, -4.0)
+      .quadraticCurveTo(5.1, -2.7, 6.6, -4.0)
+      .stroke({ color: PALETTE.outline, width: 1.8 });
     this.mouthStressed.visible = false;
 
     this.mouthLockout
-      .ellipse(4.6, -4.1, 2.3, 1.9)
+      .ellipse(3.6, -4.0, 2.2, 1.8)
       .fill({ color: PALETTE.outline });
     this.mouthLockout.visible = false;
 
@@ -616,63 +628,93 @@ export class DevOpsEngineerSprite {
     );
     this.headGroup.addChild(this.faceGroup);
 
-    // --- Stylized Chunky Swept-Forward Hair (2-Tone) ---
+    // Pre-allocated cyan monitor screen reflection across the front face during Debug mode
+    this.faceCyanGlow
+      .roundRect(-2.5, -19.2, 14.5, 17.6, 6.8)
+      .fill({ color: 0x22d3ee, alpha: 0.28 });
+    this.faceCyanGlow
+      .roundRect(6.2, -17.6, 5.4, 14.2, 3.2)
+      .fill({ color: 0x7dd3fc, alpha: 0.34 });
+    this.faceCyanGlow
+      .moveTo(10.8, -16.5)
+      .quadraticCurveTo(12.2, -10.4, 10.6, -4.2)
+      .stroke({ color: 0xe0f2fe, width: 1.9, alpha: 0.72, cap: 'round' });
+    this.faceCyanGlow.visible = false;
+    this.headGroup.addChild(this.faceCyanGlow);
+
+    // --- Defined 2-Tone Stylized Hair Silhouette ---
     const hairG = new Graphics();
     hairG
       .poly([
-        -12, -12,
-        -12.6, -18.5,
-        -7.2, -24.2,
-        0.8, -24.8,
-        8.6, -23.4,
-        13.2, -19.2,
-        11.2, -15.6,
-        6.5, -17.2,
-        1.5, -15.6,
-        -4.5, -16.8,
-        -7.8, -13.2,
-        -9.5, -9.8,
+        -12.4, -12.2,
+        -12.8, -19.2,
+        -7.2, -24.8,
+        0.6, -25.6,
+        8.6, -24.0,
+        13.2, -19.6,
+        11.8, -16.0,
+        7.8, -17.6,
+        3.4, -16.2,
+        -1.4, -17.4,
+        -6.2, -15.4,
+        -8.6, -12.2,
+        -9.8, -9.6,
       ])
       .fill({ color: PALETTE.hair })
       .stroke({ color: PALETTE.outline, width: OUTLINE_HEAD });
-    // Flat 2-tone top hair swoop highlight
+    // Sculpted 2-tone top hair shine band
     hairG
-      .poly([-5.5, -22.2, 1.5, -22.8, 8.2, -21, 5.5, -19, -1.8, -19.8])
+      .poly([-5.8, -22.8, 1.4, -23.6, 8.2, -21.6, 5.8, -19.4, -1.8, -20.2])
       .fill({ color: PALETTE.hairHighlight });
+    // Crisp side tuft accent
+    hairG
+      .moveTo(-7.8, -15.2)
+      .lineTo(-4.8, -17.6)
+      .stroke({ color: PALETTE.hairHighlight, width: 1.4 });
     this.headGroup.addChild(hairG);
 
-    // --- Over-Ear DevOps Headphones (worn on head) ---
+    // --- Well-Integrated Gaming / NOC Headset with Boom Mic ---
     const headHpG = new Graphics();
-    // Padded dark headband arcing over hair
+    // Contoured padded headband hugging the hair crown cleanly
     headHpG
-      .arc(-0.5, -12.2, 12.6, Math.PI * 1.06, Math.PI * 1.92)
+      .arc(-0.2, -12.4, 13.0, Math.PI * 1.08, Math.PI * 1.9)
       .stroke({ color: PALETTE.outline, width: 4.8 });
     headHpG
-      .arc(-0.5, -12.2, 12.6, Math.PI * 1.09, Math.PI * 1.89)
-      .stroke({ color: PALETTE.headphoneBand, width: 2.4 });
-    // Top cyan band accent
+      .arc(-0.2, -12.4, 13.0, Math.PI * 1.1, Math.PI * 1.88)
+      .stroke({ color: PALETTE.headphoneBand, width: 2.5 });
+    // Top cyan NOC headband accent strip
     headHpG
-      .arc(-0.5, -12.2, 12.6, Math.PI * 1.38, Math.PI * 1.62)
-      .stroke({ color: PALETTE.compute, width: 2 });
-    // Chunky over-ear padded cup (2-tone)
+      .arc(-0.2, -12.4, 13.0, Math.PI * 1.38, Math.PI * 1.62)
+      .stroke({ color: PALETTE.computeBright, width: 1.9 });
+    // Sleek over-ear padded NOC cup
     headHpG
-      .roundRect(-14, -14.2, 7.2, 10.4, 3.4)
-      .fill({ color: PALETTE.headphoneCup })
-      .stroke({ color: PALETTE.outline, width: 2.2 });
+      .roundRect(-14.2, -14.6, 7.0, 10.4, 3.3)
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 2.1 });
+    // Inner soft ear cushion
     headHpG
-      .roundRect(-8.4, -13.2, 2.2, 8.4, 1.1)
-      .fill({ color: PALETTE.outline });
-    // Glowing cyan earcup ring LED
+      .roundRect(-8.8, -13.6, 2.2, 8.4, 1.1)
+      .fill({ color: 0x334155 });
+    // Glowing cyan gaming/NOC ring LED
     headHpG
-      .circle(-10.8, -9, 2.2)
+      .circle(-11.2, -9.4, 2.2)
       .fill({ color: PALETTE.compute })
-      .stroke({ color: PALETTE.outline, width: 1.2 });
-    // Sleek boom microphone curving toward mouth
+      .stroke({ color: PALETTE.outline, width: 1.1 });
+    headHpG.circle(-11.2, -9.4, 0.9).fill({ color: 0xe0f2fe });
+    // Articulated boom microphone curving cleanly toward mouth with foam windscreen + cyan LED
     headHpG
-      .moveTo(-9.5, -5.2)
-      .quadraticCurveTo(-5, -1.8, 0.2, -3.2)
-      .stroke({ color: PALETTE.outline, width: 1.8 });
-    headHpG.circle(0.5, -3.2, 1.3).fill({ color: PALETTE.headphoneCup });
+      .moveTo(-10.2, -5.0)
+      .quadraticCurveTo(-5.8, -1.6, 0.2, -3.4)
+      .stroke({ color: PALETTE.outline, width: 2.2, cap: 'round' });
+    headHpG
+      .moveTo(-10.2, -5.0)
+      .quadraticCurveTo(-5.8, -1.6, 0.2, -3.4)
+      .stroke({ color: 0x475569, width: 1.0, cap: 'round' });
+    headHpG
+      .roundRect(-0.8, -4.6, 3.0, 2.4, 1.1)
+      .fill({ color: 0x1e293b })
+      .stroke({ color: PALETTE.outline, width: 1.1 });
+    headHpG.circle(1.4, -3.4, 0.65).fill({ color: PALETTE.visor });
     this.headHeadphones.addChild(headHpG);
     this.headGroup.addChild(this.headHeadphones);
 
@@ -907,30 +949,33 @@ export class DevOpsEngineerSprite {
 
   private buildCarriedBoxProp(): void {
     const boxG = new Graphics();
-    // Chunky cardboard hardware parcel held with both arms in front of chest
+    // Chunky 3D cardboard hardware parcel cradled high in front of torso by both raised arms
     boxG
-      .roundRect(7, -34, 18.5, 15.5, 2.6)
+      .roundRect(7.5, -36.5, 18.0, 15.0, 2.5)
       .fill({ color: PALETTE.parcelLeft })
       .stroke({ color: PALETTE.outline, width: 2.2 });
-    // Bright lit top lid
+    // Bright lit top lid with packing tape
     boxG
-      .poly([7, -34, 12.5, -38.5, 30, -38.5, 25.5, -34])
+      .poly([7.5, -36.5, 12.8, -41.0, 29.8, -41.0, 25.5, -36.5])
       .fill({ color: PALETTE.parcelTop })
       .stroke({ color: PALETTE.outline, width: 2 });
+    boxG
+      .poly([14.8, -36.5, 19.6, -41.0, 23.4, -41.0, 18.6, -36.5])
+      .fill({ color: PALETTE.parcelTape, alpha: 0.9 });
     // Shaded right side
     boxG
-      .poly([25.5, -34, 30, -38.5, 30, -23.5, 25.5, -18.5])
+      .poly([25.5, -36.5, 29.8, -41.0, 29.8, -26.2, 25.5, -21.5])
       .fill({ color: PALETTE.parcelRight })
       .stroke({ color: PALETTE.outline, width: 2 });
-    // Tape stripe + cyan hardware shipping tag
+    // Front tape stripe + crisp cyan hardware shipping label
     boxG
-      .rect(14.2, -34, 4.2, 15.5)
+      .rect(14.5, -36.5, 4.0, 15.0)
       .fill({ color: PALETTE.parcelTape, alpha: 0.92 });
     boxG
-      .roundRect(9.2, -26.5, 6.4, 4.2, 1)
+      .roundRect(9.2, -29.2, 6.2, 4.2, 1)
       .fill({ color: PALETTE.sneakerSole })
       .stroke({ color: PALETTE.outline, width: 1.1 });
-    boxG.rect(10.2, -25.1, 4.4, 1.4).fill({ color: PALETTE.compute });
+    boxG.rect(10.2, -27.8, 4.2, 1.4).fill({ color: PALETTE.compute });
     this.carriedBoxProp.addChild(boxG);
     this.carriedBoxProp.visible = false;
   }
@@ -1139,6 +1184,7 @@ export class DevOpsEngineerSprite {
     this.laptopProp.visible = false;
     this.coffeeProp.visible = false;
     this.carriedBoxProp.visible = false;
+    this.faceCyanGlow.visible = false;
     this.sweatProp.visible = isStressed;
     this.dizzyStars.visible = isLockedOut;
     this.successBadge.visible = false;
@@ -1164,7 +1210,7 @@ export class DevOpsEngineerSprite {
       return;
     }
 
-    // 1b. Priority 1b: Active Debug Terminal session -> sprint to DevOps Desk and type rapidly
+    // 1b. Priority 1b: Active Debug Terminal session -> sprint to DevOps Desk, lean in & type rapidly with cyan face glow
     if (debugAtDesk) {
       this.tapCommand = null;
       this.celebrationTimer = 0;
@@ -1188,7 +1234,7 @@ export class DevOpsEngineerSprite {
         this.gx = DESK_STAND_TILE.gx;
         this.gy = DESK_STAND_TILE.gy;
         this.faceTowardsTile(DESK_TILE);
-        this.applyWorkingPose('laptop', DESK_TILE, isStressed, animDt, onEmitFx);
+        this.applyDebugDeskPose(isStressed, animDt, onEmitFx);
       }
       this.syncScreenTransform();
       return;
@@ -1455,13 +1501,14 @@ export class DevOpsEngineerSprite {
       if (carryingBox) {
         this.carriedBoxProp.visible = true;
         this.rig.scale.set(this.facing, 1);
-        this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
-        this.backArmPivot.position.y = BACK_ARM_BASE_Y;
-        this.frontArmPivot.rotation = -0.68;
-        this.frontForearmPivot.rotation = -0.78;
-        this.backArmPivot.rotation = -0.82;
-        this.backForearmPivot.rotation = -0.74;
+        this.frontArmPivot.position.y = FRONT_ARM_BASE_Y - 1.2;
+        this.backArmPivot.position.y = BACK_ARM_BASE_Y - 1.2;
+        this.frontArmPivot.rotation = -0.88;
+        this.frontForearmPivot.rotation = -0.84;
+        this.backArmPivot.rotation = -1.02;
+        this.backForearmPivot.rotation = -0.78;
         this.carriedBoxProp.position.y = 0;
+        this.carriedBoxProp.rotation = 0;
       } else {
         this.applyIdlePose(false, isStressed, 0, onEmitFx);
       }
@@ -1493,34 +1540,38 @@ export class DevOpsEngineerSprite {
     const stretchY = 1 - (1 - bounce) * (0.04 + sprintBlend * 0.04);
 
     this.rig.scale.set(this.facing * squashX, stretchY);
-    this.rig.rotation = carryingBox ? 0.03 : 0.04 + sprintBlend * 0.11;
-    this.rig.position.y = -bounce * (carryingBox ? 2.6 : 2.4 + sprintBlend * 3.4);
+    this.rig.rotation = carryingBox
+      ? -0.02 + swing * 0.025
+      : 0.035 + sprintBlend * 0.1 + swing * 0.03;
+    this.rig.position.y = -bounce * (carryingBox ? 2.5 : 2.3 + sprintBlend * 3.3);
 
     // Articulated leg hip + knee cycle (negative rotation swings limb forward in +x)
-    const legAmp = carryingBox ? 0.58 : 0.42 + sprintBlend * 0.44;
+    const legAmp = carryingBox ? 0.56 : 0.44 + sprintBlend * 0.44;
     this.frontLegPivot.rotation = -swing * legAmp;
     this.backLegPivot.rotation = swing * legAmp;
 
     // Trailing knee bends backward (+rotation) as the foot lifts off the floor
     const frontKneeLift = Math.max(0, swing * 0.65 + (1 - bounce) * 0.25);
     const backKneeLift = Math.max(0, -swing * 0.65 + (1 - bounce) * 0.25);
-    this.frontShinPivot.rotation = frontKneeLift * (0.45 + sprintBlend * 0.45);
-    this.backShinPivot.rotation = backKneeLift * (0.45 + sprintBlend * 0.45);
-
-    this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
-    this.backArmPivot.position.y = BACK_ARM_BASE_Y;
+    this.frontShinPivot.rotation = frontKneeLift * (0.46 + sprintBlend * 0.44);
+    this.backShinPivot.rotation = backKneeLift * (0.46 + sprintBlend * 0.44);
 
     if (carryingBox) {
-      // Both arms bent forward firmly cradling the hardware delivery box
+      // Both arms raised & bent forward firmly cradling the hardware delivery box in front of torso
       this.carriedBoxProp.visible = true;
-      this.carriedBoxProp.position.y = -bounce * 1.4;
-      this.frontArmPivot.rotation = -0.68 + bounce * 0.04;
-      this.frontForearmPivot.rotation = -0.78;
-      this.backArmPivot.rotation = -0.82 + bounce * 0.04;
-      this.backForearmPivot.rotation = -0.74;
+      this.carriedBoxProp.position.y = -bounce * 1.6;
+      this.carriedBoxProp.rotation = swing * 0.035;
+      this.frontArmPivot.position.y = FRONT_ARM_BASE_Y - 1.2;
+      this.backArmPivot.position.y = BACK_ARM_BASE_Y - 1.2;
+      this.frontArmPivot.rotation = -0.88 + bounce * 0.05;
+      this.frontForearmPivot.rotation = -0.84;
+      this.backArmPivot.rotation = -1.02 + bounce * 0.05;
+      this.backForearmPivot.rotation = -0.78;
     } else {
-      // Counter-swinging arms with natural elbow bend
-      const armAmp = 0.36 + sprintBlend * 0.48;
+      // Fluid counter-swinging arms with natural elbow bend
+      this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
+      this.backArmPivot.position.y = BACK_ARM_BASE_Y;
+      const armAmp = 0.38 + sprintBlend * 0.48;
       this.frontArmPivot.rotation = swing * armAmp;
       this.backArmPivot.rotation = -swing * armAmp;
       this.frontForearmPivot.rotation =
@@ -1529,12 +1580,14 @@ export class DevOpsEngineerSprite {
         -0.28 - Math.max(0, swing) * 0.38 - sprintBlend * 0.42;
     }
 
-    // Stabilized head counter-lean & lively bounce
+    // Stabilized head counter-lean & fluid torso sway
     this.torsoGroup.position.y = TORSO_BASE_Y;
-    this.torsoGroup.rotation = swingCos * 0.03;
+    this.torsoGroup.rotation = carryingBox
+      ? -0.02 + swingCos * 0.025
+      : swing * 0.04 + swingCos * 0.02;
     this.headGroup.rotation = carryingBox
-      ? -0.05 + swingCos * 0.02
-      : -sprintBlend * 0.09 + swingCos * 0.025;
+      ? -0.04 + swingCos * 0.025
+      : -sprintBlend * 0.08 + swingCos * 0.03;
     this.headGroup.position.y = HEAD_BASE_Y - bounce * 1.1;
 
     // Wear headphones while actively patrolling/sprinting/carrying
@@ -1638,6 +1691,67 @@ export class DevOpsEngineerSprite {
     this.updateBadgePendulum(breath * 0.06, animDt || 0.016);
   }
 
+  /**
+   * Dedicated Debug-at-Desk pose: seated/leaning forward toward the dual monitors with
+   * rapid alternating typing hands, pulsing cyan screen reflection on the face, and code FX.
+   */
+  private applyDebugDeskPose(
+    isStressed: boolean,
+    animDt: number,
+    onEmitFx: (kind: EngineerFxKind, x: number, y: number) => void,
+  ): void {
+    const engineerPos = isoToScreen(this.gx, this.gy);
+    const deskPos = isoToScreen(DESK_TILE.gx, DESK_TILE.gy);
+    const tap = Math.sin(this.clock * 28);
+    const tapAlt = Math.cos(this.clock * 28);
+    const screenPulse = 0.5 + 0.5 * Math.sin(this.clock * 9.5);
+
+    this.rig.scale.set(this.facing, 1);
+    // Seated / perched leaned-forward height & angle facing the monitors
+    this.rig.position.y = 5.4;
+    this.rig.rotation = 0.14 + Math.abs(tap) * 0.015;
+    this.torsoGroup.position.y = TORSO_BASE_Y;
+    this.torsoGroup.scale.set(1, 1);
+    this.torsoGroup.rotation = 0.04;
+
+    // Seated / bent knees posture
+    this.frontLegPivot.rotation = -0.84;
+    this.backLegPivot.rotation = -0.68;
+    this.frontShinPivot.rotation = 0.86;
+    this.backShinPivot.rotation = 0.74;
+    this.shadow.scale.set(1.12, 1.04);
+
+    // Rapid alternating hands typing over the desk mechanical keyboard
+    this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
+    this.backArmPivot.position.y = BACK_ARM_BASE_Y;
+    this.frontArmPivot.rotation = -0.64 + tap * 0.11;
+    this.frontForearmPivot.rotation = -0.82 + tap * 0.3;
+    this.backArmPivot.rotation = -0.68 - tapAlt * 0.11;
+    this.backForearmPivot.rotation = -0.78 - tapAlt * 0.3;
+
+    // Focused gaze intently watching the monitors + pulsing cyan reflection across face
+    this.headGroup.rotation = -0.06 + Math.abs(tap) * 0.025;
+    this.headGroup.position.y = HEAD_BASE_Y + 0.6 + Math.abs(tap) * 0.4;
+    this.faceCyanGlow.visible = true;
+    this.faceCyanGlow.alpha = 0.65 + screenPulse * 0.35;
+
+    this.setHeadphonesMode(true);
+    this.applyExpression(
+      isStressed ? 'stressed' : 'focused',
+      0.9,
+      -0.1,
+      0.6,
+    );
+    this.updateBadgePendulum(-0.14 + tap * 0.04, animDt || 0.016);
+
+    if (this.codeCooldown <= 0) {
+      this.codeCooldown = 0.24;
+      const fxX = engineerPos.x + (deskPos.x - engineerPos.x) * 0.72;
+      const fxY = engineerPos.y + (deskPos.y - engineerPos.y) * 0.72 - 36;
+      onEmitFx('code', fxX, fxY);
+    }
+  }
+
   private applyWorkingPose(
     tool: EngineerTool,
     targetTile: GridPoint,
@@ -1662,21 +1776,30 @@ export class DevOpsEngineerSprite {
     this.shadow.scale.set(1.06, 1);
 
     if (tool === 'wrench') {
+      // Crouched / kneeling repair & installation stance next to the rack with wrench
       this.wrenchProp.visible = true;
       this.setHeadphonesMode(true);
       const swing = Math.sin(this.clock * 15.5);
       const impact = Math.max(0, swing);
 
-      this.rig.rotation = 0.07 + swing * 0.045;
-      this.torsoGroup.rotation = swing * 0.04;
+      this.rig.position.y = 6.2 + impact * 0.5;
+      this.rig.rotation = 0.16 + swing * 0.045;
+      this.torsoGroup.rotation = 0.04 + swing * 0.04;
+      // Distinct crouched knee bend
+      this.frontLegPivot.rotation = -0.96;
+      this.frontShinPivot.rotation = 1.06;
+      this.backLegPivot.rotation = -0.44;
+      this.backShinPivot.rotation = 0.94;
+      this.shadow.scale.set(1.16, 1.06);
+
       this.frontArmPivot.position.y = FRONT_ARM_BASE_Y;
       this.backArmPivot.position.y = BACK_ARM_BASE_Y;
-      this.frontArmPivot.rotation = -0.92 + swing * 0.52;
-      this.frontForearmPivot.rotation = -0.58 + swing * 0.44;
-      this.backArmPivot.rotation = -0.42 - swing * 0.12;
-      this.backForearmPivot.rotation = -0.52;
-      this.headGroup.rotation = -0.05 + swing * 0.06;
-      this.headGroup.position.y = HEAD_BASE_Y + impact * 0.8;
+      this.frontArmPivot.rotation = -0.98 + swing * 0.54;
+      this.frontForearmPivot.rotation = -0.56 + swing * 0.44;
+      this.backArmPivot.rotation = -0.52 - swing * 0.12;
+      this.backForearmPivot.rotation = -0.56;
+      this.headGroup.rotation = -0.1 + swing * 0.06;
+      this.headGroup.position.y = HEAD_BASE_Y + 0.6 + impact * 0.7;
 
       this.applyExpression(
         isStressed ? 'stressed' : 'focused',
@@ -1684,7 +1807,7 @@ export class DevOpsEngineerSprite {
         0.2,
         0.5,
       );
-      this.updateBadgePendulum(-0.12 - swing * 0.22, animDt || 0.016);
+      this.updateBadgePendulum(-0.18 - swing * 0.22, animDt || 0.016);
 
       if (swing > 0.78 && this.sparkCooldown <= 0) {
         this.sparkCooldown = 0.19;
@@ -1706,6 +1829,9 @@ export class DevOpsEngineerSprite {
       this.backForearmPivot.rotation = -0.92 - tap * 0.24;
       this.headGroup.rotation = 0.14 + Math.abs(tap) * 0.02;
       this.headGroup.position.y = HEAD_BASE_Y + 0.5 + Math.abs(tap) * 0.5;
+      // Subtle cyan screen reflection on face from handheld laptop
+      this.faceCyanGlow.visible = true;
+      this.faceCyanGlow.alpha = 0.46 + 0.22 * (0.5 + 0.5 * Math.sin(this.clock * 11));
 
       // Animate scrolling code bars on laptop screen
       for (let i = 0; i < this.laptopCodeBars.length; i++) {
