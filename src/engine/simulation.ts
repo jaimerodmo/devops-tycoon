@@ -626,7 +626,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     burnoutBand,
     reputation,
     tickAvailability: traffic.tickAvailability,
-    engineerActiveTask: engineer.activeTask,
     modifiers,
     nextEntitySeq,
     logs,

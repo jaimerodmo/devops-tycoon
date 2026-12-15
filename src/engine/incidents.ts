@@ -17,7 +17,6 @@ import {
 import type {
   ActiveIncident,
   DerivedModifiers,
-  EngineerTask,
   HardwareInstance,
   LogEntry,
   Rng,
@@ -36,9 +35,9 @@ export interface IncidentsStepResult {
 }
 
 /**
- * Executes Step 4: evaluates incident lifecycles (traffic spike countdown, overheating auto-clear,
- * Watchdog daemon auto-restart) and checks deterministic/stochastic triggers with global cooldown
- * and hidden root causes requiring real diagnostic troubleshooting.
+ * Executes Step 4: evaluates incident lifecycles (traffic spike countdown and decommissioned
+ * hardware cleanup; server incidents never auto-resolve and require APPLY_INCIDENT_FIX)
+ * and checks deterministic/stochastic triggers with global cooldown and hidden root causes.
  */
 export function evaluateIncidentsStep(params: {
   readonly tick: number;
@@ -51,7 +50,6 @@ export function evaluateIncidentsStep(params: {
   readonly burnoutBand: BurnoutBand;
   readonly reputation: number;
   readonly tickAvailability: number;
-  readonly engineerActiveTask: EngineerTask | null;
   readonly modifiers: DerivedModifiers;
   readonly nextEntitySeq: number;
   readonly logs: readonly LogEntry[];
@@ -66,7 +64,6 @@ export function evaluateIncidentsStep(params: {
     burnoutBand,
     reputation,
     tickAvailability,
-    engineerActiveTask,
     modifiers,
     maxLogEntries,
     rng,
@@ -108,7 +105,7 @@ export function evaluateIncidentsStep(params: {
   let hardware = [...params.hardware];
   const survivingIncidents: ActiveIncident[] = [];
 
-  // 1. Update existing active incidents (expiry, auto-clear, Watchdog automation)
+  // 1. Update existing active incidents (global traffic spike countdown; server incidents persist until APPLY_INCIDENT_FIX or hardware removal)
   for (const incident of params.activeIncidents) {
     // 1a. Global traffic spike countdown and survival bonus
     if (incident.incidentId === 'inc_traffic_spike') {
@@ -161,85 +158,6 @@ export function evaluateIncidentsStep(params: {
         availabilitySamples: nextSamples,
       });
       continue;
-    }
-
-    // 1b. Non-powered-off overheating auto-clears if room temperature drops below threshold
-    if (incident.incidentId === 'inc_overheating' && !incident.isPowerOff) {
-      const overheatDef = INCIDENTS_BY_ID.inc_overheating;
-      const threshold = overheatDef.trigger.thresholdValue ?? 36.0;
-      if (
-        tick > incident.startedAtTick &&
-        room.temperatureC < threshold &&
-        !room.thermalShutdownActive
-      ) {
-        cooldowns.inc_overheating = overheatDef.trigger.cooldownTicks;
-        globalIncidentCooldownTicks = Math.max(
-          globalIncidentCooldownTicks,
-          INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
-        );
-        const logRes = appendLog(
-          logs,
-          nextLogId,
-          maxLogEntries,
-          tick,
-          'INFO',
-          'thermal',
-          `Thermal alert cleared (${room.temperatureC.toFixed(1)} °C)`,
-        );
-        logs = logRes.logs;
-        nextLogId = logRes.nextLogId;
-        continue;
-      }
-      survivingIncidents.push(incident);
-      continue;
-    }
-
-    // 1c. OOM incident automated by tech_watchdog_daemon
-    if (
-      incident.incidentId === 'inc_memory_leak_hang' &&
-      modifiers.autoWatchdogDelayTicks !== null &&
-      incident.targetHardwareId !== null
-    ) {
-      const elapsed = tick - incident.startedAtTick;
-      const engineerWorkingOnIt =
-        engineerActiveTask !== null &&
-        (engineerActiveTask.targetIncidentId === incident.id ||
-          engineerActiveTask.targetHardwareId === incident.targetHardwareId);
-
-      if (!engineerWorkingOnIt && elapsed >= modifiers.autoWatchdogDelayTicks) {
-        const hangDef = INCIDENTS_BY_ID.inc_memory_leak_hang;
-        const targetIndex = hardware.findIndex(
-          (unit) => unit.id === incident.targetHardwareId,
-        );
-        if (targetIndex !== -1) {
-          const target = hardware[targetIndex];
-          hardware[targetIndex] = {
-            ...target,
-            status: 'REBOOTING',
-            rebootRemainingTicks: hangDef.resolution.durationTicks,
-            effectiveRps: 0,
-            servedRps: 0,
-            cpuLoadRatio: 0,
-          };
-          const logRes = appendLog(
-            logs,
-            nextLogId,
-            maxLogEntries,
-            tick,
-            'INFO',
-            target.hostname,
-            `Watchdog daemon triggered automatic hard reboot (${hangDef.resolution.durationTicks} ticks)`,
-          );
-          logs = logRes.logs;
-          nextLogId = logRes.nextLogId;
-          cooldowns.inc_memory_leak_hang = hangDef.trigger.cooldownTicks;
-          globalIncidentCooldownTicks = Math.max(
-            globalIncidentCooldownTicks,
-            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
-          );
-          continue;
-        }
-      }
     }
 
     // Drop target-scoped incidents if hardware was sold/removed

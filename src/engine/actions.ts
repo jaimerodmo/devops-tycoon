@@ -1566,6 +1566,13 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       if (!incident) {
         return rejectAction(state, action, 'Active incident not found');
       }
+      if (incident.rootCause !== null) {
+        return rejectAction(
+          state,
+          action,
+          'Los incidentes de servidor requieren diagnóstico y reparación desde >_ Debug (APPLY_INCIDENT_FIX)',
+        );
+      }
       if (
         incident.incidentId === 'inc_traffic_spike' &&
         state.traffic.rateLimitRemainingTicks > 0
@@ -2098,6 +2105,17 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         return rejectAction(state, action, 'Compute server not found');
       }
       if (
+        state.activeIncidents.some(
+          (inc) => inc.rootCause !== null && inc.targetHardwareId === target.id,
+        )
+      ) {
+        return rejectAction(
+          state,
+          action,
+          'Incidente de servidor activo: usa >_ Debug para diagnosticar y reparar',
+        );
+      }
+      if (
         target.status === 'AWAITING_INSTALL' ||
         target.status === 'INSTALLING' ||
         target.status === 'OFFLINE_BROKEN' ||
@@ -2139,11 +2157,6 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const linkedIncident = state.activeIncidents.find(
-        (inc) =>
-          inc.incidentId === 'inc_disk_full_logs' &&
-          inc.targetHardwareId === target.id,
-      );
       const scaledTicks = Math.max(
         1,
         Math.ceil(resDef.durationTicks * burnoutRes.durationMultiplier),
@@ -2152,7 +2165,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         kind: 'clean_logs',
         label: `Purge logs on ${target.hostname}`,
         targetHardwareId: target.id,
-        targetIncidentId: linkedIncident?.id ?? null,
+        targetIncidentId: null,
         startedAtTick: state.tick,
         baseDurationTicks: resDef.durationTicks,
         totalTicks: scaledTicks,
@@ -2193,6 +2206,17 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       const target = state.hardware.find((u) => u.id === action.instanceId);
       if (!target || target.category !== 'compute') {
         return rejectAction(state, action, 'Compute server not found');
+      }
+      if (
+        state.activeIncidents.some(
+          (inc) => inc.rootCause !== null && inc.targetHardwareId === target.id,
+        )
+      ) {
+        return rejectAction(
+          state,
+          action,
+          'Incidente de servidor activo: usa >_ Debug para diagnosticar y reparar',
+        );
       }
       if (
         target.status === 'AWAITING_INSTALL' ||
@@ -2236,11 +2260,6 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const linkedIncident = state.activeIncidents.find(
-        (inc) =>
-          inc.incidentId === 'inc_memory_leak_hang' &&
-          inc.targetHardwareId === target.id,
-      );
       const scaledTicks = Math.max(
         1,
         Math.ceil(resDef.durationTicks * burnoutRes.durationMultiplier),
@@ -2249,7 +2268,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         kind: 'reboot_server',
         label: `Hard reboot ${target.hostname}`,
         targetHardwareId: target.id,
-        targetIncidentId: linkedIncident?.id ?? null,
+        targetIncidentId: null,
         startedAtTick: state.tick,
         baseDurationTicks: resDef.durationTicks,
         totalTicks: scaledTicks,
@@ -2527,6 +2546,18 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       const target = state.hardware.find((u) => u.id === action.instanceId);
       if (!target) {
         return rejectAction(state, action, 'Hardware instance not found');
+      }
+
+      if (
+        state.activeIncidents.some(
+          (inc) => inc.rootCause !== null && inc.targetHardwareId === target.id,
+        )
+      ) {
+        return rejectAction(
+          state,
+          action,
+          'Incidente de servidor activo: usa >_ Debug para diagnosticar y reparar',
+        );
       }
 
       if (!isHardwareOperational(target.status)) {
@@ -2833,24 +2864,21 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         (inc) => inc.targetHardwareId === target.id,
       );
       if (directIncident) {
+        if (directIncident.rootCause !== null) {
+          return rejectAction(
+            state,
+            action,
+            'Incidente de servidor activo: usa >_ Debug para diagnosticar y reparar',
+          );
+        }
         return applyAction(state, {
           type: 'RESOLVE_INCIDENT',
           incidentInstanceId: directIncident.id,
         });
       }
 
-      // Priority 1b: Room/global incidents mapped to cooling (overheating) or network (traffic spike)
-      if (target.category === 'cooling') {
-        const overheatIncident = state.activeIncidents.find(
-          (inc) => inc.incidentId === 'inc_overheating',
-        );
-        if (overheatIncident) {
-          return applyAction(state, {
-            type: 'RESOLVE_INCIDENT',
-            incidentInstanceId: overheatIncident.id,
-          });
-        }
-      } else if (
+      // Priority 1b: Global traffic spike mitigation on network equipment
+      if (
         target.category === 'network' &&
         state.traffic.rateLimitRemainingTicks === 0
       ) {
@@ -3185,26 +3213,6 @@ export function advanceEngineerStep(params: {
           }
 
           case 'clean_logs': {
-            const hadDiskIncident = activeIncidents.some(
-              (inc) =>
-                inc.incidentId === 'inc_disk_full_logs' &&
-                inc.targetHardwareId === task.targetHardwareId,
-            );
-            activeIncidents = activeIncidents.filter(
-              (inc) =>
-                !(
-                  inc.incidentId === 'inc_disk_full_logs' &&
-                  inc.targetHardwareId === task.targetHardwareId
-                ),
-            );
-            if (hadDiskIncident) {
-              incidentCooldowns.inc_disk_full_logs =
-                INCIDENTS_BY_ID.inc_disk_full_logs.trigger.cooldownTicks;
-              globalIncidentCooldownTicks = Math.max(
-                globalIncidentCooldownTicks,
-                INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
-              );
-            }
             hardware = hardware.map((u) => {
               if (u.id !== task.targetHardwareId) return u;
               const spec = HARDWARE_BY_ID[u.hardwareId];
@@ -3260,26 +3268,6 @@ export function advanceEngineerStep(params: {
           }
 
           case 'reboot_server': {
-            const hadOomIncident = activeIncidents.some(
-              (inc) =>
-                inc.incidentId === 'inc_memory_leak_hang' &&
-                inc.targetHardwareId === task.targetHardwareId,
-            );
-            activeIncidents = activeIncidents.filter(
-              (inc) =>
-                !(
-                  inc.incidentId === 'inc_memory_leak_hang' &&
-                  inc.targetHardwareId === task.targetHardwareId
-                ),
-            );
-            if (hadOomIncident) {
-              incidentCooldowns.inc_memory_leak_hang =
-                INCIDENTS_BY_ID.inc_memory_leak_hang.trigger.cooldownTicks;
-              globalIncidentCooldownTicks = Math.max(
-                globalIncidentCooldownTicks,
-                INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
-              );
-            }
             hardware = hardware.map((u) => {
               if (u.id !== task.targetHardwareId) return u;
               const rebooted: HardwareInstance = {
@@ -3409,7 +3397,7 @@ export function advanceEngineerStep(params: {
             const incident = activeIncidents.find(
               (inc) => inc.id === task.targetIncidentId,
             );
-            if (incident) {
+            if (incident && incident.rootCause === null) {
               const def = INCIDENTS_BY_ID[incident.incidentId];
 
               if (incident.incidentId === 'inc_traffic_spike') {
@@ -3454,108 +3442,13 @@ export function advanceEngineerStep(params: {
                   INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
                 );
 
-                if (incident.incidentId === 'inc_overheating') {
-                  const tempDrop =
-                    def.resolution.tempDropC ??
-                    THERMAL_CONFIG.emergencyVentTempDropC;
-                  const ventDuration =
-                    def.resolution.effectDurationTicks ??
-                    THERMAL_CONFIG.emergencyVentDurationTicks;
-                  const cooledTemp = Math.max(
-                    THERMAL_CONFIG.ambientTempC,
-                    room.temperatureC - tempDrop,
-                  );
-                  const actualDrop = Math.max(0, room.temperatureC - cooledTemp);
-                  const clearedShutdown =
-                    room.thermalShutdownActive &&
-                    cooledTemp < THERMAL_CONFIG.shutdownRecoveryTempC
-                      ? false
-                      : room.thermalShutdownActive;
-                  const nextThermalBand = getThermalBand(
-                    cooledTemp,
-                    clearedShutdown,
-                  );
-                  const nextIsThrottling =
-                    !clearedShutdown && nextThermalBand.id === 'throttling';
-                  room = {
-                    ...room,
-                    temperatureC: cooledTemp,
-                    thermalShutdownActive: clearedShutdown,
-                    thermalState: nextThermalBand.id,
-                    emergencyVentRemainingTicks: ventDuration,
-                  };
-                  if (incident.targetHardwareId !== null) {
-                    hardware = hardware.map((u) => {
-                      if (u.id !== incident.targetHardwareId) return u;
-                      const patched: HardwareInstance = { ...u, status: 'ONLINE' };
-                      return {
-                        ...patched,
-                        status: deriveHardwareStatus(
-                          patched,
-                          activeIncidents,
-                          clearedShutdown,
-                          nextIsThrottling,
-                        ),
-                      };
-                    });
-                  }
-                  const logRes = appendLog(
-                    logs,
-                    nextLogId,
-                    maxLogEntries,
-                    tick,
-                    'INFO',
-                    'thermal',
-                    `Emergency ventilation active (-${tempDrop} °C for ${ventDuration}t, now ${cooledTemp.toFixed(1)} °C)`,
-                  );
-                  logs = logRes.logs;
-                  nextLogId = logRes.nextLogId;
-                  const coolingUnit = hardware.find(
-                    (u) => u.category === 'cooling',
-                  );
-                  const fbRes = appendFeedback(
-                    recentFeedback,
-                    nextFeedbackId,
-                    tick,
-                    coolingUnit ? 'hardware' : 'room',
-                    coolingUnit?.id ?? null,
-                    actualDrop >= 0.1
-                      ? `-${actualDrop.toFixed(1)}°C · Resuelto`
-                      : 'Incidente resuelto',
-                    'cooling',
-                  );
-                  recentFeedback = fbRes.recentFeedback;
-                  nextFeedbackId = fbRes.nextFeedbackId;
-                } else if (incident.targetHardwareId !== null) {
+                if (incident.targetHardwareId !== null) {
                   hardware = hardware.map((u) => {
                     if (u.id !== incident.targetHardwareId) return u;
-                    let patched: HardwareInstance = {
+                    const patched: HardwareInstance = {
                       ...u,
                       status: 'ONLINE',
                     };
-                    if (incident.incidentId === 'inc_disk_full_logs') {
-                      const spec = HARDWARE_BY_ID[u.hardwareId];
-                      const baseRatio =
-                        spec.specs.kind === 'compute'
-                          ? spec.specs.baseDiskUsedRatio
-                          : 0;
-                      const diskGb =
-                        spec.specs.kind === 'compute' ? spec.specs.diskGb : 0;
-                      patched = {
-                        ...patched,
-                        diskUsedGb: diskGb * baseRatio,
-                        diskUsedRatio: baseRatio,
-                        diskWarningLogged: false,
-                      };
-                    } else if (incident.incidentId === 'inc_memory_leak_hang') {
-                      patched = {
-                        ...patched,
-                        uptimeTicks: 0,
-                        memoryLeakRatio: 0,
-                        ramUsedRatio: COMPUTE_RESOURCE_CONFIG.baseRamRatio,
-                        ramWarningLogged: false,
-                      };
-                    }
                     return {
                       ...patched,
                       status: deriveHardwareStatus(

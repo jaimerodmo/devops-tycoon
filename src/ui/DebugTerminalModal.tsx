@@ -328,7 +328,7 @@ export function DebugTerminalModal({
     }
   }, [gameState.lastActionResult, gameState.room.temperatureC, hostname, targetUnit]);
 
-  // Detect if the incident cleared externally (e.g. room cooled down or watchdog daemon auto-rebooted)
+  // Detect if the incident cleared externally (e.g. target hardware was sold/removed)
   useEffect(() => {
     if (incident === null && !resolvedByFix && !resolvedExternally) {
       setResolvedExternally(true);
