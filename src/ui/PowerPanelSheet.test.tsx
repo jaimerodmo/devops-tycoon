@@ -161,4 +161,189 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     expect(html).toContain('$0.65/t');
     expect(html).toContain('Contratar ($650)');
   });
+
+  it('shows amber underprovisioning warning when installedMaxWatts > contractedGridWatts', () => {
+    const underprovisionedState = makeState({
+      room: {
+        installedMaxWatts: 4800,
+        contractedGridWatts: 3500,
+        overprovisionRatio: 4800 / 3500,
+      },
+    });
+    const htmlWarn = renderToStaticMarkup(
+      <PowerPanelSheet
+        gameState={underprovisionedState}
+        onClose={vi.fn()}
+        onOpenShop={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(htmlWarn).toContain('Instalado: 4800W / 3500W contratados');
+    expect(htmlWarn).toContain('hud-power-provision-warn');
+    expect(htmlWarn).toContain('Infraprovisionado (137%)');
+
+    const safeState = makeState({
+      room: {
+        installedMaxWatts: 2200,
+        contractedGridWatts: 3500,
+        overprovisionRatio: 2200 / 3500,
+      },
+    });
+    const htmlSafe = renderToStaticMarkup(
+      <PowerPanelSheet
+        gameState={safeState}
+        onClose={vi.fn()}
+        onOpenShop={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(htmlSafe).toContain('Instalado: 2200W / 3500W contratados');
+    expect(htmlSafe).not.toContain('hud-power-provision-warn');
+  });
+});
+
+describe('Server Fronts Power & Overclock Controls (1U/2U & Tower)', () => {
+  it('renders 1U rack server ON telemetry (96/96 RPS · 100% · 232W) in OC Tier 1 and dims to OFF · 0W when powered off', async () => {
+    const { RackFrontView } = await import('./RackFrontView.tsx');
+    const base = createInitialState();
+    const rack = base.racks[0];
+    const srv1u = base.hardware.find((h) => h.hardwareId === 'hw_rack_1u');
+    expect(srv1u).toBeDefined();
+    if (!srv1u || !rack) return;
+
+    const oc1State: GameState = {
+      ...base,
+      hardware: base.hardware.map((h) =>
+        h.id === srv1u.id
+          ? {
+              ...h,
+              isPoweredOn: true,
+              status: 'ONLINE',
+              overclockTier: 1,
+              servedRps: 96,
+              effectiveRps: 96,
+              cpuLoadRatio: 1,
+            }
+          : h,
+      ),
+    };
+
+    const htmlOc1 = renderToStaticMarkup(
+      <RackFrontView
+        gameState={oc1State}
+        rack={rack}
+        rackIndex={0}
+        onSelectRack={vi.fn()}
+        onClose={vi.fn()}
+        onOpenTech={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(htmlOc1).toContain('96/96 RPS · 100% · 232W');
+    expect(htmlOc1).toContain('rfv-act-pwr-on');
+    expect(htmlOc1).toContain('rfv-act-oc-1');
+    expect(htmlOc1).toContain('+20%');
+
+    const offState: GameState = {
+      ...base,
+      hardware: base.hardware.map((h) =>
+        h.id === srv1u.id
+          ? {
+              ...h,
+              isPoweredOn: false,
+              status: 'OFFLINE_MANUAL',
+              overclockTier: 1,
+              servedRps: 0,
+              effectiveRps: 0,
+              cpuLoadRatio: 0,
+            }
+          : h,
+      ),
+    };
+
+    const htmlOff = renderToStaticMarkup(
+      <RackFrontView
+        gameState={offState}
+        rack={rack}
+        rackIndex={0}
+        onSelectRack={vi.fn()}
+        onClose={vi.fn()}
+        onOpenTech={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(htmlOff).toContain('rfv-face-powered-off');
+    expect(htmlOff).toContain('OFF · 0W');
+    expect(htmlOff).toContain('rfv-act-pwr-off');
+  });
+
+  it('renders Tower server Power & OC Tier 2 (+40%) controls and dims when OFF', async () => {
+    const { EquipmentFrontView } = await import('./EquipmentFrontView.tsx');
+    const base = createInitialState();
+    const srv1u = base.hardware.find((h) => h.category === 'compute');
+    expect(srv1u).toBeDefined();
+    if (!srv1u) return;
+
+    const towerUnit = {
+      ...srv1u,
+      id: 'hw_tower_test_1',
+      hardwareId: 'hw_tower_recycled' as const,
+      rackId: null,
+      hostname: 'tower-01',
+      isPoweredOn: true,
+      status: 'ONLINE' as const,
+      overclockTier: 2 as const,
+      servedRps: 35,
+      effectiveRps: 35,
+      cpuLoadRatio: 1,
+    };
+
+    const towerState: GameState = {
+      ...base,
+      hardware: [...base.hardware, towerUnit],
+    };
+
+    const htmlOc2 = renderToStaticMarkup(
+      <EquipmentFrontView
+        gameState={towerState}
+        unit={towerUnit}
+        onSelectHardware={vi.fn()}
+        onClose={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(htmlOc2).toContain('efv-btn-oc-2');
+    expect(htmlOc2).toContain('+40%');
+    expect(htmlOc2).toContain('35/35 RPS · 100% · 231W');
+
+    const offTower = {
+      ...towerUnit,
+      isPoweredOn: false,
+      status: 'OFFLINE_MANUAL' as const,
+      servedRps: 0,
+      effectiveRps: 0,
+      cpuLoadRatio: 0,
+    };
+    const htmlOff = renderToStaticMarkup(
+      <EquipmentFrontView
+        gameState={{
+          ...base,
+          hardware: [...base.hardware, offTower],
+        }}
+        unit={offTower}
+        onSelectHardware={vi.fn()}
+        onClose={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    expect(htmlOff).toContain('efv-chassis-powered-off');
+    expect(htmlOff).toContain('OFF · 0W');
+    expect(htmlOff).toContain('efv-btn-pwr-off');
+  });
 });

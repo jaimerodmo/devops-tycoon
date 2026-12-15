@@ -1,5 +1,7 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import { HARDWARE_BY_ID } from '../data/index.ts';
+import type { OverclockTier } from '../data/index.ts';
+import { getEffectiveOverclockTier } from '../engine/index.ts';
 import type {
   HardwareInstance,
   PendingDelivery,
@@ -34,6 +36,12 @@ export interface IsoHitBox {
   readonly h: number;
 }
 
+export interface OcHeatOrigin {
+  readonly x: number;
+  readonly y: number;
+  readonly tier: 1 | 2;
+}
+
 export interface IsoMachineHandle {
   readonly kind:
     | 'desk'
@@ -64,6 +72,9 @@ export interface IsoMachineHandle {
   readonly loadRatio: number;
   readonly hasIncident: boolean;
   readonly incidentKind: IncidentVisualKind | null;
+  readonly overclockTier?: OverclockTier;
+  readonly ocPulseLeds?: readonly Graphics[];
+  readonly ocHeatOrigins?: readonly OcHeatOrigin[];
   readonly selectionHalo?: Graphics;
   readonly fanRotor?: Container;
   readonly fanRotors?: readonly Container[];
@@ -114,9 +125,10 @@ export function resolveIncidentVisualKind(
 
 function isUnitRunning(unit: HardwareInstance): boolean {
   return (
-    unit.status === 'ONLINE' ||
-    unit.status === 'DEGRADED' ||
-    unit.status === 'THERMAL_THROTTLED'
+    unit.isPoweredOn &&
+    (unit.status === 'ONLINE' ||
+      unit.status === 'DEGRADED' ||
+      unit.status === 'THERMAL_THROTTLED')
   );
 }
 
@@ -1123,11 +1135,17 @@ export function buildIsoTowerSprite(params: {
   readonly gy: number;
   readonly isSelected: boolean;
   readonly hasIncident: boolean;
+  readonly ecoModeActive?: boolean;
   readonly styles: SpriteTextStyles;
 }): IsoMachineHandle {
-  const { unit, gx, gy, isSelected, hasIncident, styles } = params;
+  const { unit, gx, gy, isSelected, hasIncident, ecoModeActive = false, styles } =
+    params;
   const pos = isoToScreen(gx, gy);
   const running = isUnitRunning(unit);
+  const poweredOff = !unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL';
+  const effectiveOcTier: OverclockTier = running
+    ? getEffectiveOverclockTier(unit, ecoModeActive)
+    : 0;
   const incidentKind = resolveIncidentVisualKind(unit);
 
   const container = new Container();
@@ -1159,18 +1177,28 @@ export function buildIsoTowerSprite(params: {
     halfW,
     halfH,
     height,
-    topColor: PALETTE.towerTop,
-    leftColor: PALETTE.towerBody,
-    rightColor: PALETTE.towerBezel,
+    topColor: poweredOff ? PALETTE.towerOffTop : PALETTE.towerTop,
+    leftColor: poweredOff ? PALETTE.towerOffBody : PALETTE.towerBody,
+    rightColor: poweredOff ? PALETTE.towerOffBezel : PALETTE.towerBezel,
     outlineColor: hasIncident ? PALETTE.danger : PALETTE.outline,
     strokeWidth: STROKE_CHUNKY,
   });
 
-  // Bright cyan top racing accent
+  // Bright cyan top racing accent (dimmed when powered off, tinted on OC)
   body
     .moveTo(-halfW + 6, -height + 3)
     .lineTo(0, -height + halfH - 3)
-    .stroke({ color: 0xe0f2fe, width: 3 });
+    .stroke({
+      color: poweredOff
+        ? 0x475569
+        : effectiveOcTier === 2
+          ? PALETTE.ocTier2
+          : effectiveOcTier === 1
+            ? PALETTE.ocTier1Bright
+            : 0xe0f2fe,
+      width: 3,
+      alpha: poweredOff ? 0.45 : 1,
+    });
 
   // Optical bay on front-right isometric face
   body
@@ -1180,7 +1208,11 @@ export function buildIsoTowerSprite(params: {
 
   // Disk fill bar on right face
   const diskPct = Math.max(0.1, Math.min(1, unit.diskUsedRatio));
-  const diskColor = unit.diskUsedRatio >= 0.85 ? PALETTE.danger : PALETTE.compute;
+  const diskColor = poweredOff
+    ? PALETTE.ledOff
+    : unit.diskUsedRatio >= 0.85
+      ? PALETTE.danger
+      : PALETTE.compute;
   body
     .poly([4, -height + 24, 20, -height + 16, 20, -height + 20, 4, -height + 28])
     .fill({ color: PALETTE.rackInner })
@@ -1196,7 +1228,7 @@ export function buildIsoTowerSprite(params: {
       5,
       -height + 27,
     ])
-    .fill({ color: diskColor });
+    .fill({ color: diskColor, alpha: poweredOff ? 0.35 : 1 });
 
   // Intake fan housing circle on front-left face
   const fanCx = -12;
@@ -1220,31 +1252,78 @@ export function buildIsoTowerSprite(params: {
     const py = Math.cos(a) * 2.2;
     blades
       .poly([0, 0, dx + px, dy + py, dx - px * 0.4, dy - py * 0.4])
-      .fill({ color: running ? PALETTE.computeBright : 0x64748b });
+      .fill({
+        color: !running
+          ? 0x475569
+          : effectiveOcTier === 2
+            ? PALETTE.ocTier2
+            : effectiveOcTier === 1
+              ? PALETTE.ocTier1Bright
+              : PALETTE.computeBright,
+      });
   }
-  blades.circle(0, 0, 2.5).fill({ color: 0xe2e8f0 });
+  blades.circle(0, 0, 2.5).fill({ color: poweredOff ? 0x64748b : 0xe2e8f0 });
   fanRotor.addChild(blades);
   visualRoot.addChild(fanRotor);
 
-  // 4 status LEDs on right face
-  const leds = getLedColors(unit, hasIncident);
+  // 4 status LEDs on right face (with OC outer glow halo when overclockTier > 0)
+  const leds = getLedColors(unit, hasIncident, effectiveOcTier);
   const blinkLeds: Graphics[] = [];
+  const ocPulseLeds: Graphics[] = [];
+  const ocGlowColor =
+    effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
   for (let i = 0; i < leds.length; i++) {
     const lx = 5 + i * 4.5;
     const ly = -8 - i * 2.2;
+    if (running && effectiveOcTier > 0) {
+      const glow = new Graphics();
+      glow.circle(lx, ly, effectiveOcTier === 2 ? 4.6 : 4.0).fill({
+        color: i % 2 === 0 ? ocGlowColor : leds[i],
+        alpha: effectiveOcTier === 2 ? 0.6 : 0.45,
+      });
+      visualRoot.addChild(glow);
+      ocPulseLeds.push(glow);
+    }
     const led = new Graphics();
     led
       .circle(lx, ly, 2.3)
       .fill({ color: leds[i] })
       .stroke({ color: PALETTE.outline, width: 1 });
+    led.alpha = poweredOff ? 0.35 : 1;
     visualRoot.addChild(led);
-    blinkLeds.push(led);
+    if (running) {
+      blinkLeds.push(led);
+      if (effectiveOcTier === 2) {
+        ocPulseLeds.push(led);
+      }
+    }
   }
 
+  const ocHeatOrigins: OcHeatOrigin[] =
+    running && effectiveOcTier > 0
+      ? [
+          {
+            x: pos.x + 10,
+            y: pos.y - height + 18,
+            tier: effectiveOcTier === 2 ? 2 : 1,
+          },
+        ]
+      : [];
+
   const pill = createPillBadge({
-    text: `${unit.servedRps.toFixed(0)}/${unit.effectiveRps.toFixed(0)} RPS`,
+    text: poweredOff
+      ? 'OFF · 0W'
+      : `${unit.servedRps.toFixed(0)}/${unit.effectiveRps.toFixed(0)} RPS`,
     style: hasIncident ? styles.pillDangerMono : styles.pillMono,
-    borderColor: hasIncident ? PALETTE.danger : PALETTE.compute,
+    borderColor: hasIncident
+      ? PALETTE.danger
+      : poweredOff
+        ? 0x475569
+        : effectiveOcTier === 2
+          ? PALETTE.ocTier2
+          : effectiveOcTier === 1
+            ? PALETTE.ocTier1
+            : PALETTE.compute,
     padX: 5,
   });
   pill.position.set(-10, halfH + 10);
@@ -1284,6 +1363,9 @@ export function buildIsoTowerSprite(params: {
     loadRatio: unit.cpuLoadRatio,
     hasIncident,
     incidentKind,
+    overclockTier: effectiveOcTier,
+    ocPulseLeds: ocPulseLeds.length > 0 ? ocPulseLeds : undefined,
+    ocHeatOrigins: ocHeatOrigins.length > 0 ? ocHeatOrigins : undefined,
     selectionHalo,
     fanRotor,
     blinkLeds,
@@ -1301,12 +1383,18 @@ export function buildIsoRackServerSprite(params: {
   readonly gy: number;
   readonly isSelected: boolean;
   readonly hasIncident: boolean;
+  readonly ecoModeActive?: boolean;
   readonly styles: SpriteTextStyles;
 }): IsoMachineHandle {
-  const { unit, gx, gy, isSelected, hasIncident, styles } = params;
+  const { unit, gx, gy, isSelected, hasIncident, ecoModeActive = false, styles } =
+    params;
   const isEnterprise = unit.hardwareId === 'hw_rack_2u_ent';
   const pos = isoToScreen(gx, gy);
   const running = isUnitRunning(unit);
+  const poweredOff = !unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL';
+  const effectiveOcTier: OverclockTier = running
+    ? getEffectiveOverclockTier(unit, ecoModeActive)
+    : 0;
   const incidentKind = resolveIncidentVisualKind(unit);
 
   const container = new Container();
@@ -1338,23 +1426,44 @@ export function buildIsoRackServerSprite(params: {
     halfW,
     halfH,
     height,
-    topColor: isEnterprise ? 0x6b82a8 : 0x7084a0,
-    leftColor: isEnterprise ? PALETTE.chassisEnterpriseLeft : PALETTE.chassisMid,
-    rightColor: isEnterprise ? PALETTE.chassisEnterpriseRight : PALETTE.chassisDark,
+    topColor: poweredOff
+      ? PALETTE.towerOffTop
+      : isEnterprise
+        ? 0x6b82a8
+        : 0x7084a0,
+    leftColor: poweredOff
+      ? PALETTE.towerOffBody
+      : isEnterprise
+        ? PALETTE.chassisEnterpriseLeft
+        : PALETTE.chassisMid,
+    rightColor: poweredOff
+      ? PALETTE.serverOffFace
+      : isEnterprise
+        ? PALETTE.chassisEnterpriseRight
+        : PALETTE.chassisDark,
     outlineColor: hasIncident ? PALETTE.danger : PALETTE.outline,
     strokeWidth: isEnterprise ? STROKE_HEAVY : STROKE_CHUNKY,
   });
 
   // Bright glowing crown trim on top face
+  const crownColor = poweredOff
+    ? 0x475569
+    : effectiveOcTier === 2
+      ? PALETTE.ocTier2
+      : effectiveOcTier === 1
+        ? PALETTE.ocTier1Bright
+        : isEnterprise
+          ? PALETTE.gold
+          : PALETTE.computeBright;
   drawIsoDiamond(body, 0, -height, halfW - 6, halfH - 3)
     .fill({
-      color: isEnterprise ? PALETTE.gold : PALETTE.computeBright,
-      alpha: 0.25,
+      color: crownColor,
+      alpha: poweredOff ? 0.1 : 0.25,
     })
     .stroke({
-      color: isEnterprise ? PALETTE.gold : PALETTE.compute,
+      color: crownColor,
       width: 2.4,
-      alpha: 0.95,
+      alpha: poweredOff ? 0.35 : 0.95,
     });
 
   // Horizontal blade grooves along front-left face
@@ -1383,11 +1492,13 @@ export function buildIsoRackServerSprite(params: {
   const pulseBar = new Graphics();
   const loadPct = running ? Math.max(0.15, Math.min(1, unit.cpuLoadRatio)) : 0;
   const loadColor =
-    unit.cpuLoadRatio >= 0.9
-      ? PALETTE.power
-      : isEnterprise
-        ? PALETTE.gold
-        : PALETTE.compute;
+    effectiveOcTier === 2
+      ? PALETTE.ocTier2
+      : effectiveOcTier === 1 || unit.cpuLoadRatio >= 0.9
+        ? PALETTE.power
+        : isEnterprise
+          ? PALETTE.gold
+          : PALETTE.compute;
   pulseBar
     .moveTo(-halfW + 6, -5)
     .lineTo(
@@ -1399,18 +1510,36 @@ export function buildIsoRackServerSprite(params: {
   visualRoot.addChild(pulseBar);
 
   // Animated LED matrix
-  const leds = getLedColors(unit, hasIncident);
+  const leds = getLedColors(unit, hasIncident, effectiveOcTier);
   const blinkLeds: Graphics[] = [];
+  const ocPulseLeds: Graphics[] = [];
+  const ocGlowColor =
+    effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
   for (let i = 0; i < leds.length; i++) {
     const lx = -halfW + 8 + i * 5.2;
     const ly = -height + 12 + i * 2.6;
+    if (running && effectiveOcTier > 0) {
+      const glow = new Graphics();
+      glow.circle(lx, ly, effectiveOcTier === 2 ? 4.8 : 4.1).fill({
+        color: i % 2 === 0 ? ocGlowColor : leds[i],
+        alpha: effectiveOcTier === 2 ? 0.6 : 0.45,
+      });
+      visualRoot.addChild(glow);
+      ocPulseLeds.push(glow);
+    }
     const led = new Graphics();
     led
       .circle(lx, ly, 2.4)
       .fill({ color: leds[i] })
       .stroke({ color: PALETTE.outline, width: 1 });
+    led.alpha = poweredOff ? 0.35 : 1;
     visualRoot.addChild(led);
-    blinkLeds.push(led);
+    if (running) {
+      blinkLeds.push(led);
+      if (effectiveOcTier === 2) {
+        ocPulseLeds.push(led);
+      }
+    }
   }
 
   if (isEnterprise) {
@@ -1420,20 +1549,50 @@ export function buildIsoRackServerSprite(params: {
       const raidLed = new Graphics();
       raidLed
         .circle(lx, ly, 2.3)
-        .fill({ color: running ? PALETTE.networkBright : PALETTE.ledOff });
+        .fill({
+          color: !running
+            ? PALETTE.ledOff
+            : effectiveOcTier === 2
+              ? PALETTE.ocTier2
+              : effectiveOcTier === 1
+                ? PALETTE.ocTier1Bright
+                : PALETTE.networkBright,
+        });
+      raidLed.alpha = poweredOff ? 0.35 : 1;
       visualRoot.addChild(raidLed);
-      blinkLeds.push(raidLed);
+      if (running) {
+        blinkLeds.push(raidLed);
+      }
     }
   }
 
+  const ocHeatOrigins: OcHeatOrigin[] =
+    running && effectiveOcTier > 0
+      ? [
+          {
+            x: pos.x + 14,
+            y: pos.y - height + 26,
+            tier: effectiveOcTier === 2 ? 2 : 1,
+          },
+        ]
+      : [];
+
   const pill = createPillBadge({
-    text: `${isEnterprise ? '2U' : '1U'} · ${unit.servedRps.toFixed(0)} RPS`,
+    text: poweredOff
+      ? `${isEnterprise ? '2U' : '1U'} · OFF`
+      : `${isEnterprise ? '2U' : '1U'} · ${unit.servedRps.toFixed(0)} RPS`,
     style: hasIncident ? styles.pillDangerMono : styles.pillMono,
     borderColor: hasIncident
       ? PALETTE.danger
-      : isEnterprise
-        ? PALETTE.gold
-        : PALETTE.compute,
+      : poweredOff
+        ? 0x475569
+        : effectiveOcTier === 2
+          ? PALETTE.ocTier2
+          : effectiveOcTier === 1
+            ? PALETTE.ocTier1
+            : isEnterprise
+              ? PALETTE.gold
+              : PALETTE.compute,
     padX: 5,
   });
   pill.position.set(-10, halfH + 10);
@@ -1473,6 +1632,9 @@ export function buildIsoRackServerSprite(params: {
     loadRatio: unit.cpuLoadRatio,
     hasIncident,
     incidentKind,
+    overclockTier: effectiveOcTier,
+    ocPulseLeds: ocPulseLeds.length > 0 ? ocPulseLeds : undefined,
+    ocHeatOrigins: ocHeatOrigins.length > 0 ? ocHeatOrigins : undefined,
     selectionHalo,
     pulseBar,
     blinkLeds,
@@ -2494,6 +2656,7 @@ export function buildIsoRackCabinet5uSprite(params: {
   readonly isSelected: boolean;
   readonly hasIncident: boolean;
   readonly incidentKind: IncidentVisualKind | null;
+  readonly ecoModeActive?: boolean;
   readonly styles: SpriteTextStyles;
 }): IsoMachineHandle {
   const {
@@ -2507,8 +2670,10 @@ export function buildIsoRackCabinet5uSprite(params: {
     isSelected,
     hasIncident,
     incidentKind,
+    ecoModeActive = false,
     styles,
   } = params;
+  const rackEcoActive = ecoModeActive || rack.ecoModeActive;
 
   const pos = isoToScreen(gx, gy);
   const container = new Container();
@@ -2671,6 +2836,9 @@ export function buildIsoRackCabinet5uSprite(params: {
   visualRoot.addChild(body);
 
   const blinkLeds: Graphics[] = [];
+  const ocPulseLeds: Graphics[] = [];
+  const ocHeatOrigins: OcHeatOrigin[] = [];
+  let maxOcTier: OverclockTier = 0;
   const serversLayer = new Graphics();
   visualRoot.addChild(serversLayer);
 
@@ -2897,6 +3065,8 @@ export function buildIsoRackCabinet5uSprite(params: {
       // 2U High-Density Enterprise Server: clean slate/metallic chassis matching 1U style,
       // top horizontal LED load bar, 2x3 hot-swap drive bays on left, cyan-lit industrial vent grille on right
       const running = unit ? isUnitRunning(unit) : false;
+      const effectiveOcTier: OverclockTier =
+        unit && running ? getEffectiveOverclockTier(unit, rackEcoActive) : 0;
       const unitHasIncident =
         unit != null &&
         (unit.status === 'OFFLINE_BROKEN' ||
@@ -2915,9 +3085,11 @@ export function buildIsoRackCabinet5uSprite(params: {
         ? PALETTE.danger
         : !running
           ? PALETTE.ledOff
-          : (unit?.cpuLoadRatio ?? 0) >= 0.88
-            ? PALETTE.powerBright
-            : PALETTE.computeBright;
+          : effectiveOcTier === 2
+            ? PALETTE.ocTier2
+            : effectiveOcTier === 1 || (unit?.cpuLoadRatio ?? 0) >= 0.88
+              ? PALETTE.ocTier1Bright
+              : PALETTE.computeBright;
       if (running || unitHasIncident) {
         const barEndU = 0.08 + 0.84 * (unitHasIncident ? 1 : cpuLoad);
         drawIsoQuad(serversLayer, 0.08, 0.09, barEndU, 0.14).fill({
@@ -2964,13 +3136,17 @@ export function buildIsoRackCabinet5uSprite(params: {
             v0 + 0.19,
           ).stroke({ color: 0x475569, width: 0.8, alpha: 0.85 });
 
-          // Tiny cyan/green drive activity LED
+          // Tiny drive activity LED (off when powered off, amber/red-magenta on OC)
           const [ledX, ledY] = isoPt(u1 - 0.038, v0 + 0.075);
           const driveLedColor = !running
             ? PALETTE.ledOff
-            : (r + c) % 2 === 0
-              ? PALETTE.networkBright
-              : PALETTE.ledGreen;
+            : effectiveOcTier === 2
+              ? PALETTE.ocTier2
+              : effectiveOcTier === 1
+                ? PALETTE.ocTier1Bright
+                : (r + c) % 2 === 0
+                  ? PALETTE.networkBright
+                  : PALETTE.ledGreen;
           if (running && (r + c) % 3 === 1) {
             const dLed = new Graphics();
             dLed.circle(ledX, ledY, 0.9).fill({ color: driveLedColor });
@@ -2979,20 +3155,36 @@ export function buildIsoRackCabinet5uSprite(params: {
           } else {
             serversLayer
               .circle(ledX, ledY, 0.9)
-              .fill({ color: driveLedColor, alpha: running ? 0.95 : 0.45 });
+              .fill({ color: driveLedColor, alpha: running ? 0.95 : 0.3 });
           }
         }
       }
 
-      // 3. Industrial ventilation grille with subtle internal cyan/blue glow on right side
+      // 3. Industrial ventilation grille with internal glow on right side
       drawIsoQuad(serversLayer, 0.6, 0.25, 0.93, 0.69)
         .fill({ color: PALETTE.rackInner, alpha: 0.95 })
         .stroke({ color: 0x475569, width: 0.85, alpha: 0.92 });
 
-      // Subtle internal cooling/compute glow behind the vent louvers
+      // Internal glow behind vent louvers (warm amber/magenta on OC, off when powered down)
+      const ventGlowColor = unitHasIncident
+        ? PALETTE.danger
+        : effectiveOcTier === 2
+          ? PALETTE.ocTier2
+          : effectiveOcTier === 1
+            ? PALETTE.ocTier1
+            : PALETTE.compute;
+      const ventGlowAlpha = !running
+        ? unitHasIncident
+          ? 0.2
+          : 0.02
+        : effectiveOcTier === 2
+          ? 0.45
+          : effectiveOcTier === 1
+            ? 0.38
+            : 0.28;
       drawIsoQuad(serversLayer, 0.63, 0.29, 0.9, 0.65).fill({
-        color: unitHasIncident ? PALETTE.danger : PALETTE.compute,
-        alpha: running ? 0.28 : unitHasIncident ? 0.2 : 0.04,
+        color: ventGlowColor,
+        alpha: ventGlowAlpha,
       });
 
       // 4 crisp isometric louver slats across the grille
@@ -3005,26 +3197,54 @@ export function buildIsoRackCabinet5uSprite(params: {
         });
       }
 
+      if (running && effectiveOcTier > 0) {
+        const [vx, vy] = isoPt(0.76, 0.46);
+        ocHeatOrigins.push({
+          x: pos.x + vx,
+          y: pos.y + vy,
+          tier: effectiveOcTier === 2 ? 2 : 1,
+        });
+      }
+
       // 4. Compact status LEDs neatly aligned below the ventilation grille
       if (unit) {
-        const leds = getLedColors(unit, unitHasIncident);
+        const leds = getLedColors(unit, unitHasIncident, effectiveOcTier);
         const ledColors = [leds[0], leds[1], leds[2]];
+        const ocGlowColor =
+          effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
         for (let l = 0; l < ledColors.length; l++) {
           const [lx, ly] = isoPt(0.65 + l * 0.12, 0.82);
+          if (running && effectiveOcTier > 0) {
+            const glow = new Graphics();
+            glow
+              .circle(lx, ly, effectiveOcTier === 2 ? 3.2 : 2.7)
+              .fill({
+                color: l % 2 === 0 ? ocGlowColor : ledColors[l],
+                alpha: effectiveOcTier === 2 ? 0.65 : 0.48,
+              });
+            visualRoot.addChild(glow);
+            ocPulseLeds.push(glow);
+          }
           const led = new Graphics();
           led
             .circle(lx, ly, 1.4)
             .fill({ color: ledColors[l] })
             .stroke({ color: PALETTE.outline, width: 0.75 });
-          led.alpha = running ? 1 : 0.45;
+          led.alpha = running ? 1 : 0.35;
           visualRoot.addChild(led);
           if (l > 0 && running) {
             blinkLeds.push(led);
+          }
+          if (running && effectiveOcTier === 2) {
+            ocPulseLeds.push(led);
           }
         }
       }
       return;
     }
+
+    const poweredOff1u =
+      unit != null && (!unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL');
 
     // Top bezel accent strip for 1U servers and pending holographic bays
     serversLayer
@@ -3033,7 +3253,7 @@ export function buildIsoRackCabinet5uSprite(params: {
       .stroke({
         color: accentColor,
         width: 1.9,
-        alpha: isPending ? 0.72 : 0.96,
+        alpha: isPending ? 0.72 : poweredOff1u ? 0.35 : 0.96,
       });
 
     if (styleKind === 'srv1u') {
@@ -3053,22 +3273,52 @@ export function buildIsoRackCabinet5uSprite(params: {
         unit.status === 'NETWORK_ISOLATED' ||
         unit.status === 'HUNG' ||
         unit.status === 'THERMAL_SHUTDOWN';
-      const leds = getLedColors(unit, unitHasIncident);
       const running = isUnitRunning(unit);
+      const effectiveOcTier: OverclockTier = running
+        ? getEffectiveOverclockTier(unit, rackEcoActive)
+        : 0;
+      const leds = getLedColors(unit, unitHasIncident, effectiveOcTier);
       const ledColors = [leds[0], leds[1], leds[2]];
+      const ocGlowColor =
+        effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
+
+      if (running && effectiveOcTier > 0) {
+        const ventX = xL + faceW * 0.3;
+        const ventY = (yTopL + yBotL) * 0.5 + dy * 0.3;
+        ocHeatOrigins.push({
+          x: pos.x + ventX,
+          y: pos.y + ventY,
+          tier: effectiveOcTier === 2 ? 2 : 1,
+        });
+      }
+
       for (let l = 0; l < ledColors.length; l++) {
         const t = 0.65 + l * 0.125;
         const lx = xL + faceW * t;
         const ly = (yTopL + yBotL) * 0.5 + dy * t;
+        if (running && effectiveOcTier > 0) {
+          const glow = new Graphics();
+          glow
+            .circle(lx, ly, effectiveOcTier === 2 ? 3.5 : 3.0)
+            .fill({
+              color: l % 2 === 0 ? ocGlowColor : ledColors[l],
+              alpha: effectiveOcTier === 2 ? 0.65 : 0.48,
+            });
+          visualRoot.addChild(glow);
+          ocPulseLeds.push(glow);
+        }
         const led = new Graphics();
         led
           .circle(lx, ly, 1.65)
           .fill({ color: ledColors[l] })
           .stroke({ color: PALETTE.outline, width: 0.85 });
-        led.alpha = running ? 1 : 0.45;
+        led.alpha = running ? 1 : 0.35;
         visualRoot.addChild(led);
         if (l > 0 && running) {
           blinkLeds.push(led);
+        }
+        if (running && effectiveOcTier === 2) {
+          ocPulseLeds.push(led);
         }
       }
     }
@@ -3129,16 +3379,36 @@ export function buildIsoRackCabinet5uSprite(params: {
     const isUps = unit.category === 'power';
     const is2uEnt = unit.hardwareId === 'hw_rack_2u_ent';
     const running = isUnitRunning(unit);
+    const poweredOff = !unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL';
+    const effectiveOcTier: OverclockTier =
+      !isUps && running
+        ? getEffectiveOverclockTier(unit, rackEcoActive)
+        : 0;
+    if (effectiveOcTier > maxOcTier) {
+      maxOcTier = effectiveOcTier;
+    }
 
-    const fillColor = isUps ? 0x243244 : is2uEnt ? 0x36475e : 0x334155;
+    const fillColor = poweredOff
+      ? PALETTE.serverOffFace
+      : isUps
+        ? 0x243244
+        : is2uEnt
+          ? 0x36475e
+          : 0x334155;
     const accentColor =
       unit.status === 'OFFLINE_BROKEN' || unit.status === 'DISK_FULL'
         ? PALETTE.danger
-        : !running
-          ? 0x64748b
-          : isUps
-            ? PALETTE.ledGreen
-            : PALETTE.computeBright;
+        : poweredOff
+          ? 0x475569
+          : !running
+            ? 0x64748b
+            : isUps
+              ? PALETTE.ledGreen
+              : effectiveOcTier === 2
+                ? PALETTE.ocTier2
+                : effectiveOcTier === 1
+                  ? PALETTE.ocTier1Bright
+                  : PALETTE.computeBright;
 
     drawBayFace({
       startBay: bayCursor,
@@ -3265,6 +3535,9 @@ export function buildIsoRackCabinet5uSprite(params: {
     loadRatio: avgLoad,
     hasIncident,
     incidentKind,
+    overclockTier: maxOcTier,
+    ocPulseLeds: ocPulseLeds.length > 0 ? ocPulseLeds : undefined,
+    ocHeatOrigins: ocHeatOrigins.length > 0 ? ocHeatOrigins : undefined,
     selectionHalo,
     blinkLeds,
     alertBadge,

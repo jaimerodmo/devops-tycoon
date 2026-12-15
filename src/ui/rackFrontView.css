@@ -1096,6 +1096,109 @@
   white-space: nowrap;
 }
 
+/* Compute Server Power Toggle & Overclock Controls (Mobile-First >= 44x44px) */
+.rfv-face-compute {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.rfv-face-powered-off {
+  background: linear-gradient(180deg, #1e2633 0%, #111827 100%);
+  box-shadow:
+    0 3px 0 #020617,
+    inset 0 2px 0 rgba(100, 116, 139, 0.25);
+}
+
+.rfv-face-powered-off .rfv-face-body {
+  opacity: 0.62;
+}
+
+.rfv-face-oc-1 {
+  border-color: #f59e0b;
+  box-shadow:
+    0 0 0 1.5px rgba(245, 158, 11, 0.35),
+    0 3px 0 #020617;
+}
+
+.rfv-face-oc-2 {
+  border-color: #f43f5e;
+  box-shadow:
+    0 0 0 2px rgba(244, 63, 94, 0.45),
+    0 3px 0 #020617;
+}
+
+.rfv-chip-off {
+  border-color: #475569;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.rfv-chip-oc-1 {
+  border-color: #f59e0b;
+  color: #fde68a;
+  background: rgba(120, 53, 15, 0.55);
+}
+
+.rfv-chip-oc-2 {
+  border-color: #f43f5e;
+  color: #fbcfe8;
+  background: rgba(136, 19, 55, 0.65);
+}
+
+.rfv-load-fill-oc2 {
+  background: linear-gradient(90deg, #f43f5e 0%, #e879f9 100%);
+}
+
+.rfv-unit-actions-compute {
+  width: 100%;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.rfv-act-pwr-on {
+  background: #065f46;
+  color: #d1fae5;
+  border-color: #34d399;
+}
+
+.rfv-act-pwr-off {
+  background: #1e293b;
+  color: #94a3b8;
+  border-color: #64748b;
+}
+
+.rfv-act-oc {
+  min-width: 48px;
+  padding: 0 7px;
+}
+
+.rfv-act-oc-top {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+}
+
+.rfv-act-oc-0 {
+  background: #1e293b;
+  color: #cbd5e1;
+  border-color: #475569;
+}
+
+.rfv-act-oc-1 {
+  background: #b45309;
+  color: #fef3c7;
+  border-color: #fbbf24;
+}
+
+.rfv-act-oc-2 {
+  background: linear-gradient(180deg, #be123c 0%, #a21caf 100%);
+  color: #fdf2f8;
+  border-color: #f472b6;
+  box-shadow:
+    0 2px 0 #0f172a,
+    0 0 8px rgba(244, 63, 94, 0.45);
+}
+
 @media (max-width: 400px) {
   .rfv-sheet {
     --rfv-u-height: 58px;
