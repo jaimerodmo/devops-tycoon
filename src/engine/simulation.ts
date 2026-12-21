@@ -10,13 +10,21 @@ import {
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
+  TELEMETRY_CONFIG,
   THERMAL_CONFIG,
 } from '../data/index.ts';
-import type { IncidentId, TechId } from '../data/index.ts';
+import type { IncidentId, RoomTier, TechId } from '../data/index.ts';
 import { advanceEngineerStep } from './actions.ts';
+import {
+  computeContractsDemandStep,
+  createInitialContractsState,
+  settleContractsStep,
+} from './contracts.ts';
 import { evaluateIncidentsStep } from './incidents.ts';
 import {
   appendLog,
+  computeEra2Progress,
+  computeEraProgress,
   computeNextSlaTrafficMultiplier,
   computeRoomResourceUsage,
   createHardwareInstance,
@@ -24,6 +32,7 @@ import {
   findRackForHardware,
   getBurnoutBand,
   getDerivedModifiers,
+  getNextEraRequirement,
   getSlaBand,
   getThermalBand,
   isHardwareInstalled,
@@ -42,7 +51,6 @@ import {
 import { CURRENT_SAVE_VERSION } from './types.ts';
 import type {
   EngineInitConfig,
-  Era2ProgressState,
   GameOverReason,
   GameState,
   GameStatus,
@@ -50,6 +58,7 @@ import type {
   PendingDelivery,
   RackCabinetInstance,
   Rng,
+  TelemetrySample,
   TrafficBottleneck,
 } from './types.ts';
 import {
@@ -58,62 +67,36 @@ import {
   stepWorldEvent,
 } from './worldEvents.ts';
 
+export { computeEra2Progress, computeEraProgress, getNextEraRequirement };
+
 const DEFAULT_MAX_LOG_ENTRIES = 200;
 
-function computeEra2Progress(params: {
-  readonly servedRpsHistory: readonly number[];
-  readonly sustainedRpsTicks: number;
-  readonly rollingSla: number;
-  readonly reputation: number;
-  readonly money: number;
-  readonly completedTechIds: readonly TechId[];
-}): Era2ProgressState {
-  const {
-    servedRpsHistory,
-    sustainedRpsTicks,
-    rollingSla,
-    reputation,
-    money,
-    completedTechIds,
-  } = params;
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
-  const rollingServedRps =
-    servedRpsHistory.length > 0
-      ? servedRpsHistory.reduce((sum, value) => sum + value, 0) /
-        servedRpsHistory.length
-      : 0;
-
-  const capstoneNode = TECH_BY_ID[ERA2_UNLOCK_REQUIREMENT.requiredTechId];
-  const capstonePrereqsMet = capstoneNode.prerequisites.every((prereq) =>
-    completedTechIds.includes(prereq),
-  );
-  const capstoneCompleted = completedTechIds.includes(
-    ERA2_UNLOCK_REQUIREMENT.requiredTechId,
-  );
-
-  return {
-    rollingServedRps,
-    servedRpsHistory,
-    sustainedRpsTicks,
-    sustainedRpsMet: sustainedRpsTicks >= ERA2_UNLOCK_REQUIREMENT.sustainedTicks,
-    slaMet: rollingSla >= ERA2_UNLOCK_REQUIREMENT.minRollingSla,
-    reputationMet: reputation >= ERA2_UNLOCK_REQUIREMENT.minReputation,
-    budgetMet: money >= ERA2_UNLOCK_REQUIREMENT.minBudget,
-    capstonePrereqsMet,
-    capstoneCompleted,
-  };
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
 }
 
 /**
  * Creates a fresh, JSON-serializable initial GameState for Era 1 (Bare Metal)
  * initialized strictly from src/data/ definitions:
  * - 1x Perimeter Firewall / Edge Router (0U, CPD ingress)
- * - 1x 5U Rack Cabinet (1U ToR + 4U payload) with 1x Switch ToR (1U) + 1x 1U Server (1U).
+ * - 1x 5U Rack Cabinet (1U ToR + 4U payload) with 1x Switch ToR (1U) + 1x 1U Server (1U)
+ * - 1x Starter SMB baseline contract + 3 eligible client offers on the contract board.
  */
 export function createInitialState(config?: EngineInitConfig): GameState {
   const seed = config?.seed ?? DEFAULT_RNG_SEED;
   const initialBudget = config?.initialBudget ?? ECONOMY_CONFIG.initialBudget;
   const maxLogEntries = config?.maxLogEntries ?? DEFAULT_MAX_LOG_ENTRIES;
+
+  let rngState = seed | 0;
+  const rng: Rng = () => {
+    const step = nextPrngStep(rngState);
+    rngState = step.nextState;
+    return step.value;
+  };
 
   let racks: RackCabinetInstance[] = [];
   const hardware: HardwareInstance[] = [];
@@ -170,6 +153,21 @@ export function createInitialState(config?: EngineInitConfig): GameState {
 
   racks = [...syncRacksUsage(racks, hardware, [])];
 
+  const initialContractsRes = createInitialContractsState({
+    tick: 0,
+    currentEra: 1,
+    reputation: SLA_CONFIG.initialReputation,
+    nextEntitySeq,
+    rng,
+  });
+  const contracts = initialContractsRes.contracts;
+  nextEntitySeq = initialContractsRes.nextEntitySeq;
+
+  const initialContractDemandRps = contracts.activeContracts.reduce(
+    (sum, c) => sum + c.demandRps,
+    0,
+  );
+
   const completedTechIds: readonly TechId[] = [];
   const modifiers = getDerivedModifiers(completedTechIds);
   const initialGridTierId = POWER_CONFIG.initialGridTierId;
@@ -189,10 +187,11 @@ export function createInitialState(config?: EngineInitConfig): GameState {
   const initialReputationMultiplier =
     computeReputationTrafficFactor(SLA_CONFIG.initialReputation) *
     initialSlaTrafficMultiplier;
-  const initialIncomingRps = Math.max(
-    ERA1_TRAFFIC_CONFIG.floorRps,
-    initialRawBaseRps * initialReputationMultiplier,
-  );
+  const initialIncomingRps =
+    Math.max(
+      ERA1_TRAFFIC_CONFIG.floorRps,
+      initialRawBaseRps * initialReputationMultiplier,
+    ) + initialContractDemandRps;
 
   let perimeterCapacityRps = 0;
   let totalTorCapacityRps = 0;
@@ -267,8 +266,37 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     0,
     'INFO',
     'system',
-    'Era 1 (Bare Metal) booted. Perimeter Firewall, 5U rack, ToR switch, and 1U server online.',
+    'Era 1 (Bare Metal) booted. Perimeter Firewall, 5U rack, ToR switch, 1U server & SMB retainer online.',
   );
+
+  const era2Progress = computeEra2Progress({
+    servedRpsHistory: [],
+    sustainedRpsTicks: 0,
+    rollingSla: 1.0,
+    reputation: SLA_CONFIG.initialReputation,
+    money: initialBudget,
+    completedTechIds,
+  });
+  const eraProgress = computeEraProgress({
+    currentEra: 1,
+    rollingServedRps: 0,
+    sustainedRpsTicks: 0,
+    rollingSla: 1.0,
+    reputation: SLA_CONFIG.initialReputation,
+    money: initialBudget,
+    completedTechIds,
+  });
+
+  const initialTelemetry: TelemetrySample = {
+    tick: 0,
+    money: round2(initialBudget),
+    watts: round1(usage.currentPowerWatts),
+    contractedWatts: usage.contractedGridWatts,
+    tempC: round1(THERMAL_CONFIG.ambientTempC),
+    sla: 100,
+    servedRps: round1(initialServedRps),
+    netIncome: 0,
+  };
 
   return {
     saveVersion: CURRENT_SAVE_VERSION,
@@ -281,7 +309,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     totalPowerWatts: usage.currentPowerWatts,
     maxPowerWatts: usage.contractedGridWatts,
     energyCostPerTick: usage.energyCostPerTick,
-    rngState: seed | 0,
+    rngState,
     nextEntitySeq,
     nextLogId: initialLog.nextLogId,
     maxLogEntries,
@@ -302,6 +330,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       activeTask: null,
     },
     room: {
+      roomTier: 1,
       maxRackUnits: usage.maxRackUnits,
       usedRackUnits: usage.usedRackUnits,
       pendingRackUnits: usage.pendingRackUnits,
@@ -346,6 +375,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     },
     traffic: {
       baseRps: initialBaseRps,
+      contractDemandRps: initialContractDemandRps,
       slaTrafficMultiplier: initialSlaTrafficMultiplier,
       incomingRps: initialIncomingRps,
       perimeterCapacityRps,
@@ -372,6 +402,9 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     },
     economy: {
       lastTickRevenue: 0,
+      lastTickContractRevenue: 0,
+      lastTickContractBonuses: 0,
+      lastTickContractPenalties: 0,
       lastTickMaintenance: 0,
       lastTickElectricity: 0,
       lastTickVariableElectricity: 0,
@@ -400,14 +433,10 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       completedTechIds,
       activeResearch: null,
     },
-    era2Progress: computeEra2Progress({
-      servedRpsHistory: [],
-      sustainedRpsTicks: 0,
-      rollingSla: 1.0,
-      reputation: SLA_CONFIG.initialReputation,
-      money: initialBudget,
-      completedTechIds,
-    }),
+    contracts,
+    telemetryHistory: [initialTelemetry],
+    era2Progress,
+    eraProgress,
     hasColdAisleContainment: false,
     activeWorldEvent,
     worldEventHistory: [],
@@ -418,13 +447,15 @@ export function createInitialState(config?: EngineInitConfig): GameState {
 }
 
 /**
- * Advances the Era 1 simulation by exactly 1 deterministic tick following the 6-phase pipeline:
- * 1. Pending hardware deliveries (and engineer task progress).
- * 2. Traffic generation (modulated by dynamic SLA multiplier) and round-robin distribution across active compute servers.
- * 3. Room thermodynamics (cooling/heat/hysteresis) and disk/RAM resource wear.
- * 4. Incident evaluation, firing, and automated mitigations.
- * 5. SLA tracking, dynamic SLA traffic multiplier update, revenue/OPEX, billing cycle settlement, stress recovery, and research.
- * 6. Defeat condition (bankruptcy) and Era 2 unlock check.
+ * Advances the simulation by exactly 1 deterministic tick following the causally ordered pipeline:
+ * 1. Pending deliveries, engineer tasks & research progression.
+ * 2. World Event rotation & Client Contract additive demand (with scheduled flash surges).
+ * 3. Traffic funnel, round-robin compute load, disk /var/log & RAM wear.
+ * 4. Room thermodynamics (IT-watt heat coupling, cooling, shutdown hysteresis).
+ * 5. Electrical grid, PUE, UPS Peak Shaving & Breaker Trip (evaluated BEFORE Incidents & Economy).
+ * 6. Incident evaluation (reading current-tick powerOverloadActive & Watchdog mitigation).
+ * 7. Client Contract settlement, organic revenue/OPEX, 60t billing cycle & bankruptcy check.
+ * 8. Bounded telemetry sampling & continuous Era milestone tracking.
  */
 export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   if (state.status !== 'running') {
@@ -459,9 +490,10 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   let reputation = state.sla.reputation;
   let completedTechIds = [...state.research.completedTechIds];
   let activeResearch = state.research.activeResearch;
+  const currentEra = state.currentEra;
 
   // =========================================================================
-  // STEP 1: Pending hardware deliveries & engineer manual task progression
+  // STEP 1: Pending hardware deliveries, engineer tasks & research progression
   // =========================================================================
   let pendingDeliveries: PendingDelivery[] = [];
   for (const delivery of state.pendingDeliveries) {
@@ -496,7 +528,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     }
   }
 
-  // Advance engineer tasks (installations, incident fixes, reboots, log purges, micro-breaks)
   const wasLockedOut = engineer.lockoutRemainingTicks > 0;
   const engineerRes = advanceEngineerStep({
     tick: nextTick,
@@ -532,7 +563,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
 
   const racks = syncRacksUsage(state.racks, hardware, pendingDeliveries);
 
-  // Advance active research (paused during burnout lockout per BURNOUT_CONFIG)
   const researchPausedByLockout =
     BURNOUT_CONFIG.lockoutPausesResearch &&
     (wasLockedOut || engineer.lockoutRemainingTicks > 0);
@@ -562,18 +592,56 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   const modifiers = getDerivedModifiers(completedTechIds);
+  const effectiveRoomTier = Math.max(
+    room.roomTier,
+    currentEra,
+    modifiers.minRoomTier,
+  ) as RoomTier;
+  if (effectiveRoomTier !== room.roomTier) {
+    room = { ...room, roomTier: effectiveRoomTier };
+  }
+
+  // =========================================================================
+  // STEP 2: World Events rotation & Client Contract live traffic demand
+  // =========================================================================
+  const worldEventRes = stepWorldEvent({
+    tick: nextTick,
+    activeWorldEvent: state.activeWorldEvent,
+    worldEventHistory: state.worldEventHistory,
+    rng,
+    logs,
+    nextLogId,
+    maxLogEntries,
+  });
+  const activeWorldEvent = worldEventRes.activeWorldEvent;
+  const worldEventHistory = worldEventRes.worldEventHistory;
+  logs = worldEventRes.logs;
+  nextLogId = worldEventRes.nextLogId;
+
+  const contractDemandRes = computeContractsDemandStep({
+    tick: nextTick,
+    activeContracts: state.contracts.activeContracts,
+    slaTrafficMultiplier: state.sla.trafficMultiplier,
+    rng,
+  });
+  const contractsWithDemand = {
+    ...state.contracts,
+    activeContracts: contractDemandRes.updatedContracts,
+  };
+
+  // =========================================================================
+  // STEP 3: Traffic funnel, round-robin compute load, disk & RAM wear
+  // =========================================================================
   const preThermalBand = getThermalBand(
     room.temperatureC,
     room.thermalShutdownActive,
   );
-
-  // =========================================================================
-  // STEP 2 & 3a: Traffic generation, routing, compute load, disk & RAM wear
-  // =========================================================================
   const trafficRes = simulateTrafficAndComputeStep({
     tick: nextTick,
     reputation,
     slaTrafficMultiplier: state.sla.trafficMultiplier,
+    contractDemandRps: contractDemandRes.totalContractDemandRps,
+    worldEventTrafficMultiplier: activeWorldEvent.trafficMultiplier ?? 1.0,
     hardware,
     racks,
     activeIncidents,
@@ -591,12 +659,12 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   });
   hardware = [...trafficRes.hardware];
   traffic = trafficRes.traffic;
-  const trafficMetrics = trafficRes.trafficMetrics;
+  let trafficMetrics = trafficRes.trafficMetrics;
   logs = trafficRes.logs;
   nextLogId = trafficRes.nextLogId;
 
   // =========================================================================
-  // STEP 3b: Room thermodynamics (temperature, cooling, shutdown hysteresis)
+  // STEP 4: Room thermodynamics (temperature, cooling, shutdown hysteresis)
   // =========================================================================
   const thermalRes = simulateThermalStep({
     tick: nextTick,
@@ -620,8 +688,53 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   nextLogId = thermalRes.nextLogId;
 
   // =========================================================================
-  // STEP 4: Incident evaluation, triggering, and automated mitigations
+  // STEP 5: Electrical grid, PUE, UPS Peak Shaving & Breaker Trip (BEFORE Incidents & Economy)
   // =========================================================================
+  const wasBreakerTripped = room.isBreakerTripped;
+  const prePowerRacks = syncRacksUsage(racks, hardware, pendingDeliveries);
+  const powerRes = simulatePowerStep({
+    tick: nextTick,
+    room: {
+      ...room,
+      powerZoneUnlocked: room.powerZoneUnlocked || modifiers.powerZoneUnlocked,
+    },
+    racks: prePowerRacks,
+    hardware,
+    pendingDeliveries,
+    activeIncidents,
+    modifiers,
+    electricityMultiplier: activeWorldEvent.electricityMultiplier,
+    logs,
+    nextLogId,
+    maxLogEntries,
+    rng,
+  });
+  room = powerRes.room;
+  hardware = [...powerRes.hardware];
+  logs = powerRes.logs;
+  nextLogId = powerRes.nextLogId;
+
+  // Causal fix: if the breaker tripped on THIS tick, nullify traffic served & availability
+  // so the player cannot earn 100% revenue with $0 variable electricity on the blackout tick.
+  if (!wasBreakerTripped && room.isBreakerTripped) {
+    traffic = {
+      ...traffic,
+      servedRps: 0,
+      droppedRps: traffic.incomingRps,
+      tickAvailability: 0,
+    };
+    trafficMetrics = {
+      ...trafficMetrics,
+      servedRps: 0,
+      droppedRps: trafficMetrics.incomingDemandRps,
+      bottleneck: trafficMetrics.incomingDemandRps > 0 ? 'compute' : 'none',
+    };
+  }
+
+  // =========================================================================
+  // STEP 6: Incident evaluation (reads current-tick powerOverloadActive & thermalBand)
+  // =========================================================================
+  const preIncidentHardware = hardware;
   const burnoutBand = getBurnoutBand(
     engineer.burnout,
     engineer.lockoutRemainingTicks,
@@ -629,7 +742,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   const incidentRes = evaluateIncidentsStep({
     tick: nextTick,
     hardware,
-    racks,
+    racks: prePowerRacks,
     activeIncidents,
     incidentCooldowns,
     globalIncidentCooldownTicks,
@@ -660,64 +773,96 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     );
   }
 
-  // =========================================================================
-  // STEP 4a: World Event / News rotation & countdown
-  // =========================================================================
-  const worldEventRes = stepWorldEvent({
-    tick: nextTick,
-    activeWorldEvent: state.activeWorldEvent,
-    worldEventHistory: state.worldEventHistory,
-    rng,
-    logs,
-    nextLogId,
-    maxLogEntries,
-  });
-  const activeWorldEvent = worldEventRes.activeWorldEvent;
-  const worldEventHistory = worldEventRes.worldEventHistory;
-  logs = worldEventRes.logs;
-  nextLogId = worldEventRes.nextLogId;
+  const syncedRacks = syncRacksUsage(prePowerRacks, hardware, pendingDeliveries);
 
-  // =========================================================================
-  // STEP 4b: Electrical grid, thermal PUE, UPS Peak Shaving, breaker & news multiplier
-  // =========================================================================
-  const syncedRacks = syncRacksUsage(racks, hardware, pendingDeliveries);
-  const powerRes = simulatePowerStep({
-    tick: nextTick,
-    room: {
+  // If Step 6 immediately took a server offline (e.g., PSU burnout -> OFFLINE_FAULT),
+  // refresh the room's instantaneous electrical snapshot so dead hardware draws 0W right away
+  // while preserving Step 5's causal breaker/overload evaluation.
+  let tickVariableElectricity = powerRes.variableElectricityCost;
+  const tickGridFixedCost = powerRes.gridFixedCostPerTick;
+  let tickElectricity = powerRes.totalElectricityCost;
+
+  const powerFaultSpawned = hardware.some(
+    (unit, idx) =>
+      unit.status === 'OFFLINE_FAULT' &&
+      preIncidentHardware[idx]?.status !== 'OFFLINE_FAULT',
+  );
+  if (powerFaultSpawned && !room.isBreakerTripped) {
+    const refreshedUsage = computeRoomResourceUsage(
+      hardware,
+      pendingDeliveries,
+      modifiers,
+      activeIncidents,
+      syncedRacks,
+      {
+        temperatureC: room.temperatureC,
+        roomEcoModeActive: room.ecoModeActive,
+        gridTierId: room.gridTierId,
+        tariffMultiplier: activeWorldEvent.electricityMultiplier,
+        isBreakerTripped: room.isBreakerTripped,
+      },
+    );
+    room = {
       ...room,
-      powerZoneUnlocked: room.powerZoneUnlocked || modifiers.powerZoneUnlocked,
-    },
-    racks: syncedRacks,
-    hardware,
-    pendingDeliveries,
-    activeIncidents,
-    modifiers,
-    electricityMultiplier: activeWorldEvent.electricityMultiplier,
+      itAndCoolingWatts: refreshedUsage.itAndCoolingWatts,
+      currentPowerWatts: refreshedUsage.currentPowerWatts,
+      installedMaxWatts: refreshedUsage.installedMaxWatts,
+      overprovisionRatio: refreshedUsage.overprovisionRatio,
+      powerLoadRatio: refreshedUsage.powerLoadRatio,
+    };
+    tickVariableElectricity = refreshedUsage.variableElectricityCost;
+    tickElectricity = refreshedUsage.energyCostPerTick;
+  }
+
+  // =========================================================================
+  // STEP 7: Client Contracts settlement, organic revenue, OPEX & 60t billing cycle
+  // =========================================================================
+  const contractsRes = settleContractsStep({
+    tick: nextTick,
+    currentEra,
+    reputation,
+    tickAvailability: traffic.tickAvailability,
+    slaTrafficMultiplier: state.sla.trafficMultiplier,
+    contracts: contractsWithDemand,
+    nextEntitySeq,
     logs,
     nextLogId,
     maxLogEntries,
+    recentFeedback,
+    nextFeedbackId,
     rng,
   });
-  room = powerRes.room;
-  hardware = [...powerRes.hardware];
-  logs = powerRes.logs;
-  nextLogId = powerRes.nextLogId;
+  const contracts = contractsRes.contracts;
+  nextEntitySeq = contractsRes.nextEntitySeq;
+  logs = contractsRes.logs;
+  nextLogId = contractsRes.nextLogId;
+  recentFeedback = contractsRes.recentFeedback;
+  nextFeedbackId = contractsRes.nextFeedbackId;
 
-  // =========================================================================
-  // STEP 5: SLA metrics, dynamic traffic multiplier, revenue, OPEX, billing cycle
-  // =========================================================================
+  if (contractsRes.reputationDelta !== 0) {
+    reputation = Math.max(
+      SLA_CONFIG.minReputation,
+      Math.min(
+        SLA_CONFIG.maxReputation,
+        reputation + contractsRes.reputationDelta,
+      ),
+    );
+  }
+
   const repRevenueMultiplier =
     1 +
     ECONOMY_CONFIG.reputationRevenueBonusMax *
       ((reputation - ECONOMY_CONFIG.neutralReputation) /
         ECONOMY_CONFIG.neutralReputation);
 
-  const tickRevenue =
+  const organicRevenue =
     (ECONOMY_CONFIG.baseContractRevenuePerTick *
       traffic.tickAvailability *
       traffic.slaTrafficMultiplier +
       traffic.servedRps * ECONOMY_CONFIG.revenuePerRequest) *
     repRevenueMultiplier;
+  const tickContractRevenue = contractsRes.tickContractRevenue;
+  const tickRevenue = organicRevenue + tickContractRevenue;
 
   let tickMaintenance = 0;
   for (const rack of syncedRacks) {
@@ -729,17 +874,22 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     }
   }
 
-  const tickVariableElectricity = powerRes.variableElectricityCost;
-  const tickGridFixedCost = powerRes.gridFixedCostPerTick;
-  const tickElectricity = powerRes.totalElectricityCost;
   const tickOpex = tickMaintenance + tickElectricity;
-  const tickNetIncome = tickRevenue - tickOpex;
+  const tickNetIncome =
+    tickRevenue +
+    contractsRes.contractBonuses -
+    tickOpex -
+    contractsRes.contractPenalties;
 
   money += tickNetIncome;
   let cycleRevenue = state.economy.cycleRevenue + tickRevenue;
   let billingCycleCount = state.economy.billingCycleCount;
-  let totalRevenueEarned = state.economy.totalRevenueEarned + tickRevenue;
-  let totalOpexSpent = state.economy.totalOpexSpent + tickOpex;
+  let totalRevenueEarned =
+    state.economy.totalRevenueEarned +
+    tickRevenue +
+    contractsRes.contractBonuses;
+  let totalOpexSpent =
+    state.economy.totalOpexSpent + tickOpex + contractsRes.contractPenalties;
 
   // Rolling SLA, Global Uptime & Dynamic SLA Traffic Multiplier
   const nextAvailHistory = [
@@ -778,8 +928,12 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   const rollingServedRps =
     boundedServedHistory.reduce((sum, val) => sum + val, 0) /
     boundedServedHistory.length;
+  const activeEraReq = getNextEraRequirement(currentEra);
+  const sustainedThreshold =
+    activeEraReq?.sustainedRpsThreshold ??
+    ERA2_UNLOCK_REQUIREMENT.sustainedRpsThreshold;
   const sustainedRpsTicks =
-    rollingServedRps >= ERA2_UNLOCK_REQUIREMENT.sustainedRpsThreshold
+    rollingServedRps >= sustainedThreshold
       ? state.era2Progress.sustainedRpsTicks + 1
       : 0;
 
@@ -833,7 +987,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   // =========================================================================
-  // STEP 6: Defeat check (bankruptcy) & Era 2 unlock
+  // STEP 8: Defeat check (bankruptcy), telemetry ring buffer & continuous Era milestones
   // =========================================================================
   const overdraftTicks =
     money < ECONOMY_CONFIG.overdraftLimit
@@ -842,7 +996,6 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
 
   let status: GameStatus = state.status;
   let gameOverReason: GameOverReason | null = state.gameOverReason;
-  let currentEra = state.currentEra;
 
   if (overdraftTicks >= ECONOMY_CONFIG.bankruptcyGraceTicks) {
     status = 'game_over';
@@ -869,9 +1022,22 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     completedTechIds,
   });
 
-  if (status === 'running' && era2Progress.capstoneCompleted) {
-    status = 'era_2_unlocked';
-    currentEra = ERA2_UNLOCK_REQUIREMENT.targetEra;
+  const eraProgress = computeEraProgress({
+    currentEra,
+    rollingServedRps,
+    sustainedRpsTicks,
+    rollingSla,
+    reputation,
+    money,
+    completedTechIds,
+  });
+
+  if (
+    status === 'running' &&
+    eraProgress.canAdvance &&
+    !state.eraProgress.canAdvance &&
+    eraProgress.targetEra !== null
+  ) {
     const logRes = appendLog(
       logs,
       nextLogId,
@@ -879,10 +1045,29 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       nextTick,
       'INFO',
       'system',
-      'ERA 2 UNLOCKED: Virtualization! Type-1 Hypervisor ready for deployment.',
+      `Hito de Era ${eraProgress.targetEra} alcanzado — ejecuta ADVANCE_ERA para expandir el CPD sin detener la simulación.`,
     );
     logs = logRes.logs;
     nextLogId = logRes.nextLogId;
+  }
+
+  let telemetryHistory = state.telemetryHistory;
+  if (nextTick % TELEMETRY_CONFIG.sampleIntervalTicks === 0) {
+    const sample: TelemetrySample = {
+      tick: nextTick,
+      money: round2(money),
+      watts: round1(room.currentPowerWatts),
+      contractedWatts: room.contractedGridWatts,
+      tempC: round1(room.temperatureC),
+      sla: round1(rollingSla * 100),
+      servedRps: round1(traffic.servedRps),
+      netIncome: round2(tickNetIncome),
+    };
+    const nextTelemetry = [...telemetryHistory, sample];
+    telemetryHistory =
+      nextTelemetry.length > TELEMETRY_CONFIG.maxSamples
+        ? nextTelemetry.slice(nextTelemetry.length - TELEMETRY_CONFIG.maxSamples)
+        : nextTelemetry;
   }
 
   return {
@@ -915,6 +1100,9 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     trafficMetrics,
     economy: {
       lastTickRevenue: tickRevenue,
+      lastTickContractRevenue: tickContractRevenue,
+      lastTickContractBonuses: contractsRes.contractBonuses,
+      lastTickContractPenalties: contractsRes.contractPenalties,
       lastTickMaintenance: tickMaintenance,
       lastTickElectricity: tickElectricity,
       lastTickVariableElectricity: tickVariableElectricity,
@@ -943,7 +1131,10 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       completedTechIds,
       activeResearch,
     },
+    contracts,
+    telemetryHistory,
     era2Progress,
+    eraProgress,
     hasColdAisleContainment: room.hasColdAisleContainment,
     activeWorldEvent,
     worldEventHistory,

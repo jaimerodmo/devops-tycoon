@@ -275,6 +275,8 @@ export function simulateTrafficAndComputeStep(params: {
   readonly tick: number;
   readonly reputation: number;
   readonly slaTrafficMultiplier: number;
+  readonly contractDemandRps?: number;
+  readonly worldEventTrafficMultiplier?: number;
   readonly hardware: readonly HardwareInstance[];
   readonly racks?: readonly RackCabinetInstance[];
   readonly activeIncidents: readonly ActiveIncident[];
@@ -294,6 +296,8 @@ export function simulateTrafficAndComputeStep(params: {
     tick,
     reputation,
     slaTrafficMultiplier,
+    contractDemandRps = 0,
+    worldEventTrafficMultiplier = 1.0,
     racks = [],
     activeIncidents,
     thermalBand,
@@ -312,7 +316,7 @@ export function simulateTrafficAndComputeStep(params: {
     !thermalShutdownActive && thermalBand.id === 'throttling';
 
   const workingHardware: HardwareInstance[] = params.hardware.map((unit) => {
-    // Advance autonomous reboot countdowns (e.g. Watchdog daemon auto-restarts)
+    // Advance autonomous reboot countdowns
     if (unit.status === 'REBOOTING' && unit.rebootRemainingTicks > 0) {
       const nextRemaining = unit.rebootRemainingTicks - 1;
       if (nextRemaining <= 0) {
@@ -398,7 +402,7 @@ export function simulateTrafficAndComputeStep(params: {
     totalTorCapacityRps += cap;
   }
 
-  // Stage 1: Exterior Demand = Base Demand * Reputation/SLA Multiplier
+  // Stage 1: Exterior Demand = Organic Base Demand * Reputation/SLA + Additive Client Contract Demand
   const rawCurveRps = computeRawCurveTrafficRps(tick);
   const repFactor = computeReputationTrafficFactor(reputation);
   const baseRps = rawCurveRps * repFactor;
@@ -419,13 +423,20 @@ export function simulateTrafficAndComputeStep(params: {
           (1 - MAINTENANCE_CONFIG.networkSpikeDampingRatio)
       : rawSpikeMultiplier;
 
+  const safeWorldTrafficMult = Math.max(0.25, worldEventTrafficMultiplier);
   const baseDemandRps =
-    rawCurveRps * waveMultiplier * (1 + noise) * spikeMultiplier;
+    rawCurveRps *
+    waveMultiplier *
+    (1 + noise) *
+    spikeMultiplier *
+    safeWorldTrafficMult;
   const reputationMultiplier = repFactor * slaTrafficMultiplier;
-  const incomingDemandRps = Math.max(
+  const organicIncomingRps = Math.max(
     ERA1_TRAFFIC_CONFIG.floorRps,
     baseDemandRps * reputationMultiplier,
   );
+  const safeContractDemandRps = Math.max(0, contractDemandRps);
+  const incomingDemandRps = organicIncomingRps + safeContractDemandRps;
   const incomingRps = incomingDemandRps;
 
   // Stage 2 & 3: Edge Ingress capacity (sum of all active Edge/FWs) and balanced load per Edge
@@ -510,9 +521,13 @@ export function simulateTrafficAndComputeStep(params: {
         }
         if (inc.rootCause === 'OOM') {
           hasOomIncident = true;
-          // Deterministic intermittent/degraded throughput during OOM thrashing
+          // Deterministic intermittent/degraded throughput during OOM thrashing; Watchdog raises floor to 70%
           const oomBurstMultiplier = (tick + i) % 4 === 0 ? 0.25 : 0.45;
-          serverIncidentFactor *= oomBurstMultiplier;
+          const mitigatedOom =
+            modifiers.oomRpsFloor !== null
+              ? Math.max(oomBurstMultiplier, modifiers.oomRpsFloor)
+              : oomBurstMultiplier;
+          serverIncidentFactor *= mitigatedOom;
           continue;
         }
         if (inc.rootCause === 'OVERHEAT') {
@@ -526,6 +541,16 @@ export function simulateTrafficAndComputeStep(params: {
         serverIncidentFactor *=
           INCIDENTS_BY_ID[inc.incidentId].effects.effectiveRpsMultiplier;
       }
+    }
+
+    if (
+      serverIncidentFactor > 0 &&
+      serverIncidentFactor < 1 &&
+      modifiers.incidentMitigationBonus > 0
+    ) {
+      serverIncidentFactor =
+        serverIncidentFactor +
+        (1 - serverIncidentFactor) * modifiers.incidentMitigationBonus;
     }
 
     const ramFactor =
@@ -548,6 +573,7 @@ export function simulateTrafficAndComputeStep(params: {
 
     const effectiveRps =
       spec.specs.nominalRps *
+      modifiers.virtualizationDensityMultiplier *
       ocRpsFactor *
       (1 - modifiers.serverCpuOverheadRatio) *
       ramFactor *
@@ -846,6 +872,7 @@ export function simulateTrafficAndComputeStep(params: {
     hardware: workingHardware,
     traffic: {
       baseRps,
+      contractDemandRps: safeContractDemandRps,
       slaTrafficMultiplier,
       incomingRps,
       perimeterCapacityRps,

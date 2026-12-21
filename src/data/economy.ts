@@ -12,17 +12,19 @@ import type {
   PowerGridConfig,
   PowerZoneConfig,
   RackArchitectureConfig,
+  RoomTier,
+  RoomTierConfig,
   SimulationConfig,
   SlaConfig,
-  TariffPhaseDefinition,
+  TelemetryConfig,
   ThermalConfig,
   TrafficCurveConfig,
 } from './types.ts';
 
 /**
- * Core simulation timing and physical room limits for Era 1 (Bare Metal).
+ * Core simulation timing and physical room limits.
  * 1 tick = 1.0 real second at 1x speed; 1 billing cycle = 60 ticks (1 minute).
- * Target Era 1 progression window: 10-15 minutes (600-900 ticks).
+ * Target Era 1 progression window: 10-18 minutes (600-1100 ticks).
  */
 export const SIMULATION_CONFIG: SimulationConfig = {
   tickDurationRealSec: 1.0,
@@ -31,7 +33,7 @@ export const SIMULATION_CONFIG: SimulationConfig = {
   slaRollingWindowTicks: 60,
   sustainedRpsWindowTicks: 120,
   era1TargetDurationMinTicks: 600,
-  era1TargetDurationMaxTicks: 1050,
+  era1TargetDurationMaxTicks: 1100,
   initialRackUnits: 12,
   initialMaxPowerWatts: 3500,
   upgradedMaxPowerWatts: 8000,
@@ -39,7 +41,64 @@ export const SIMULATION_CONFIG: SimulationConfig = {
 } as const;
 
 /**
- * Era 1 structured 5U rack cabinet architecture.
+ * Progressive CPD spatial & contract capacity tiers unlocked as the player expands across Eras.
+ */
+export const ROOM_TIERS: readonly RoomTierConfig[] = [
+  {
+    tier: 1,
+    name: 'Sala Bare Metal (Tier-I)',
+    maxCabinets: 4,
+    maxCoolingSlots: 2,
+    maxFloorTowers: 4,
+    maxFloorUps: 2,
+    maxActiveContracts: 2,
+  },
+  {
+    tier: 2,
+    name: 'CPD Virtualización (Tier-II)',
+    maxCabinets: 6,
+    maxCoolingSlots: 3,
+    maxFloorTowers: 4,
+    maxFloorUps: 3,
+    maxActiveContracts: 3,
+  },
+  {
+    tier: 3,
+    name: 'Data Center K8s (Tier-III)',
+    maxCabinets: 8,
+    maxCoolingSlots: 4,
+    maxFloorTowers: 4,
+    maxFloorUps: 4,
+    maxActiveContracts: 4,
+  },
+  {
+    tier: 4,
+    name: 'Hyperscale GitOps (Tier-IV)',
+    maxCabinets: 8,
+    maxCoolingSlots: 4,
+    maxFloorTowers: 4,
+    maxFloorUps: 4,
+    maxActiveContracts: 5,
+  },
+] as const;
+
+export const ROOM_TIERS_BY_TIER: Readonly<Record<RoomTier, RoomTierConfig>> = {
+  1: ROOM_TIERS[0],
+  2: ROOM_TIERS[1],
+  3: ROOM_TIERS[2],
+  4: ROOM_TIERS[3],
+} as const;
+
+/**
+ * Bounded telemetry history ring buffer configuration (5t interval x 120 samples = 600t window).
+ */
+export const TELEMETRY_CONFIG: TelemetryConfig = {
+  sampleIntervalTicks: 5,
+  maxSamples: 120,
+} as const;
+
+/**
+ * Structured 5U rack cabinet architecture.
  * Each 5U cabinet provides:
  * - 1U reserved top bay exclusively for a Top-of-Rack (ToR) Switch
  * - 4U lower payload bays for 1U/2U compute servers or a 2U rackmount UPS
@@ -65,12 +124,12 @@ export const POWER_ZONE_CONFIG: PowerZoneConfig = {
 } as const;
 
 /**
- * Target starting physical setup for the 5U cabinet + Perimeter Firewall architecture at tick 0:
+ * Starting physical setup for the 5U cabinet + Perimeter Firewall architecture at tick 0:
  * - 1x Perimeter Firewall / Edge Router (0U, CPD ingress zone)
  * - 1x 5U Rack Cabinet (1U ToR + 4U payload) housing:
  *   - 1x Switch ToR Fast Ethernet (1U top slot, 350 RPS)
- *   - 1x 1U Server (1U lower payload, 80 RPS)
- * Leaves 3U free in lower payload bays (enough for e.g. 2U Rack UPS + 1U Server or 3x 1U Servers).
+ *   - 1x 1U Server (1U lower payload, 90 RPS)
+ * Leaves 3U free in lower payload bays.
  */
 export const ERA1_RACK_INITIAL_SETUP: InitialRackSetup = {
   cabinets: [{ cabinetId: 'hw_rack_cabinet_5u', quantity: 1 }] as const,
@@ -82,8 +141,7 @@ export const ERA1_RACK_INITIAL_SETUP: InitialRackSetup = {
 } as const;
 
 /**
- * Legacy starting physical inventory kept for simplified balance simulations.
- * Fits within initialRackUnits (0U floor + 1U ToR / 12U) and initialMaxPowerWatts (110 W / 3500 W).
+ * Legacy starting placement list preserved for backward reference.
  */
 export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
   { hardwareId: 'hw_tower_recycled', quantity: 1 },
@@ -91,21 +149,21 @@ export const ERA1_INITIAL_INVENTORY: readonly InitialHardwarePlacement[] = [
 ] as const;
 
 /**
- * Calibrated Era 1 economic constants.
- * Combines an uptime-scaled hosting retainer ($3.50/tick) with per-request revenue ($0.136/req/tick, -20%)
- * and electricityCostPerKwTick ($5.00/kW·t) calibrated so overclocking extra OpEx under normal/cheap news
- * stays far cheaper than new-server CapEx over dozens of ticks, turning expensive only when a World Event spikes electricity or PUE climbs.
+ * Phase 1 hardcore economic calibration (docs/studio/02-SYSTEMS-ECONOMY-SPEC.md):
+ * - Organic revenue: $0.105/req/tick; recurring baseline retainer moved to active starter contract ctr_starter_smb ($4.20/t)
+ * - Electricity rate: $6.50/kW·t modulated strictly by World Events (no cyclic tariffs)
+ * - OC Tier 1/2 stays profitable vs CapEx under normal/cheap news while OC Tier 2 turns negative under severe energy spikes (>=1.95x + high PUE)
  */
 export const ECONOMY_CONFIG: EconomyConfig = {
-  initialBudget: 1000,
-  baseContractRevenuePerTick: 3.5,
-  revenuePerRequest: 0.136,
+  initialBudget: 1600,
+  baseContractRevenuePerTick: 0,
+  revenuePerRequest: 0.105,
   reputationRevenueBonusMax: 0.3,
   neutralReputation: 50,
-  electricityCostPerKwTick: 5.0,
+  electricityCostPerKwTick: 6.5,
   salvageRefundRate: 0.4,
   overdraftLimit: -500,
-  bankruptcyGraceTicks: 30,
+  bankruptcyGraceTicks: 35,
 } as const;
 
 /**
@@ -165,49 +223,10 @@ export const GRID_TIERS_BY_ID: Readonly<Record<GridTierId, GridTierDefinition>> 
   ) as Readonly<Record<GridTierId, GridTierDefinition>>;
 
 /**
- * Periodic 120-tick electrical tariff cycle aligned with the demand wave:
- * - Ticks 0..29:   TARIFF_FLAT   (1.0x)
- * - Ticks 30..59:  TARIFF_PEAK   (2.3x)
- * - Ticks 60..89:  TARIFF_FLAT   (1.0x)
- * - Ticks 90..119: TARIFF_VALLEY (0.8x)
- */
-export const ELECTRICITY_TARIFF_SCHEDULE: readonly TariffPhaseDefinition[] = [
-  {
-    period: 'TARIFF_FLAT',
-    label: 'Tarifa Llano (1.0x)',
-    multiplier: 1.0,
-    durationTicks: 30,
-  },
-  {
-    period: 'TARIFF_PEAK',
-    label: 'Tarifa Punta (2.3x)',
-    multiplier: 2.3,
-    durationTicks: 30,
-  },
-  {
-    period: 'TARIFF_FLAT',
-    label: 'Tarifa Llano (1.0x)',
-    multiplier: 1.0,
-    durationTicks: 30,
-  },
-  {
-    period: 'TARIFF_VALLEY',
-    label: 'Tarifa Valle (0.8x)',
-    multiplier: 0.8,
-    durationTicks: 30,
-  },
-] as const;
-
-const TARIFF_CYCLE_TICKS = ELECTRICITY_TARIFF_SCHEDULE.reduce(
-  (sum, phase) => sum + phase.durationTicks,
-  0,
-);
-
-/**
- * Non-linear CPU Overclocking profiles (linear RPS gain vs non-linear power/heat/incident risk):
+ * Non-linear CPU Overclocking profiles (linear RPS gain vs steep non-linear power/heat/incident risk):
  * - Tier 0 (Stock):   1.00x RPS · 1.00x Watts · 1.00x Heat · 1.00x Incident Risk
- * - Tier 1 (OC +20%): 1.20x RPS · 1.45x Watts · 1.30x Heat · 1.15x Incident Risk (+15%)
- * - Tier 2 (OC +40%): 1.40x RPS · 2.10x Watts · 1.75x Heat · 1.35x Incident Risk (+35%)
+ * - Tier 1 (OC +20%): 1.20x RPS · 1.50x Watts · 1.35x Heat · 1.25x Incident Risk (+25%)
+ * - Tier 2 (OC +40%): 1.40x RPS · 2.35x Watts · 1.90x Heat · 1.65x Incident Risk (+65%)
  */
 export const OVERCLOCK_TIERS: readonly OverclockTierProfile[] = [
   {
@@ -222,17 +241,17 @@ export const OVERCLOCK_TIERS: readonly OverclockTierProfile[] = [
     tier: 1,
     label: 'OC +20%',
     rpsMultiplier: 1.2,
-    powerMultiplier: 1.45,
-    heatMultiplier: 1.3,
-    incidentRiskMultiplier: 1.15,
+    powerMultiplier: 1.5,
+    heatMultiplier: 1.35,
+    incidentRiskMultiplier: 1.25,
   },
   {
     tier: 2,
     label: 'OC Extremo +40%',
     rpsMultiplier: 1.4,
-    powerMultiplier: 2.1,
-    heatMultiplier: 1.75,
-    incidentRiskMultiplier: 1.35,
+    powerMultiplier: 2.35,
+    heatMultiplier: 1.9,
+    incidentRiskMultiplier: 1.65,
   },
 ] as const;
 
@@ -245,8 +264,8 @@ export const OVERCLOCK_TIERS_BY_TIER: Readonly<
 } as const;
 
 /**
- * Era 1 electrical power grid limits, PUE thermal coupling, Eco Mode, UPS battery scale,
- * breaker trip countdown, micro-outages, Valley/Flat/Peak tariff schedule, and overclocking.
+ * Electrical power grid limits, thermal PUE coupling, Eco Mode, UPS battery scale,
+ * breaker trip countdown, micro-outages, and overclocking (World Events drive all electricity price changes).
  */
 export const POWER_CONFIG: PowerGridConfig = {
   electricityCostPerKwTick: ECONOMY_CONFIG.electricityCostPerKwTick,
@@ -273,15 +292,12 @@ export const POWER_CONFIG: PowerGridConfig = {
   microOutageCooldownTicks: 240,
   microOutageDurationTicksMin: 3,
   microOutageDurationTicksMax: 6,
-  tariffSchedule: ELECTRICITY_TARIFF_SCHEDULE,
-  tariffCycleTicks: TARIFF_CYCLE_TICKS,
   overclockTiers: OVERCLOCK_TIERS,
 } as const;
 
 /**
- * Normalized logistic traffic growth curve modulated by reputation, cyclic demand wave,
- * bounded deterministic PRNG noise, and viral spikes.
- * At t = 0 and rep = 50, baseTraffic is guaranteed to equal initialBaseRps (15 req/s).
+ * Normalized logistic organic traffic growth curve modulated by reputation, cyclic demand wave,
+ * bounded deterministic PRNG noise, viral spikes, and additive client contract traffic.
  */
 export const ERA1_TRAFFIC_CONFIG: TrafficCurveConfig = {
   initialBaseRps: 15,
@@ -298,9 +314,7 @@ export const ERA1_TRAFFIC_CONFIG: TrafficCurveConfig = {
 
 /**
  * Deterministic room thermal model with Newton's law ambient dissipation
- * (itWattsToHeatFactor = 0.018 heatUnits/W, ambientDissipationPerDegree = 0.25 heatUnits/°C)
- * coupling active IT wattage directly to heat generation and supporting filter degradation,
- * Cold Aisle Containment (+35%), and per-unit A/C Turbo Mode (+40% cooling / +60% power).
+ * (itWattsToHeatFactor = 0.018 heatUnits/W, ambientDissipationPerDegree = 0.25 heatUnits/°C).
  */
 export const THERMAL_CONFIG: ThermalConfig = {
   ambientTempC: 22.0,
@@ -406,7 +420,6 @@ export const BURNOUT_CONFIG: BurnoutConfig = {
 
 /**
  * SLA billing cycle tiers, reputation updates, and dynamic SLA traffic multiplier rules.
- * Low SLA reduces incoming client traffic and revenue; sustained high SLA recovers them.
  */
 export const SLA_CONFIG: SlaConfig = {
   initialReputation: 50,
@@ -461,8 +474,6 @@ export const SLA_CONFIG: SlaConfig = {
 
 /**
  * Server RAM, memory leak, and disk /var/log accumulation parameters.
- * logGrowthGbPerServedReq is calibrated to 0.035 GB/req-tick so the starter 120 GB HDD
- * triggers its first disk warning around tick 100-115, making logrotate genuinely impactful.
  */
 export const COMPUTE_RESOURCE_CONFIG: ComputeResourceConfig = {
   baseRamRatio: 0.2,
@@ -480,8 +491,6 @@ export const COMPUTE_RESOURCE_CONFIG: ComputeResourceConfig = {
 
 /**
  * Tactical basic maintenance parameters executed via smart canvas tap or Node inspector.
- * Every equipment type has a short per-unit cooldown (5 ticks) to prevent spam while
- * rewarding active hands-on DevOps operations.
  */
 export const MAINTENANCE_CONFIG: MaintenanceConfig = {
   computeCooldownTicks: 5,

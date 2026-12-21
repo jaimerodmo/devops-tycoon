@@ -620,35 +620,51 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       burnoutBeforeCorrect - INCIDENT_CONFIG.correctFixBurnoutRelief,
     );
 
-    // 3. REPLACE_PART requires sufficient money when fixing HARDWARE_FAULT
-    let poorState = stepTick({ ...base, tick: 60, money: 50 }, ALWAYS_RNG);
-    const psuInc = poorState.activeIncidents.find(
+    // 3. REPLACE_PART rejects only when repair would breach overdraftLimit (-$500)
+    const psuBase = stepTick({ ...base, tick: 60, money: -450 }, ALWAYS_RNG);
+    const psuInc = psuBase.activeIncidents.find(
       (i) => i.incidentId === 'inc_psu_burnout',
     )!;
-    poorState = applyAction(poorState, {
+    const tooPoorState = applyAction(psuBase, {
       type: 'APPLY_INCIDENT_FIX',
       incidentId: psuInc.id,
       fixType: 'REPLACE_PART',
     });
-    expect(poorState.lastActionResult?.accepted).toBe(false);
-    expect(poorState.lastActionResult?.terminalOutput).toContain('insuficientes');
-    expect(poorState.activeIncidents).toHaveLength(1);
+    expect(tooPoorState.lastActionResult?.accepted).toBe(false);
+    expect(tooPoorState.lastActionResult?.terminalOutput).toContain('insuficientes');
+    expect(tooPoorState.activeIncidents).toHaveLength(1);
+
+    // Anti-softlock: allows emergency overdraft credit at $50 (50 - 120 = -$70 >= -$500)
+    const emergencyState = applyAction(
+      { ...psuBase, money: 50 },
+      {
+        type: 'APPLY_INCIDENT_FIX',
+        incidentId: psuInc.id,
+        fixType: 'REPLACE_PART',
+      },
+    );
+    expect(emergencyState.lastActionResult?.accepted).toBe(true);
+    expect(emergencyState.money).toBeCloseTo(
+      50 - INCIDENT_CONFIG.replacePartMoneyCost,
+      6,
+    );
+    expect(emergencyState.activeIncidents).toHaveLength(0);
 
     // With sufficient funds, REPLACE_PART deducts $120 and restores ONLINE
-    poorState = { ...poorState, money: 300 };
-    poorState = applyAction(poorState, {
+    let fundedState = { ...psuBase, money: 300 };
+    fundedState = applyAction(fundedState, {
       type: 'APPLY_INCIDENT_FIX',
       incidentId: psuInc.id,
       fixType: 'REPLACE_PART',
     });
-    expect(poorState.lastActionResult?.accepted).toBe(true);
-    expect(poorState.money).toBeCloseTo(
+    expect(fundedState.lastActionResult?.accepted).toBe(true);
+    expect(fundedState.money).toBeCloseTo(
       300 - INCIDENT_CONFIG.replacePartMoneyCost,
       6,
     );
-    expect(poorState.activeIncidents).toHaveLength(0);
+    expect(fundedState.activeIncidents).toHaveLength(0);
     expect(
-      poorState.hardware.find((h) => h.id === psuInc.targetHardwareId)?.status,
+      fundedState.hardware.find((h) => h.id === psuInc.targetHardwareId)?.status,
     ).toBe('ONLINE');
   });
 

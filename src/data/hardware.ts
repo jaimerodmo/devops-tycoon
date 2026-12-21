@@ -6,7 +6,7 @@ import type {
 } from './types.ts';
 
 /**
- * Era 1 (Bare Metal) structural 5U rack cabinets placed on CPD floor slots.
+ * Structural 5U rack cabinets placed on CPD floor slots.
  * Each 5U cabinet is strictly partitioned into:
  * - Top 1U reserved exclusively for a Top-of-Rack (ToR) Switch (required for rack traffic).
  * - Lower 4U payload bays for 1U/2U compute servers or a 2U rackmount UPS.
@@ -43,8 +43,11 @@ export const RACK_CABINETS_BY_ID: Readonly<
 ) as Readonly<Record<RackCabinetId, RackCabinetDefinition>>;
 
 /**
- * Balanced Era 1 (Bare Metal) hardware catalog.
- * Values are aligned with docs/GDD.md and mathematically audited in docs/ECONOMY.md.
+ * Phase 1 rebalanced Era 1 (Bare Metal) hardware catalog (docs/studio/02-SYSTEMS-ECONOMY-SPEC.md).
+ * Strict role differentiation:
+ * - hw_tower_recycled: unbeatable early CapEx/RPS ($9.60/RPS) & fast ROI, penalized by floor space, 2.30 W/RPS & 1.50x wear
+ * - hw_rack_1u: 7.2x floor density in 5U cabinets (360 RPS/tile), 1.61 W/RPS, balanced workhorse
+ * - hw_rack_2u_ent: 8.8x density (440 RPS/tile), 1.14 W/RPS & 0.60x failure rate for Fintech 99.9% SLA & Era 2 prep
  */
 export const ERA1_HARDWARE: readonly HardwareItem[] = [
   {
@@ -54,18 +57,18 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     mountType: 'floor',
     name: 'Servidor Torre Reciclado',
     description:
-      'Equipo de suelo autónomo sin necesidad de armario 5U ni Switch ToR. Mejor ratio RPS/$ y bajo consumo (75 W máx), limitado por baldosas de suelo (máx. 4 en sala).',
+      'Equipo de suelo autónomo con el mejor ROI inicial ($9.60/RPS) sin armario ni Switch ToR. Penalizado por baja densidad (máx. 4 baldosas), alto consumo (115 W · 2.30 W/RPS) y mayor desgaste (1.5x).',
     rackUnits: 0,
     purchaseCost: 480,
-    maintenanceCostPerTick: 0.35,
+    maintenanceCostPerTick: 0.55,
     deliveryTicks: 12,
     installTicks: 4,
     installBurnoutCost: 6,
-    idlePowerDrawWatts: 18.75,
-    powerDrawWatts: 75,
-    heatOutputUnits: 1.35,
+    idlePowerDrawWatts: 28.75,
+    powerDrawWatts: 115,
+    heatOutputUnits: 2.07,
     coolingCapacityUnits: 0,
-    failureRateMultiplier: 1.3,
+    failureRateMultiplier: 1.5,
     specs: {
       kind: 'compute',
       nominalRps: 50,
@@ -85,21 +88,21 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     mountType: 'rack',
     name: 'Servidor Rack 1U Estándar',
     description:
-      'Caballo de batalla montable en 1U dentro de las 4U inferiores de un armario 5U. Requiere Switch ToR operativo en el mismo armario para recibir tráfico.',
+      'Caballo de batalla de 1U (90 RPS · 145 W · 1.61 W/RPS) en armarios 5U: 7.2x más densidad de suelo y 30% menos vatios por RPS que una Torre. Requiere Switch ToR operativo.',
     rackUnits: 1,
-    purchaseCost: 1400,
-    maintenanceCostPerTick: 0.65,
+    purchaseCost: 1250,
+    maintenanceCostPerTick: 0.55,
     deliveryTicks: 35,
     installTicks: 4,
     installBurnoutCost: 6,
-    idlePowerDrawWatts: 40,
-    powerDrawWatts: 160,
-    heatOutputUnits: 2.88,
+    idlePowerDrawWatts: 36.25,
+    powerDrawWatts: 145,
+    heatOutputUnits: 2.61,
     coolingCapacityUnits: 0,
     failureRateMultiplier: 1.0,
     specs: {
       kind: 'compute',
-      nominalRps: 80,
+      nominalRps: 90,
       cpuCores: 4,
       ramGb: 16,
       diskGb: 500,
@@ -115,21 +118,21 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     mountType: 'rack',
     name: 'Servidor Rack 2U Enterprise',
     description:
-      'Nodo de 2U montable en las 4U inferiores de un armario 5U con RAID-1 y doble NIC Gigabit. 35% más eficiente en W/RPS y 35% menos calor por RPS.',
+      'Nodo de 2U con RAID-1 y doble NIC Gigabit (220 RPS · 250 W · 1.14 W/RPS). Máxima eficiencia eléctrica/térmica de Era 1 y 40% menos fallos de hardware para contratos Fintech.',
     rackUnits: 2,
-    purchaseCost: 3000,
-    maintenanceCostPerTick: 1.35,
+    purchaseCost: 3200,
+    maintenanceCostPerTick: 1.25,
     deliveryTicks: 60,
     installTicks: 4,
     installBurnoutCost: 6,
-    idlePowerDrawWatts: 65,
-    powerDrawWatts: 260,
-    heatOutputUnits: 4.68,
+    idlePowerDrawWatts: 62.5,
+    powerDrawWatts: 250,
+    heatOutputUnits: 4.5,
     coolingCapacityUnits: 0,
-    failureRateMultiplier: 0.65,
+    failureRateMultiplier: 0.6,
     specs: {
       kind: 'compute',
-      nominalRps: 200,
+      nominalRps: 220,
       cpuCores: 8,
       ramGb: 64,
       diskGb: 2000,
@@ -164,7 +167,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
       maxRps: 600,
       portSpeedMbps: 1000,
       networkFaultMultiplier: 0.8,
-      maxUnitsInRoom: 2,
+      maxUnitsInRoom: 4,
     },
     requiredTechId: null,
   },
@@ -233,7 +236,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     mountType: 'wall',
     name: 'Aire Acondicionado Split Básico',
     description:
-      'Unidad mural de climatización activa (-18.0 heatUnits, equiv. 1.000 W IT). Ocupa 1 hueco de pared (máx. 2 huecos en sala), consume 180–450 W (25.0 W/frío).',
+      'Unidad mural de climatización activa (-18.0 heatUnits, equiv. 1.000 W IT). Ocupa 1 hueco de pared, consume 180–450 W (25.0 W/frío).',
     rackUnits: 0,
     purchaseCost: 1200,
     maintenanceCostPerTick: 0.45,
@@ -248,7 +251,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     specs: {
       kind: 'cooling',
       coolingCapacityUnits: 18.0,
-      maxUnitsInRoom: 2,
+      maxUnitsInRoom: 4,
     },
     requiredTechId: null,
   },
@@ -274,7 +277,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     specs: {
       kind: 'cooling',
       coolingCapacityUnits: 50.0,
-      maxUnitsInRoom: 2,
+      maxUnitsInRoom: 4,
     },
     requiredTechId: 'tech_crac_precision_cooling',
   },
@@ -300,7 +303,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     specs: {
       kind: 'cooling',
       coolingCapacityUnits: 108.0,
-      maxUnitsInRoom: 2,
+      maxUnitsInRoom: 4,
     },
     requiredTechId: 'tech_chiller_industrial_cooling',
   },
@@ -357,7 +360,7 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
     specs: {
       kind: 'power',
       upsPlacement: 'floor',
-      maxUnitsInRoom: 2,
+      maxUnitsInRoom: 4,
       backupCapacityWatts: 4000,
       backupDurationTicks: 45,
       batteryCapacityWh: 3000,
@@ -369,7 +372,48 @@ export const ERA1_HARDWARE: readonly HardwareItem[] = [
   },
 ] as const;
 
+/**
+ * Era 2 (Virtualization) hardware catalog unlocked upon completing tech_hypervisor_type1.
+ */
+export const ERA2_HARDWARE: readonly HardwareItem[] = [
+  {
+    id: 'hw_blade_hypervisor',
+    era: 2,
+    category: 'compute',
+    mountType: 'rack',
+    name: 'Host Blade Hipervisor (2U)',
+    description:
+      'Chasis virtualizado de alta densidad (420 RPS · 360 W · 0.86 W/RPS) optimizado para consolidación de VMs y contratos Enterprise de Era 2.',
+    rackUnits: 2,
+    purchaseCost: 5800,
+    maintenanceCostPerTick: 2.1,
+    deliveryTicks: 50,
+    installTicks: 5,
+    installBurnoutCost: 8,
+    idlePowerDrawWatts: 90,
+    powerDrawWatts: 360,
+    heatOutputUnits: 6.48,
+    coolingCapacityUnits: 0,
+    failureRateMultiplier: 0.5,
+    specs: {
+      kind: 'compute',
+      nominalRps: 420,
+      cpuCores: 16,
+      ramGb: 128,
+      diskGb: 4000,
+      baseDiskUsedRatio: 0.12,
+      nicMbps: 10000,
+    },
+    requiredTechId: 'tech_hypervisor_type1',
+  },
+] as const;
+
+export const ALL_HARDWARE: readonly HardwareItem[] = [
+  ...ERA1_HARDWARE,
+  ...ERA2_HARDWARE,
+] as const;
+
 export const HARDWARE_BY_ID: Readonly<Record<HardwareId, HardwareItem>> =
   Object.fromEntries(
-    ERA1_HARDWARE.map((item) => [item.id, item]),
+    ALL_HARDWARE.map((item) => [item.id, item]),
   ) as Readonly<Record<HardwareId, HardwareItem>>;

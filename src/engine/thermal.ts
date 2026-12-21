@@ -2,7 +2,6 @@ import {
   HARDWARE_BY_ID,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
-  POWER_CONFIG,
   RACK_CABINETS_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
@@ -151,11 +150,7 @@ export function simulateThermalStep(params: {
       const ecoActive = room.ecoModeActive || (hostRack?.ecoModeActive ?? false);
 
       if (unit.status === 'THERMAL_SHUTDOWN') {
-        // Standby residual heat during thermal shutdown so room cools smoothly across hysteresis band.
-        heatOutputUnits +=
-          spec.powerDrawWatts *
-          POWER_CONFIG.serverIdlePowerRatio *
-          THERMAL_CONFIG.itWattsToHeatFactor;
+        // Powered down by thermal protection: 0W draw -> 0 heat units emitted.
         return unit;
       }
 

@@ -263,7 +263,8 @@ describe('Server Fronts Power & Overclock Controls (1U/2U & Tower)', () => {
       />,
     );
 
-    expect(htmlOc1).toContain('96/96 RPS · 100% · 232W');
+    // 1U: 90 RPS * 1.2 = 108 RPS; 145W * 1.50 = 217.5W -> 218W at 100% load
+    expect(htmlOc1).toContain('96/108 RPS · 89% · 218W');
     expect(htmlOc1).toContain('rfv-act-pwr-on');
     expect(htmlOc1).toContain('rfv-act-oc-1');
     expect(htmlOc1).toContain('+20%');
@@ -338,9 +339,10 @@ describe('Server Fronts Power & Overclock Controls (1U/2U & Tower)', () => {
       />,
     );
 
+    // Tower: 50 RPS * 1.4 = 70 RPS (35/70 = 50%); 115W * 2.35 = 270.25W at cpuLoadRatio=1 -> 270W
     expect(htmlOc2).toContain('efv-btn-oc-2');
     expect(htmlOc2).toContain('+40%');
-    expect(htmlOc2).toContain('35/70 RPS · 50% · 158W');
+    expect(htmlOc2).toContain('35/70 RPS · 50% · 270W');
 
     const offTower = {
       ...towerUnit,
@@ -385,8 +387,8 @@ describe('Server Fronts Power & Overclock Controls (1U/2U & Tower)', () => {
       isPoweredOn: true,
       status: 'ONLINE' as const,
       overclockTier: 2 as const,
-      servedRps: 210,
-      effectiveRps: 280,
+      servedRps: 231,
+      effectiveRps: 308,
       cpuLoadRatio: 0.75,
     };
 
@@ -409,7 +411,8 @@ describe('Server Fronts Power & Overclock Controls (1U/2U & Tower)', () => {
     expect(html2uOn).toContain('rfv-act-pwr-on');
     expect(html2uOn).toContain('rfv-act-oc-2');
     expect(html2uOn).toContain('+40%');
-    expect(html2uOn).toContain('210/280 RPS · 75%');
+    // 2U: 220 RPS * 1.4 = 308 RPS; 231/308 = 75%
+    expect(html2uOn).toContain('231/308 RPS · 75%');
 
     const html2uOff = renderToStaticMarkup(
       <RackFrontView

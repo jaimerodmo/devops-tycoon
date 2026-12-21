@@ -25,6 +25,9 @@ export function createInitialWorldEvent(): ActiveWorldEvent {
     illustrationKey: def.illustrationKey,
     electricityMultiplier: def.electricityMultiplier,
     hardwarePriceMultiplier: def.hardwarePriceMultiplier,
+    ...(def.trafficMultiplier !== undefined
+      ? { trafficMultiplier: def.trafficMultiplier }
+      : {}),
     remainingTicks: WORLD_EVENTS_CONFIG.initialDurationTicks,
     totalTicks: WORLD_EVENTS_CONFIG.initialDurationTicks,
   };
@@ -109,6 +112,9 @@ export function stepWorldEvent(params: {
     illustrationKey: activeWorldEvent.illustrationKey,
     electricityMultiplier: activeWorldEvent.electricityMultiplier,
     hardwarePriceMultiplier: activeWorldEvent.hardwarePriceMultiplier,
+    ...(activeWorldEvent.trafficMultiplier !== undefined
+      ? { trafficMultiplier: activeWorldEvent.trafficMultiplier }
+      : {}),
     startedAtTick: Math.max(0, tick - activeWorldEvent.totalTicks),
     endedAtTick: tick,
     totalTicks: activeWorldEvent.totalTicks,
@@ -140,6 +146,9 @@ export function stepWorldEvent(params: {
     illustrationKey: nextDef.illustrationKey,
     electricityMultiplier: nextDef.electricityMultiplier,
     hardwarePriceMultiplier: nextDef.hardwarePriceMultiplier,
+    ...(nextDef.trafficMultiplier !== undefined
+      ? { trafficMultiplier: nextDef.trafficMultiplier }
+      : {}),
     remainingTicks: durationTicks,
     totalTicks: durationTicks,
   };

@@ -180,11 +180,11 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     expect(base.maxPowerWatts).toBe(3500);
 
     const srv1u = HARDWARE_BY_ID.hw_rack_1u;
-    expect(srv1u.powerDrawWatts).toBe(160);
-    expect(srv1u.idlePowerDrawWatts).toBe(40);
+    expect(srv1u.powerDrawWatts).toBe(145);
+    expect(srv1u.idlePowerDrawWatts).toBe(36.25);
     expect(srv1u.idlePowerDrawWatts / srv1u.powerDrawWatts).toBeCloseTo(0.25, 6);
 
-    // 0 RPS scenario: server mounted in a rack without operational ToR gets 0 RPS -> idleWatts (64W)
+    // 0 RPS scenario: server mounted in a rack without operational ToR gets 0 RPS -> idleWatts (36.25W)
     const noTrafficState = stepTick(
       {
         ...base,
@@ -210,7 +210,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       6,
     );
 
-    // Full RPS scenario (tick 600 -> > 250 RPS incoming on single 80 RPS 1U server -> 100% CPU load -> 160W)
+    // Full RPS scenario (tick 600 -> > 250 RPS incoming on single 90 RPS 1U server -> 100% CPU load -> 145W)
     const fullLoadState = stepTick(
       {
         ...base,
@@ -238,7 +238,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
   });
 
   it('applies TOGGLE_ECO_MODE (-30% server power, -25% max RPS) both globally and per-rack', () => {
-    // Saturated single 1U server (80 RPS nominal, 160W peak) at tick 600
+    // Saturated single 1U server (90 RPS nominal, 145W peak) at tick 600
     const base = {
       ...createInitialState({ initialBudget: 10000 }),
       tick: 600,
@@ -255,11 +255,11 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     const normalSrv = normalStep.hardware.find((h) => h.hardwareId === 'hw_rack_1u')!;
     const ecoSrv = ecoStep.hardware.find((h) => h.hardwareId === 'hw_rack_1u')!;
 
-    // -25% max RPS capacity: 80 -> 60 RPS
-    expect(normalSrv.effectiveRps).toBeCloseTo(80, 6);
-    expect(ecoSrv.effectiveRps).toBeCloseTo(80 * 0.75, 6);
+    // -25% max RPS capacity: 90 -> 67.5 RPS
+    expect(normalSrv.effectiveRps).toBeCloseTo(90, 6);
+    expect(ecoSrv.effectiveRps).toBeCloseTo(90 * 0.75, 6);
 
-    // -30% server watts at full load: 160W -> 112W (48W IT savings)
+    // -30% server watts at full load: 145W -> 101.5W (43.5W IT savings)
     expect(normalStep.room.itAndCoolingWatts - ecoStep.room.itAndCoolingWatts).toBeCloseTo(
       HARDWARE_BY_ID.hw_rack_1u.powerDrawWatts * 0.3,
       6,
@@ -296,8 +296,8 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     const srvInRack2 = steppedRackEco.hardware.find(
       (h) => h.category === 'compute' && h.rackId === rack2Id,
     )!;
-    expect(srvInRack1.effectiveRps).toBeCloseTo(80, 6);
-    expect(srvInRack2.effectiveRps).toBeCloseTo(60, 6);
+    expect(srvInRack1.effectiveRps).toBeCloseTo(90, 6);
+    expect(srvInRack2.effectiveRps).toBeCloseTo(90 * 0.75, 6);
   });
 
   it('couples room temperature to total facility watts via dynamic thermal PUE (1.15 <= 24°C to 1.50 >= 34°C)', () => {
@@ -677,9 +677,9 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       hardwareId: 'hw_switch_gigabit' as const,
     };
 
-    // Install 20x 1U servers (20 * 160W = 3200W IT + 140W infra = 3340W IT; with PUE 1.15 -> 3841W > 3500W grid!)
-    // Total compute capacity = 1600 RPS. OverprovisionRatio = 3841 / 3500 = 1.0974 > 1.0.
-    const twentyServers = Array.from({ length: 20 }, (_, idx) =>
+    // Install 21x 1U servers (21 * 145W = 3045W IT + 140W infra = 3185W IT; with PUE 1.15 -> 3662.75W > 3500W grid!)
+    // Total compute capacity = 1890 RPS. OverprovisionRatio = 3662.75 / 3500 = 1.0465 > 1.0.
+    const twentyOneServers = Array.from({ length: 21 }, (_, idx) =>
       makeServer(`op_${idx}`, 'hw_rack_1u', null),
     );
 
@@ -693,7 +693,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
         maxPowerWatts: 3500,
         temperatureC: 22.0,
       },
-      hardware: [fw, tor, ...twentyServers],
+      hardware: [fw, tor, ...twentyOneServers],
     };
 
     // Medium/low load (~10%): stable despite overprovisionRatio > 1.0
@@ -704,8 +704,8 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     expect(lowLoadTick.room.powerOverloadActive).toBe(false);
     expect(lowLoadTick.room.isBreakerTripped).toBe(false);
 
-    // Also test ~40% load (1600 RPS capacity, ~440+ RPS incoming at high tick + viral spike -> ~30-50% load):
-    // 20 * (40 + 120 * 0.4) = 1760W + 140W = 1900W * 1.15 = 2185W < 3500W -> STILL stable!
+    // Also test ~40% load (1890 RPS capacity, ~440+ RPS incoming at high tick + viral spike -> ~25-45% load):
+    // Still well below 3500W -> stable!
     const midLoadSpike = {
       id: 'inc_mid_spike',
       incidentId: 'inc_traffic_spike' as const,
@@ -737,10 +737,10 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     expect(midLoadTick.room.currentPowerWatts).toBeLessThan(3500);
     expect(midLoadTick.room.powerOverloadActive).toBe(false);
 
-    // 100% load: huge viral spike saturates all 20 servers (1600 RPS) -> 3841W > 3500W -> OVERLOAD!
+    // 100% load: huge viral spike saturates all 21 servers (1890 RPS) -> >3660W > 3500W -> OVERLOAD!
     const fullLoadSpike = {
       ...midLoadSpike,
-      trafficMultiplier: 5.0,
+      trafficMultiplier: 6.0,
     };
     const fullLoadTick = stepTick(
       {
@@ -759,13 +759,13 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     const avgLoad =
       fullLoadTick.hardware
         .filter((h) => h.category === 'compute')
-        .reduce((s, h) => s + h.cpuLoadRatio, 0) / 20;
+        .reduce((s, h) => s + h.cpuLoadRatio, 0) / 21;
     expect(avgLoad).toBeCloseTo(1.0, 4);
     expect(fullLoadTick.room.currentPowerWatts).toBeGreaterThan(3500);
     expect(fullLoadTick.room.powerOverloadActive).toBe(true);
   });
 
-  it('applies linear RPS (1.0x/1.2x/1.4x) vs non-linear Watts (1.0x/1.45x/2.10x), Heat (1.0x/1.30x/1.75x), incident risk (+15%/+35%), and suspends OC in Eco/OFF', () => {
+  it('applies linear RPS (1.0x/1.2x/1.4x) vs non-linear Watts (1.0x/1.50x/2.35x), Heat (1.0x/1.35x/1.90x), incident risk (+25%/+65%), and suspends OC in Eco/OFF', () => {
     const base = createInitialState({ initialBudget: 10000 });
     const srv = base.hardware.find((h) => h.hardwareId === 'hw_rack_1u')!;
     const infraWatts =
@@ -802,29 +802,29 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     const srvT1 = stepT1.hardware.find((h) => h.id === srv.id)!;
     const srvT2 = stepT2.hardware.find((h) => h.id === srv.id)!;
 
-    // Linear RPS: 80 -> 96 (1.20x) -> 112 (1.40x)
-    expect(srvT0.effectiveRps).toBeCloseTo(80, 6);
-    expect(srvT1.effectiveRps).toBeCloseTo(80 * 1.2, 6);
-    expect(srvT2.effectiveRps).toBeCloseTo(80 * 1.4, 6);
+    // Linear RPS: 90 -> 108 (1.20x) -> 126 (1.40x)
+    expect(srvT0.effectiveRps).toBeCloseTo(90, 6);
+    expect(srvT1.effectiveRps).toBeCloseTo(90 * 1.2, 6);
+    expect(srvT2.effectiveRps).toBeCloseTo(90 * 1.4, 6);
 
-    // Non-linear Watts: 160W -> 232W (1.45x) -> 336W (2.10x)
+    // Non-linear Watts: 145W -> 217.5W (1.50x) -> 340.75W (2.35x)
     const srvWattsT0 = stepT0.room.itAndCoolingWatts - infraWatts;
     const srvWattsT1 = stepT1.room.itAndCoolingWatts - infraWatts;
     const srvWattsT2 = stepT2.room.itAndCoolingWatts - infraWatts;
     expect(srvWattsT0).toBeCloseTo(srvSpec.powerDrawWatts * 1.0, 5);
-    expect(srvWattsT1).toBeCloseTo(srvSpec.powerDrawWatts * 1.45, 5);
-    expect(srvWattsT2).toBeCloseTo(srvSpec.powerDrawWatts * 2.1, 5);
+    expect(srvWattsT1).toBeCloseTo(srvSpec.powerDrawWatts * 1.5, 5);
+    expect(srvWattsT2).toBeCloseTo(srvSpec.powerDrawWatts * 2.35, 5);
 
-    // Non-linear Heat: 1.00x -> 1.30x -> 1.75x
+    // Non-linear Heat: 1.00x -> 1.35x -> 1.90x
     const infraHeat = infraWatts * 0.018;
     const srvHeatT0 = stepT0.room.heatOutputUnits - infraHeat;
     const srvHeatT1 = stepT1.room.heatOutputUnits - infraHeat;
     const srvHeatT2 = stepT2.room.heatOutputUnits - infraHeat;
-    expect(srvHeatT1 / srvHeatT0).toBeCloseTo(1.3, 5);
-    expect(srvHeatT2 / srvHeatT0).toBeCloseTo(1.75, 5);
+    expect(srvHeatT1 / srvHeatT0).toBeCloseTo(1.35, 5);
+    expect(srvHeatT2 / srvHeatT0).toBeCloseTo(1.9, 5);
 
-    // Incident risk scaling (+15% T1, +35% T2) on inc_psu_burnout (base 0.0004 -> T1 0.00046, T2 0.00054)
-    const rngBetweenT0AndT1 = () => 0.00043;
+    // Incident risk scaling (+25% T1, +65% T2) on inc_psu_burnout (base 0.0004 -> T1 0.00050, T2 0.00066)
+    const rngBetweenT0AndT1 = () => 0.00045;
     const psuT0 = stepTick({ ...satBase, tick: 60 }, rngBetweenT0AndT1);
     const psuT1 = stepTick({ ...stateT1, tick: 60 }, rngBetweenT0AndT1);
     expect(
@@ -834,7 +834,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       psuT1.activeIncidents.some((i) => i.incidentId === 'inc_psu_burnout'),
     ).toBe(true);
 
-    const rngBetweenT1AndT2 = () => 0.0005;
+    const rngBetweenT1AndT2 = () => 0.00058;
     const psuT1Missed = stepTick({ ...stateT1, tick: 60 }, rngBetweenT1AndT2);
     const psuT2Hit = stepTick({ ...stateT2, tick: 60 }, rngBetweenT1AndT2);
     expect(
@@ -849,7 +849,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     expect(ecoOnT2.lastActionResult?.accepted).toBe(true);
     const stepEcoT2 = stepTick(ecoOnT2, QUIET_RNG);
     const srvEco = stepEcoT2.hardware.find((h) => h.id === srv.id)!;
-    expect(srvEco.effectiveRps).toBeCloseTo(80 * 0.75, 6);
+    expect(srvEco.effectiveRps).toBeCloseTo(90 * 0.75, 6);
     expect(stepEcoT2.room.itAndCoolingWatts - infraWatts).toBeCloseTo(
       srvSpec.powerDrawWatts * 0.7,
       5,
@@ -883,7 +883,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
   it('verifies in-engine that OC OpEx over dozens of ticks in Normal/Cheap news is far below new-server CapEx, turning expensive under energy spike + high PUE', () => {
     const base = createInitialState({ initialBudget: 10000 });
     const srv = base.hardware.find((h) => h.hardwareId === 'hw_rack_1u')!;
-    const newServerCapex = HARDWARE_BY_ID.hw_rack_1u.purchaseCost; // $1400
+    const newServerCapex = HARDWARE_BY_ID.hw_rack_1u.purchaseCost; // $1250
 
     const runWithNews = (
       eventId: keyof typeof WORLD_EVENTS_BY_ID,
@@ -913,12 +913,17 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     };
 
     const normalStock = runWithNews('evt_quiet_day', 0, 22.0); // 1.0x
+    const normalOc1 = runWithNews('evt_quiet_day', 1, 22.0);
     const normalOc2 = runWithNews('evt_quiet_day', 2, 22.0);
     const cheapStock = runWithNews('evt_intern_cold_fusion', 0, 22.0); // 0.5x
     const cheapOc2 = runWithNews('evt_intern_cold_fusion', 2, 22.0);
-    const spikeStock = runWithNews('evt_churrocoin_mining', 0, 22.0); // 2.2x
-    const spikeOc2Hot = runWithNews('evt_churrocoin_mining', 2, 35.0); // 2.2x + PUE 1.50
+    const spikeStockHot = runWithNews('evt_churrocoin_mining', 0, 35.0); // 2.2x + PUE 1.50
+    const spikeOc1Hot = runWithNews('evt_churrocoin_mining', 1, 35.0);
+    const spikeOc2Hot = runWithNews('evt_churrocoin_mining', 2, 35.0);
 
+    const deltaNormalOc1PerTick =
+      normalOc1.economy.lastTickVariableElectricity -
+      normalStock.economy.lastTickVariableElectricity;
     const deltaNormalPerTick =
       normalOc2.economy.lastTickVariableElectricity -
       normalStock.economy.lastTickVariableElectricity;
@@ -927,17 +932,24 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       cheapStock.economy.lastTickVariableElectricity;
     const deltaSpikeHotPerTick =
       spikeOc2Hot.economy.lastTickVariableElectricity -
-      spikeStock.economy.lastTickVariableElectricity;
+      spikeStockHot.economy.lastTickVariableElectricity;
 
-    // Over 60 ticks in normal or cheap news, OC extra OpEx is < 10% of buying a new $1400 1U server
-    expect(deltaNormalPerTick * 60).toBeLessThan(newServerCapex * 0.1);
-    expect(deltaCheapPerTick * 60).toBeLessThan(newServerCapex * 0.1);
-    // And OC Tier 2 nets strongly positive cashflow under normal news
+    // Over 60 ticks in normal or cheap news, OC extra OpEx is far below buying a new $1250 1U server
+    expect(deltaNormalOc1PerTick * 60).toBeLessThan(newServerCapex * 0.05);
+    expect(deltaNormalPerTick * 60).toBeLessThan(newServerCapex * 0.12);
+    expect(deltaCheapPerTick * 60).toBeLessThan(newServerCapex * 0.06);
+    // OC Tier 1 & Tier 2 net strongly positive cashflow under normal news
+    expect(
+      normalOc1.economy.lastTickNetIncome - normalStock.economy.lastTickNetIncome,
+    ).toBeGreaterThan(1.2);
     expect(
       normalOc2.economy.lastTickNetIncome - normalStock.economy.lastTickNetIncome,
-    ).toBeGreaterThan(3.0);
+    ).toBeGreaterThan(2.0);
 
-    // Energy spike news (2.2x) + high PUE (1.50) multiplies the OC electricity surcharge dramatically
+    // Energy spike news (2.2x) + high PUE (1.50) turns OC Tier 2 marginal step (T1 -> T2) unprofitable!
+    expect(
+      spikeOc2Hot.economy.lastTickNetIncome - spikeOc1Hot.economy.lastTickNetIncome,
+    ).toBeLessThan(0);
     expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaNormalPerTick * 2.5);
     expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaCheapPerTick * 5.0);
   });

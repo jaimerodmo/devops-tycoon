@@ -495,4 +495,62 @@ describe('GameState serialization & safe deserialization', () => {
     const stepped = stepTick(hydrated);
     assertAllFinite(stepped);
   });
+
+  it('migrates v6 saves (including frozen era_2_unlocked saves) cleanly into v7 with hydrated contracts, roomTier, telemetryHistory, and eraProgress', () => {
+    let state = createInitialState({ seed: 777, initialBudget: 25000 });
+    // Accept a contract and advance several ticks so v7 fields are populated
+    const firstOffer = state.contracts.availableOffers[0];
+    state = applyAction(state, {
+      type: 'ACCEPT_CONTRACT',
+      offerId: firstOffer.offerId,
+    });
+    for (let i = 0; i < 12; i++) {
+      state = stepTick(state);
+    }
+
+    // 1. Exact v7 round-trip
+    expect(state.saveVersion).toBe(7);
+    const rt = deserializeGameState(serializeGameState(state));
+    expect(rt).toEqual(state);
+    expect(rt.contracts.activeContracts.length).toBeGreaterThanOrEqual(2);
+    expect(rt.telemetryHistory.length).toBeGreaterThanOrEqual(3);
+
+    // 2. Simulate a v6 save frozen in legacy status: 'era_2_unlocked' without Phase 1 fields
+    const legacyV6 = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+    legacyV6.saveVersion = 6;
+    legacyV6.status = 'era_2_unlocked';
+    legacyV6.currentEra = 2;
+    delete legacyV6.contracts;
+    delete legacyV6.telemetryHistory;
+    delete legacyV6.eraProgress;
+    const legacyRoom = legacyV6.room as Record<string, unknown>;
+    delete legacyRoom.roomTier;
+    const legacyTraffic = legacyV6.traffic as Record<string, unknown>;
+    delete legacyTraffic.contractDemandRps;
+    const legacyEconomy = legacyV6.economy as Record<string, unknown>;
+    delete legacyEconomy.lastTickContractRevenue;
+    delete legacyEconomy.lastTickContractBonuses;
+    delete legacyEconomy.lastTickContractPenalties;
+
+    const migrated = deserializeGameState(legacyV6);
+    assertAllFinite(migrated);
+    expect(migrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
+    expect(migrated.status).toBe('running');
+    expect(migrated.currentEra).toBe(2);
+    expect(migrated.room.roomTier).toBe(2);
+    expect(migrated.contracts.activeContracts).toHaveLength(1);
+    expect(migrated.contracts.activeContracts[0].templateId).toBe(
+      'ctr_starter_smb',
+    );
+    expect(migrated.contracts.availableOffers.length).toBeGreaterThan(0);
+    expect(Array.isArray(migrated.telemetryHistory)).toBe(true);
+    expect(migrated.eraProgress.currentEra).toBe(2);
+    expect(migrated.eraProgress.targetEra).toBe(3);
+
+    // Revived Era 2 save must advance ticks cleanly without freezing
+    const stepped = stepTick(migrated);
+    assertAllFinite(stepped);
+    expect(stepped.tick).toBe(migrated.tick + 1);
+    expect(stepped.status).toBe('running');
+  });
 });

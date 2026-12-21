@@ -6,11 +6,7 @@ import {
   POWER_CONFIG,
   RACK_CABINETS_BY_ID,
 } from '../data/index.ts';
-import type {
-  ElectricityTariffPeriod,
-  GridTierDefinition,
-  GridTierId,
-} from '../data/index.ts';
+import type { GridTierDefinition, GridTierId } from '../data/index.ts';
 import {
   appendLog,
   computeInstalledMaxWatts,
@@ -28,14 +24,6 @@ import type {
   RoomState,
 } from './types.ts';
 import { deriveTariffPeriodFromMultiplier } from './worldEvents.ts';
-
-export interface TariffSnapshot {
-  readonly period: ElectricityTariffPeriod;
-  readonly label: string;
-  readonly multiplier: number;
-  readonly ticksRemainingInPhase: number;
-  readonly cycleTick: number;
-}
 
 export interface PowerStepResult {
   readonly room: RoomState;
@@ -68,39 +56,6 @@ export function computeThermalPue(temperatureC: number): number {
   return (
     POWER_CONFIG.pueMin + (POWER_CONFIG.pueMax - POWER_CONFIG.pueMin) * ratio
   );
-}
-
-/**
- * @deprecated Kept solely as a UI compatibility shim for PowerPanelSheet until UI migrates to activeWorldEvent.
- * The simulation engine uses activeWorldEvent.electricityMultiplier instead of fixed cyclic tariffs.
- */
-export function getElectricityTariffForTick(tick: number): TariffSnapshot {
-  const cycleLength = Math.max(1, POWER_CONFIG.tariffCycleTicks);
-  const normalizedTick = ((Math.floor(tick) % cycleLength) + cycleLength) % cycleLength;
-
-  let cursor = 0;
-  for (const phase of POWER_CONFIG.tariffSchedule) {
-    const phaseEnd = cursor + phase.durationTicks;
-    if (normalizedTick < phaseEnd) {
-      return {
-        period: phase.period,
-        label: phase.label,
-        multiplier: phase.multiplier,
-        ticksRemainingInPhase: phaseEnd - normalizedTick,
-        cycleTick: normalizedTick,
-      };
-    }
-    cursor = phaseEnd;
-  }
-
-  const fallback = POWER_CONFIG.tariffSchedule[0];
-  return {
-    period: fallback.period,
-    label: fallback.label,
-    multiplier: fallback.multiplier,
-    ticksRemainingInPhase: fallback.durationTicks,
-    cycleTick: 0,
-  };
 }
 
 /**

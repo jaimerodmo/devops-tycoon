@@ -580,7 +580,15 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
       6,
     );
 
-    // Power back on
+    // Immediate power back on is blocked by the 2-tick server power toggle cooldown
+    const rapidToggle = applyAction(state, {
+      type: 'TOGGLE_HARDWARE_POWER',
+      instanceId: server.id,
+    });
+    expect(rapidToggle.lastActionResult?.accepted).toBe(false);
+
+    // Advance past 2-tick power toggle cooldown and power back on
+    state = stepTick(stepTick(state, QUIET_RNG), QUIET_RNG);
     state = applyAction(state, {
       type: 'TOGGLE_HARDWARE_POWER',
       instanceId: server.id,
