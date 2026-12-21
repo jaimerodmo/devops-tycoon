@@ -3747,19 +3747,21 @@ export class ServerRoomScene {
         }
       }
 
-      // Overclocked server LED glow (bright amber in Tier 1, pulsing red/magenta in Tier 2)
+      // Overclocked server LEDs (per-server: bright amber glow in Tier 1, pulsing red/magenta in Tier 2)
       if (m.ocPulseLeds && m.isOperational && !isBreakerTripped) {
-        const isTier2 = m.overclockTier === 2;
-        const ocRate = isTier2 ? 10.5 : 5.2;
         for (let l = 0; l < m.ocPulseLeds.length; l++) {
-          const wave = 0.5 + 0.5 * Math.sin(this.animClock * ocRate + l * 1.1 + idx);
-          m.ocPulseLeds[l].alpha = isTier2
-            ? 0.35 + 0.65 * wave
-            : 0.65 + 0.35 * wave;
+          const entry = m.ocPulseLeds[l];
+          const isTier2 = entry.tier === 2;
+          const ocRate = isTier2 ? 11.0 : 4.5;
+          const wave =
+            0.5 + 0.5 * Math.sin(this.animClock * ocRate + entry.phaseOffset + idx);
+          entry.graphic.alpha = isTier2
+            ? 0.22 + 0.78 * wave
+            : 0.78 + 0.22 * wave;
         }
       }
 
-      // Subtle warm air wisps rising from overclocked server grilles (pooled FX, zero allocations)
+      // Subtle warm air particles rising from Tier 2 (+40%) server ventilation grilles (pooled FX, zero allocations)
       if (
         m.ocHeatOrigins &&
         m.isOperational &&
@@ -3768,24 +3770,22 @@ export class ServerRoomScene {
       ) {
         for (let h = 0; h < m.ocHeatOrigins.length; h++) {
           const origin = m.ocHeatOrigins[h];
-          if (origin.tier === 1 && this.nextPseudoRand() > 0.55) continue;
+          const tintRoll = this.nextPseudoRand();
+          const heatTint =
+            tintRoll < 0.45
+              ? PALETTE.ocHeatWarm
+              : tintRoll < 0.78
+                ? PALETTE.ocTier2
+                : PALETTE.ocTier2Glow;
           this.spawnFxParticle({
             x: origin.x + (this.nextPseudoRand() - 0.5) * 6,
             y: origin.y + (this.nextPseudoRand() - 0.5) * 3,
-            vx: (this.nextPseudoRand() - 0.5) * 14,
-            vy:
-              origin.tier === 2
-                ? -22 - this.nextPseudoRand() * 14
-                : -15 - this.nextPseudoRand() * 10,
-            tint:
-              origin.tier === 2
-                ? this.nextPseudoRand() < 0.45
-                  ? PALETTE.ocTier2Glow
-                  : PALETTE.ocTier2
-                : PALETTE.ocTier1Bright,
-            maxLife: origin.tier === 2 ? 0.68 : 0.56,
-            startScale: origin.tier === 2 ? 0.48 : 0.38,
-            endScale: origin.tier === 2 ? 0.92 : 0.72,
+            vx: (this.nextPseudoRand() - 0.5) * 12,
+            vy: -18 - this.nextPseudoRand() * 12,
+            tint: heatTint,
+            maxLife: 0.65,
+            startScale: 0.36,
+            endScale: 0.85,
           });
         }
       }

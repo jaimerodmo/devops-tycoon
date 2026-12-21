@@ -78,6 +78,7 @@ export const PALETTE = {
   ledAmber: 0xf59e0b,
   ledRed: 0xef4444,
   ledOff: 0x64748b,
+  ledExtinguished: 0x0f172a,
 
   // Character colors (flat 2-tone Jetpack Joyride cartoon shading)
   skin: 0xfdba74,
@@ -121,14 +122,17 @@ export const PALETTE = {
   parcelTape: 0xfef3c7,
 
   // Server Power-Off & Overclock visual accents
-  serverOffFace: 0x1a2332,
-  towerOffTop: 0x475569,
-  towerOffBody: 0x283548,
-  towerOffBezel: 0x1a2332,
+  serverOffFace: 0x131c2b,
+  serverOffShade: 0x020617,
+  towerOffTop: 0x334155,
+  towerOffBody: 0x1e293b,
+  towerOffBezel: 0x0f172a,
   ocTier1: 0xf59e0b,
   ocTier1Bright: 0xfbbf24,
+  ocTier1Glow: 0xfde047,
   ocTier2: 0xf43f5e,
   ocTier2Glow: 0xe879f9,
+  ocHeatWarm: 0xfb923c,
 } as const;
 
 export const STROKE_CHUNKY = 2.5;
@@ -155,9 +159,16 @@ export function getLedColors(
   hasIncident: boolean,
   effectiveOcTier: 0 | 1 | 2 = 0,
 ): readonly [number, number, number, number] {
+  if (!unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL') {
+    return [
+      PALETTE.ledExtinguished,
+      PALETTE.ledExtinguished,
+      PALETTE.ledExtinguished,
+      PALETTE.ledExtinguished,
+    ];
+  }
+
   if (
-    !unit.isPoweredOn ||
-    unit.status === 'OFFLINE_MANUAL' ||
     unit.status === 'AWAITING_INSTALL' ||
     unit.status === 'INSTALLING' ||
     unit.status === 'POWER_OUTAGE'
