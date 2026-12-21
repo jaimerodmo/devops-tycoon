@@ -36,10 +36,15 @@ export interface IsoHitBox {
   readonly h: number;
 }
 
+export interface OcPulseLed {
+  readonly graphic: Graphics;
+  readonly tier: 1 | 2;
+  readonly phaseOffset: number;
+}
+
 export interface OcHeatOrigin {
   readonly x: number;
   readonly y: number;
-  readonly tier: 1 | 2;
 }
 
 export interface IsoMachineHandle {
@@ -73,7 +78,7 @@ export interface IsoMachineHandle {
   readonly hasIncident: boolean;
   readonly incidentKind: IncidentVisualKind | null;
   readonly overclockTier?: OverclockTier;
-  readonly ocPulseLeds?: readonly Graphics[];
+  readonly ocPulseLeds?: readonly OcPulseLed[];
   readonly ocHeatOrigins?: readonly OcHeatOrigin[];
   readonly selectionHalo?: Graphics;
   readonly fanRotor?: Container;
@@ -1206,29 +1211,28 @@ export function buildIsoTowerSprite(params: {
     .fill({ color: PALETTE.rackInner })
     .stroke({ color: PALETTE.outline, width: 1.5 });
 
-  // Disk fill bar on right face
+  // Disk fill bar on right face (extinguished when powered off)
   const diskPct = Math.max(0.1, Math.min(1, unit.diskUsedRatio));
-  const diskColor = poweredOff
-    ? PALETTE.ledOff
-    : unit.diskUsedRatio >= 0.85
-      ? PALETTE.danger
-      : PALETTE.compute;
+  const diskColor =
+    unit.diskUsedRatio >= 0.85 ? PALETTE.danger : PALETTE.compute;
   body
     .poly([4, -height + 24, 20, -height + 16, 20, -height + 20, 4, -height + 28])
     .fill({ color: PALETTE.rackInner })
     .stroke({ color: PALETTE.outline, width: 1.3 });
-  body
-    .poly([
-      5,
-      -height + 25,
-      5 + 14 * diskPct,
-      -height + 25 - 7 * diskPct,
-      5 + 14 * diskPct,
-      -height + 27 - 7 * diskPct,
-      5,
-      -height + 27,
-    ])
-    .fill({ color: diskColor, alpha: poweredOff ? 0.35 : 1 });
+  if (!poweredOff) {
+    body
+      .poly([
+        5,
+        -height + 25,
+        5 + 14 * diskPct,
+        -height + 25 - 7 * diskPct,
+        5 + 14 * diskPct,
+        -height + 27 - 7 * diskPct,
+        5,
+        -height + 27,
+      ])
+      .fill({ color: diskColor });
+  }
 
   // Intake fan housing circle on front-left face
   const fanCx = -12;
@@ -1238,7 +1242,28 @@ export function buildIsoTowerSprite(params: {
     .fill({ color: PALETTE.rackInner })
     .stroke({ color: PALETTE.outline, width: 2 });
 
-  visualRoot.addChild(body);
+  // Darker shading veil across powered-off chassis so off machines stand out immediately
+  if (poweredOff) {
+    const shadeOverlay = new Graphics();
+    drawIsoBox({
+      g: shadeOverlay,
+      cx: 0,
+      cy: 0,
+      halfW,
+      halfH,
+      height,
+      topColor: PALETTE.serverOffShade,
+      leftColor: PALETTE.serverOffShade,
+      rightColor: PALETTE.serverOffShade,
+      outlineColor: PALETTE.outline,
+      strokeWidth: 0,
+    });
+    shadeOverlay.alpha = 0.28;
+    visualRoot.addChild(body);
+    visualRoot.addChild(shadeOverlay);
+  } else {
+    visualRoot.addChild(body);
+  }
 
   // Rotating fan blades on left face
   const fanRotor = new Container();
@@ -1254,7 +1279,7 @@ export function buildIsoTowerSprite(params: {
       .poly([0, 0, dx + px, dy + py, dx - px * 0.4, dy - py * 0.4])
       .fill({
         color: !running
-          ? 0x475569
+          ? 0x334155
           : effectiveOcTier === 2
             ? PALETTE.ocTier2
             : effectiveOcTier === 1
@@ -1262,52 +1287,52 @@ export function buildIsoTowerSprite(params: {
               : PALETTE.computeBright,
       });
   }
-  blades.circle(0, 0, 2.5).fill({ color: poweredOff ? 0x64748b : 0xe2e8f0 });
+  blades.circle(0, 0, 2.5).fill({ color: poweredOff ? 0x334155 : 0xe2e8f0 });
   fanRotor.addChild(blades);
   visualRoot.addChild(fanRotor);
 
-  // 4 status LEDs on right face (with OC outer glow halo when overclockTier > 0)
+  // 4 status LEDs on right face (extinguished when off, bright amber T1, pulsing red/magenta T2)
   const leds = getLedColors(unit, hasIncident, effectiveOcTier);
   const blinkLeds: Graphics[] = [];
-  const ocPulseLeds: Graphics[] = [];
+  const ocPulseLeds: OcPulseLed[] = [];
   const ocGlowColor =
-    effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
+    effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Glow;
   for (let i = 0; i < leds.length; i++) {
     const lx = 5 + i * 4.5;
     const ly = -8 - i * 2.2;
     if (running && effectiveOcTier > 0) {
       const glow = new Graphics();
-      glow.circle(lx, ly, effectiveOcTier === 2 ? 4.6 : 4.0).fill({
+      glow.circle(lx, ly, effectiveOcTier === 2 ? 5.0 : 4.4).fill({
         color: i % 2 === 0 ? ocGlowColor : leds[i],
-        alpha: effectiveOcTier === 2 ? 0.6 : 0.45,
+        alpha: effectiveOcTier === 2 ? 0.68 : 0.56,
       });
       visualRoot.addChild(glow);
-      ocPulseLeds.push(glow);
+      ocPulseLeds.push({
+        graphic: glow,
+        tier: effectiveOcTier === 2 ? 2 : 1,
+        phaseOffset: i * 1.15,
+      });
     }
     const led = new Graphics();
     led
       .circle(lx, ly, 2.3)
       .fill({ color: leds[i] })
       .stroke({ color: PALETTE.outline, width: 1 });
-    led.alpha = poweredOff ? 0.35 : 1;
+    led.alpha = poweredOff ? 0.65 : 1;
     visualRoot.addChild(led);
     if (running) {
-      blinkLeds.push(led);
       if (effectiveOcTier === 2) {
-        ocPulseLeds.push(led);
+        ocPulseLeds.push({ graphic: led, tier: 2, phaseOffset: i * 1.15 });
+      } else if (effectiveOcTier === 0) {
+        blinkLeds.push(led);
       }
     }
   }
 
+  // Tier 2 (+40%) emits subtle warm air particles from the Tower's ventilation fan grille
   const ocHeatOrigins: OcHeatOrigin[] =
-    running && effectiveOcTier > 0
-      ? [
-          {
-            x: pos.x + 10,
-            y: pos.y - height + 18,
-            tier: effectiveOcTier === 2 ? 2 : 1,
-          },
-        ]
+    running && effectiveOcTier === 2
+      ? [{ x: pos.x + fanCx, y: pos.y + fanCy - 4 }]
       : [];
 
   const pill = createPillBadge({
@@ -1483,10 +1508,30 @@ export function buildIsoRackServerSprite(params: {
     body
       .moveTo(5, vy + halfH - 3)
       .lineTo(halfW - 5, vy + 2)
-      .stroke({ color: 0x475569, width: 2 });
+      .stroke({ color: poweredOff ? 0x1e293b : 0x475569, width: 2 });
   }
 
   visualRoot.addChild(body);
+
+  // Darker shading veil across powered-off chassis so off machines stand out immediately
+  if (poweredOff) {
+    const shadeOverlay = new Graphics();
+    drawIsoBox({
+      g: shadeOverlay,
+      cx: 0,
+      cy: 0,
+      halfW,
+      halfH,
+      height,
+      topColor: PALETTE.serverOffShade,
+      leftColor: PALETTE.serverOffShade,
+      rightColor: PALETTE.serverOffShade,
+      outlineColor: PALETTE.outline,
+      strokeWidth: 0,
+    });
+    shadeOverlay.alpha = 0.3;
+    visualRoot.addChild(shadeOverlay);
+  }
 
   // Glowing animated CPU load bar along front-left bottom bezel
   const pulseBar = new Graphics();
@@ -1509,35 +1554,40 @@ export function buildIsoRackServerSprite(params: {
   pulseBar.visible = running;
   visualRoot.addChild(pulseBar);
 
-  // Animated LED matrix
+  // Animated LED matrix (extinguished when off, bright amber T1, pulsing red/magenta T2)
   const leds = getLedColors(unit, hasIncident, effectiveOcTier);
   const blinkLeds: Graphics[] = [];
-  const ocPulseLeds: Graphics[] = [];
+  const ocPulseLeds: OcPulseLed[] = [];
   const ocGlowColor =
-    effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
+    effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Glow;
   for (let i = 0; i < leds.length; i++) {
     const lx = -halfW + 8 + i * 5.2;
     const ly = -height + 12 + i * 2.6;
     if (running && effectiveOcTier > 0) {
       const glow = new Graphics();
-      glow.circle(lx, ly, effectiveOcTier === 2 ? 4.8 : 4.1).fill({
+      glow.circle(lx, ly, effectiveOcTier === 2 ? 5.2 : 4.5).fill({
         color: i % 2 === 0 ? ocGlowColor : leds[i],
-        alpha: effectiveOcTier === 2 ? 0.6 : 0.45,
+        alpha: effectiveOcTier === 2 ? 0.68 : 0.56,
       });
       visualRoot.addChild(glow);
-      ocPulseLeds.push(glow);
+      ocPulseLeds.push({
+        graphic: glow,
+        tier: effectiveOcTier === 2 ? 2 : 1,
+        phaseOffset: i * 1.15,
+      });
     }
     const led = new Graphics();
     led
       .circle(lx, ly, 2.4)
       .fill({ color: leds[i] })
       .stroke({ color: PALETTE.outline, width: 1 });
-    led.alpha = poweredOff ? 0.35 : 1;
+    led.alpha = poweredOff ? 0.65 : 1;
     visualRoot.addChild(led);
     if (running) {
-      blinkLeds.push(led);
       if (effectiveOcTier === 2) {
-        ocPulseLeds.push(led);
+        ocPulseLeds.push({ graphic: led, tier: 2, phaseOffset: i * 1.15 });
+      } else if (effectiveOcTier === 0) {
+        blinkLeds.push(led);
       }
     }
   }
@@ -1546,35 +1596,55 @@ export function buildIsoRackServerSprite(params: {
     for (let i = 0; i < 4; i++) {
       const lx = -halfW + 8 + i * 5.4;
       const ly = -24 + i * 2.7;
+      const raidColor = poweredOff
+        ? PALETTE.ledExtinguished
+        : !running
+          ? PALETTE.ledOff
+          : effectiveOcTier === 2
+            ? i % 2 === 0
+              ? PALETTE.ocTier2
+              : PALETTE.ocTier2Glow
+            : effectiveOcTier === 1
+              ? PALETTE.ocTier1Bright
+              : PALETTE.networkBright;
+      if (running && effectiveOcTier > 0) {
+        const raidGlow = new Graphics();
+        raidGlow.circle(lx, ly, effectiveOcTier === 2 ? 4.2 : 3.6).fill({
+          color: effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Glow,
+          alpha: effectiveOcTier === 2 ? 0.55 : 0.45,
+        });
+        visualRoot.addChild(raidGlow);
+        ocPulseLeds.push({
+          graphic: raidGlow,
+          tier: effectiveOcTier === 2 ? 2 : 1,
+          phaseOffset: (i + 2) * 1.15,
+        });
+      }
       const raidLed = new Graphics();
       raidLed
         .circle(lx, ly, 2.3)
-        .fill({
-          color: !running
-            ? PALETTE.ledOff
-            : effectiveOcTier === 2
-              ? PALETTE.ocTier2
-              : effectiveOcTier === 1
-                ? PALETTE.ocTier1Bright
-                : PALETTE.networkBright,
-        });
-      raidLed.alpha = poweredOff ? 0.35 : 1;
+        .fill({ color: raidColor })
+        .stroke({ color: PALETTE.outline, width: 0.8 });
+      raidLed.alpha = poweredOff ? 0.65 : 1;
       visualRoot.addChild(raidLed);
       if (running) {
-        blinkLeds.push(raidLed);
+        if (effectiveOcTier === 2) {
+          ocPulseLeds.push({
+            graphic: raidLed,
+            tier: 2,
+            phaseOffset: (i + 2) * 1.15,
+          });
+        } else if (effectiveOcTier === 0) {
+          blinkLeds.push(raidLed);
+        }
       }
     }
   }
 
+  // Tier 2 (+40%) emits subtle warm air particles from the right-face ventilation louvers
   const ocHeatOrigins: OcHeatOrigin[] =
-    running && effectiveOcTier > 0
-      ? [
-          {
-            x: pos.x + 14,
-            y: pos.y - height + 26,
-            tier: effectiveOcTier === 2 ? 2 : 1,
-          },
-        ]
+    running && effectiveOcTier === 2
+      ? [{ x: pos.x + 14, y: pos.y - height + 26 }]
       : [];
 
   const pill = createPillBadge({
@@ -2836,7 +2906,7 @@ export function buildIsoRackCabinet5uSprite(params: {
   visualRoot.addChild(body);
 
   const blinkLeds: Graphics[] = [];
-  const ocPulseLeds: Graphics[] = [];
+  const ocPulseLeds: OcPulseLed[] = [];
   const ocHeatOrigins: OcHeatOrigin[] = [];
   let maxOcTier: OverclockTier = 0;
   const serversLayer = new Graphics();
@@ -3065,6 +3135,8 @@ export function buildIsoRackCabinet5uSprite(params: {
       // 2U High-Density Enterprise Server: clean slate/metallic chassis matching 1U style,
       // top horizontal LED load bar, 2x3 hot-swap drive bays on left, cyan-lit industrial vent grille on right
       const running = unit ? isUnitRunning(unit) : false;
+      const poweredOff2u =
+        unit != null && (!unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL');
       const effectiveOcTier: OverclockTier =
         unit && running ? getEffectiveOverclockTier(unit, rackEcoActive) : 0;
       const unitHasIncident =
@@ -3084,13 +3156,13 @@ export function buildIsoRackCabinet5uSprite(params: {
       const loadBarColor = unitHasIncident
         ? PALETTE.danger
         : !running
-          ? PALETTE.ledOff
+          ? PALETTE.ledExtinguished
           : effectiveOcTier === 2
             ? PALETTE.ocTier2
             : effectiveOcTier === 1 || (unit?.cpuLoadRatio ?? 0) >= 0.88
               ? PALETTE.ocTier1Bright
               : PALETTE.computeBright;
-      if (running || unitHasIncident) {
+      if (!poweredOff2u && (running || unitHasIncident)) {
         const barEndU = 0.08 + 0.84 * (unitHasIncident ? 1 : cpuLoad);
         drawIsoQuad(serversLayer, 0.08, 0.09, barEndU, 0.14).fill({
           color: loadBarColor,
@@ -3102,7 +3174,7 @@ export function buildIsoRackCabinet5uSprite(params: {
       drawIsoLine(serversLayer, 0.05, 0.2, 0.95, 0.2).stroke({
         color: 0x64748b,
         width: 0.8,
-        alpha: 0.58,
+        alpha: poweredOff2u ? 0.25 : 0.58,
       });
 
       // 2. Double row of hot-swap drive bays (2 rows x 3 columns) on left side
@@ -3125,7 +3197,11 @@ export function buildIsoRackCabinet5uSprite(params: {
           // Recessed hot-swap caddy slot
           drawIsoQuad(serversLayer, u0, v0, u1, v1)
             .fill({ color: PALETTE.rackInner, alpha: 0.92 })
-            .stroke({ color: 0x64748b, width: 0.75, alpha: 0.9 });
+            .stroke({
+              color: 0x64748b,
+              width: 0.75,
+              alpha: poweredOff2u ? 0.45 : 0.9,
+            });
 
           // Subtle drive tray latch line
           drawIsoLine(
@@ -3134,28 +3210,42 @@ export function buildIsoRackCabinet5uSprite(params: {
             v0 + 0.19,
             u1 - 0.025,
             v0 + 0.19,
-          ).stroke({ color: 0x475569, width: 0.8, alpha: 0.85 });
+          ).stroke({ color: 0x475569, width: 0.8, alpha: poweredOff2u ? 0.4 : 0.85 });
 
-          // Tiny drive activity LED (off when powered off, amber/red-magenta on OC)
+          // Tiny drive activity LED (extinguished when off, amber T1, pulsing red/magenta T2)
           const [ledX, ledY] = isoPt(u1 - 0.038, v0 + 0.075);
-          const driveLedColor = !running
-            ? PALETTE.ledOff
-            : effectiveOcTier === 2
-              ? PALETTE.ocTier2
-              : effectiveOcTier === 1
-                ? PALETTE.ocTier1Bright
-                : (r + c) % 2 === 0
-                  ? PALETTE.networkBright
-                  : PALETTE.ledGreen;
-          if (running && (r + c) % 3 === 1) {
+          const driveLedColor = poweredOff2u
+            ? PALETTE.ledExtinguished
+            : !running
+              ? PALETTE.ledOff
+              : effectiveOcTier === 2
+                ? (r + c) % 2 === 0
+                  ? PALETTE.ocTier2
+                  : PALETTE.ocTier2Glow
+                : effectiveOcTier === 1
+                  ? PALETTE.ocTier1Bright
+                  : (r + c) % 2 === 0
+                    ? PALETTE.networkBright
+                    : PALETTE.ledGreen;
+          if (running && effectiveOcTier === 2) {
+            const dLed = new Graphics();
+            dLed.circle(ledX, ledY, 1.05).fill({ color: driveLedColor });
+            visualRoot.addChild(dLed);
+            ocPulseLeds.push({
+              graphic: dLed,
+              tier: 2,
+              phaseOffset: (r * cols + c) * 0.9 + startBay,
+            });
+          } else if (running && effectiveOcTier === 0 && (r + c) % 3 === 1) {
             const dLed = new Graphics();
             dLed.circle(ledX, ledY, 0.9).fill({ color: driveLedColor });
             visualRoot.addChild(dLed);
             blinkLeds.push(dLed);
           } else {
-            serversLayer
-              .circle(ledX, ledY, 0.9)
-              .fill({ color: driveLedColor, alpha: running ? 0.95 : 0.3 });
+            serversLayer.circle(ledX, ledY, 0.9).fill({
+              color: driveLedColor,
+              alpha: poweredOff2u ? 0.65 : running ? 0.95 : 0.3,
+            });
           }
         }
       }
@@ -3163,29 +3253,35 @@ export function buildIsoRackCabinet5uSprite(params: {
       // 3. Industrial ventilation grille with internal glow on right side
       drawIsoQuad(serversLayer, 0.6, 0.25, 0.93, 0.69)
         .fill({ color: PALETTE.rackInner, alpha: 0.95 })
-        .stroke({ color: 0x475569, width: 0.85, alpha: 0.92 });
+        .stroke({
+          color: 0x475569,
+          width: 0.85,
+          alpha: poweredOff2u ? 0.45 : 0.92,
+        });
 
-      // Internal glow behind vent louvers (warm amber/magenta on OC, off when powered down)
-      const ventGlowColor = unitHasIncident
-        ? PALETTE.danger
-        : effectiveOcTier === 2
-          ? PALETTE.ocTier2
-          : effectiveOcTier === 1
-            ? PALETTE.ocTier1
-            : PALETTE.compute;
-      const ventGlowAlpha = !running
-        ? unitHasIncident
-          ? 0.2
-          : 0.02
-        : effectiveOcTier === 2
-          ? 0.45
-          : effectiveOcTier === 1
-            ? 0.38
-            : 0.28;
-      drawIsoQuad(serversLayer, 0.63, 0.29, 0.9, 0.65).fill({
-        color: ventGlowColor,
-        alpha: ventGlowAlpha,
-      });
+      // Internal glow behind vent louvers (warm amber/magenta on OC, extinguished when powered off)
+      if (!poweredOff2u) {
+        const ventGlowColor = unitHasIncident
+          ? PALETTE.danger
+          : effectiveOcTier === 2
+            ? PALETTE.ocTier2
+            : effectiveOcTier === 1
+              ? PALETTE.ocTier1
+              : PALETTE.compute;
+        const ventGlowAlpha = !running
+          ? unitHasIncident
+            ? 0.2
+            : 0.02
+          : effectiveOcTier === 2
+            ? 0.48
+            : effectiveOcTier === 1
+              ? 0.38
+              : 0.28;
+        drawIsoQuad(serversLayer, 0.63, 0.29, 0.9, 0.65).fill({
+          color: ventGlowColor,
+          alpha: ventGlowAlpha,
+        });
+      }
 
       // 4 crisp isometric louver slats across the grille
       for (let slat = 0; slat < 4; slat++) {
@@ -3197,13 +3293,20 @@ export function buildIsoRackCabinet5uSprite(params: {
         });
       }
 
-      if (running && effectiveOcTier > 0) {
+      // Tier 2 (+40%) emits subtle warm air particles from the 2U ventilation grille
+      if (running && effectiveOcTier === 2) {
         const [vx, vy] = isoPt(0.76, 0.46);
         ocHeatOrigins.push({
           x: pos.x + vx,
           y: pos.y + vy,
-          tier: effectiveOcTier === 2 ? 2 : 1,
         });
+      }
+
+      // Darker shading veil over powered-off 2U bay face for immediate visual distinction
+      if (poweredOff2u) {
+        serversLayer
+          .poly([xL, yTopL, xR, yTopL + dy, xR, yBotL + dy, xL, yBotL])
+          .fill({ color: PALETTE.serverOffShade, alpha: 0.38 });
       }
 
       // 4. Compact status LEDs neatly aligned below the ventilation grille
@@ -3211,32 +3314,41 @@ export function buildIsoRackCabinet5uSprite(params: {
         const leds = getLedColors(unit, unitHasIncident, effectiveOcTier);
         const ledColors = [leds[0], leds[1], leds[2]];
         const ocGlowColor =
-          effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
+          effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Glow;
         for (let l = 0; l < ledColors.length; l++) {
           const [lx, ly] = isoPt(0.65 + l * 0.12, 0.82);
           if (running && effectiveOcTier > 0) {
             const glow = new Graphics();
             glow
-              .circle(lx, ly, effectiveOcTier === 2 ? 3.2 : 2.7)
+              .circle(lx, ly, effectiveOcTier === 2 ? 3.5 : 3.0)
               .fill({
                 color: l % 2 === 0 ? ocGlowColor : ledColors[l],
-                alpha: effectiveOcTier === 2 ? 0.65 : 0.48,
+                alpha: effectiveOcTier === 2 ? 0.7 : 0.58,
               });
             visualRoot.addChild(glow);
-            ocPulseLeds.push(glow);
+            ocPulseLeds.push({
+              graphic: glow,
+              tier: effectiveOcTier === 2 ? 2 : 1,
+              phaseOffset: l * 1.15 + startBay * 0.8,
+            });
           }
           const led = new Graphics();
           led
             .circle(lx, ly, 1.4)
             .fill({ color: ledColors[l] })
             .stroke({ color: PALETTE.outline, width: 0.75 });
-          led.alpha = running ? 1 : 0.35;
+          led.alpha = poweredOff2u ? 0.65 : running ? 1 : 0.35;
           visualRoot.addChild(led);
-          if (l > 0 && running) {
-            blinkLeds.push(led);
-          }
-          if (running && effectiveOcTier === 2) {
-            ocPulseLeds.push(led);
+          if (running) {
+            if (effectiveOcTier === 2) {
+              ocPulseLeds.push({
+                graphic: led,
+                tier: 2,
+                phaseOffset: l * 1.15 + startBay * 0.8,
+              });
+            } else if (effectiveOcTier === 0 && l > 0) {
+              blinkLeds.push(led);
+            }
           }
         }
       }
@@ -3253,7 +3365,7 @@ export function buildIsoRackCabinet5uSprite(params: {
       .stroke({
         color: accentColor,
         width: 1.9,
-        alpha: isPending ? 0.72 : poweredOff1u ? 0.35 : 0.96,
+        alpha: isPending ? 0.72 : poweredOff1u ? 0.22 : 0.96,
       });
 
     if (styleKind === 'srv1u') {
@@ -3263,6 +3375,13 @@ export function buildIsoRackCabinet5uSprite(params: {
         .moveTo(xL + 3, midY + 0.8)
         .lineTo(xL + faceW * 0.52, midY + dy * 0.52 + 0.8)
         .stroke({ color: 0x0f172a, width: 1.9, alpha: 0.82 });
+
+      // Darker shading veil over powered-off 1U bay face for immediate visual distinction
+      if (poweredOff1u) {
+        serversLayer
+          .poly([xL, yTopL, xR, yTopL + dy, xR, yBotL + dy, xL, yBotL])
+          .fill({ color: PALETTE.serverOffShade, alpha: 0.38 });
+      }
     }
 
     // Status LEDs on the right half of each mounted 1U compute server's bezel
@@ -3280,15 +3399,15 @@ export function buildIsoRackCabinet5uSprite(params: {
       const leds = getLedColors(unit, unitHasIncident, effectiveOcTier);
       const ledColors = [leds[0], leds[1], leds[2]];
       const ocGlowColor =
-        effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Bright;
+        effectiveOcTier === 2 ? PALETTE.ocTier2Glow : PALETTE.ocTier1Glow;
 
-      if (running && effectiveOcTier > 0) {
+      // Tier 2 (+40%) emits subtle warm air particles from the 1U ventilation slit
+      if (running && effectiveOcTier === 2) {
         const ventX = xL + faceW * 0.3;
         const ventY = (yTopL + yBotL) * 0.5 + dy * 0.3;
         ocHeatOrigins.push({
           x: pos.x + ventX,
           y: pos.y + ventY,
-          tier: effectiveOcTier === 2 ? 2 : 1,
         });
       }
 
@@ -3299,26 +3418,35 @@ export function buildIsoRackCabinet5uSprite(params: {
         if (running && effectiveOcTier > 0) {
           const glow = new Graphics();
           glow
-            .circle(lx, ly, effectiveOcTier === 2 ? 3.5 : 3.0)
+            .circle(lx, ly, effectiveOcTier === 2 ? 3.8 : 3.2)
             .fill({
               color: l % 2 === 0 ? ocGlowColor : ledColors[l],
-              alpha: effectiveOcTier === 2 ? 0.65 : 0.48,
+              alpha: effectiveOcTier === 2 ? 0.7 : 0.58,
             });
           visualRoot.addChild(glow);
-          ocPulseLeds.push(glow);
+          ocPulseLeds.push({
+            graphic: glow,
+            tier: effectiveOcTier === 2 ? 2 : 1,
+            phaseOffset: l * 1.15 + startBay * 0.8,
+          });
         }
         const led = new Graphics();
         led
           .circle(lx, ly, 1.65)
           .fill({ color: ledColors[l] })
           .stroke({ color: PALETTE.outline, width: 0.85 });
-        led.alpha = running ? 1 : 0.35;
+        led.alpha = poweredOff1u ? 0.65 : running ? 1 : 0.35;
         visualRoot.addChild(led);
-        if (l > 0 && running) {
-          blinkLeds.push(led);
-        }
-        if (running && effectiveOcTier === 2) {
-          ocPulseLeds.push(led);
+        if (running) {
+          if (effectiveOcTier === 2) {
+            ocPulseLeds.push({
+              graphic: led,
+              tier: 2,
+              phaseOffset: l * 1.15 + startBay * 0.8,
+            });
+          } else if (effectiveOcTier === 0 && l > 0) {
+            blinkLeds.push(led);
+          }
         }
       }
     }
@@ -3486,12 +3614,25 @@ export function buildIsoRackCabinet5uSprite(params: {
 
   // Compact RPS pill below cabinet when servers are mounted
   if (computeMounted.length > 0) {
+    const allComputeOff = computeMounted.every(
+      (u) => !u.isPoweredOn || u.status === 'OFFLINE_MANUAL',
+    );
     const rpsPill = createPillBadge({
       text: missingOperationalTor
         ? '0 RPS · SIN ToR'
-        : `${Math.round(totalServedRps)} RPS`,
+        : allComputeOff
+          ? 'OFF · 0W'
+          : `${Math.round(totalServedRps)} RPS`,
       style: missingOperationalTor ? styles.pillDangerMono : styles.pillMono,
-      borderColor: missingOperationalTor ? PALETTE.power : PALETTE.compute,
+      borderColor: missingOperationalTor
+        ? PALETTE.power
+        : allComputeOff
+          ? 0x475569
+          : maxOcTier === 2
+            ? PALETTE.ocTier2
+            : maxOcTier === 1
+              ? PALETTE.ocTier1
+              : PALETTE.compute,
       padX: 5,
       padY: 1.5,
     });
