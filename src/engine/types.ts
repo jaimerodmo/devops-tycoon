@@ -1,5 +1,7 @@
 import type {
   BurnoutStateId,
+  ContractArchetype,
+  ContractTemplateId,
   DiagnosticCommand,
   ElectricityTariffPeriod,
   EraId,
@@ -11,6 +13,7 @@ import type {
   IncidentRootCause,
   OverclockTier,
   RackCabinetId,
+  RoomTier,
   SlaTierId,
   TechId,
   ThermalStateId,
@@ -27,6 +30,8 @@ export type Rng = () => number;
 
 /**
  * High-level lifecycle status of the game simulation.
+ * Note: 'era_2_unlocked' is kept strictly for legacy v0-v6 save compatibility;
+ * Phase 1 transitions Eras continuously while keeping status === 'running'.
  */
 export type GameStatus = 'running' | 'paused' | 'game_over' | 'era_2_unlocked';
 
@@ -166,7 +171,7 @@ export interface ActiveIncident {
 }
 
 /**
- * Kinds of timed manual tasks executed by the single Era 1 engineer.
+ * Kinds of timed manual tasks executed by the single engineer.
  */
 export type EngineerTaskKind =
   | 'install_hardware'
@@ -206,9 +211,10 @@ export interface EngineerState {
 }
 
 /**
- * Physical server room metrics: space, power, temperature, and temporary cooling.
+ * Physical server room metrics: space, tier, power, temperature, and temporary cooling.
  */
 export interface RoomState {
+  readonly roomTier: RoomTier;
   readonly maxRackUnits: number;
   readonly usedRackUnits: number;
   readonly pendingRackUnits: number;
@@ -272,6 +278,7 @@ export interface TrafficMetrics {
  */
 export interface TrafficState {
   readonly baseRps: number;
+  readonly contractDemandRps: number;
   readonly slaTrafficMultiplier: number;
   readonly incomingRps: number;
   readonly perimeterCapacityRps: number;
@@ -291,6 +298,9 @@ export interface TrafficState {
  */
 export interface EconomyState {
   readonly lastTickRevenue: number;
+  readonly lastTickContractRevenue: number;
+  readonly lastTickContractBonuses: number;
+  readonly lastTickContractPenalties: number;
   readonly lastTickMaintenance: number;
   readonly lastTickElectricity: number;
   readonly lastTickVariableElectricity: number;
@@ -339,6 +349,84 @@ export interface ResearchState {
 }
 
 /**
+ * Client contract offer currently displayed on the contract board.
+ */
+export interface ContractOffer {
+  readonly offerId: string;
+  readonly templateId: ContractTemplateId;
+  readonly archetype: ContractArchetype;
+  readonly clientName: string;
+  readonly tagline: string;
+  readonly demandRps: number;
+  readonly surgeMultiplier: number;
+  readonly surgeDurationTicks: number;
+  readonly surgeIntervalTicks: number;
+  readonly targetSla: number;
+  readonly durationTicks: number;
+  readonly payoutPerTick: number;
+  readonly completionBonus: number;
+  readonly breachPenalty: number;
+  readonly reputationSuccess: number;
+  readonly reputationFailure: number;
+  readonly offeredAtTick: number;
+  readonly expiresAtTick: number;
+}
+
+/**
+ * Signed active client contract generating live traffic and SLA-bound payouts.
+ */
+export interface ActiveContract {
+  readonly id: string;
+  readonly templateId: ContractTemplateId;
+  readonly archetype: ContractArchetype;
+  readonly clientName: string;
+  readonly demandRps: number;
+  readonly surgeMultiplier: number;
+  readonly surgeDurationTicks: number;
+  readonly surgeIntervalTicks: number;
+  readonly varianceRatio: number;
+  readonly targetSla: number;
+  readonly payoutPerTick: number;
+  readonly completionBonus: number;
+  readonly breachPenalty: number;
+  readonly reputationSuccess: number;
+  readonly reputationFailure: number;
+  readonly isStarterBaseline: boolean;
+  readonly startedAtTick: number;
+  readonly totalTicks: number;
+  readonly remainingTicks: number;
+  readonly availabilitySum: number;
+  readonly availabilitySamples: number;
+  readonly currentSla: number;
+  readonly isSurgeActive: boolean;
+}
+
+/**
+ * Full client contracts portfolio and board state.
+ */
+export interface ContractsState {
+  readonly availableOffers: readonly ContractOffer[];
+  readonly activeContracts: readonly ActiveContract[];
+  readonly completedCount: number;
+  readonly breachedCount: number;
+  readonly nextOfferRefreshTick: number;
+}
+
+/**
+ * Compact historical telemetry snapshot for SVG sparklines (Dinero, Vatios, Temp, SLA).
+ */
+export interface TelemetrySample {
+  readonly tick: number;
+  readonly money: number;
+  readonly watts: number;
+  readonly contractedWatts: number;
+  readonly tempC: number;
+  readonly sla: number;
+  readonly servedRps: number;
+  readonly netIncome: number;
+}
+
+/**
  * Progress tracking toward Era 2 (Virtualization) unlock milestones.
  */
 export interface Era2ProgressState {
@@ -351,6 +439,24 @@ export interface Era2ProgressState {
   readonly budgetMet: boolean;
   readonly capstonePrereqsMet: boolean;
   readonly capstoneCompleted: boolean;
+}
+
+/**
+ * Generalized multi-Era progression tracking (Era 1 -> 2 -> 3 -> 4).
+ */
+export interface EraProgressState {
+  readonly currentEra: EraId;
+  readonly targetEra: EraId | null;
+  readonly rollingServedRps: number;
+  readonly sustainedRpsTicks: number;
+  readonly sustainedRpsThreshold: number;
+  readonly sustainedTicksRequired: number;
+  readonly sustainedRpsMet: boolean;
+  readonly slaMet: boolean;
+  readonly reputationMet: boolean;
+  readonly budgetMet: boolean;
+  readonly capstoneCompleted: boolean;
+  readonly canAdvance: boolean;
 }
 
 /**
@@ -414,6 +520,7 @@ export interface ActiveWorldEvent {
   readonly illustrationKey: WorldEventIllustrationKey;
   readonly electricityMultiplier: number;
   readonly hardwarePriceMultiplier: number;
+  readonly trafficMultiplier?: number;
   readonly remainingTicks: number;
   readonly totalTicks: number;
 }
@@ -428,6 +535,7 @@ export interface WorldEventHistoryEntry {
   readonly illustrationKey: WorldEventIllustrationKey;
   readonly electricityMultiplier: number;
   readonly hardwarePriceMultiplier: number;
+  readonly trafficMultiplier?: number;
   readonly startedAtTick: number;
   readonly endedAtTick: number;
   readonly totalTicks: number;
@@ -435,12 +543,12 @@ export interface WorldEventHistoryEntry {
 
 /**
  * Current schema version for serialized GameState snapshots.
- * Increment whenever breaking/additive save structure changes require migration defaults.
+ * v7 (Phase 1): adds contracts, roomTier, eraProgress, telemetryHistory, and continuous Era progression.
  */
-export const CURRENT_SAVE_VERSION = 6;
+export const CURRENT_SAVE_VERSION = 7;
 
 /**
- * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon (Era 1).
+ * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.
  */
 export interface GameState {
   readonly saveVersion: number;
@@ -471,7 +579,10 @@ export interface GameState {
   readonly economy: EconomyState;
   readonly sla: SlaState;
   readonly research: ResearchState;
+  readonly contracts: ContractsState;
+  readonly telemetryHistory: readonly TelemetrySample[];
   readonly era2Progress: Era2ProgressState;
+  readonly eraProgress: EraProgressState;
   readonly hasColdAisleContainment: boolean;
   readonly activeWorldEvent: ActiveWorldEvent;
   readonly worldEventHistory: readonly WorldEventHistoryEntry[];
@@ -500,6 +611,12 @@ export interface DerivedModifiers {
   readonly serverCpuOverheadRatio: number;
   readonly autoLogRotateThresholdRatio: number | null;
   readonly autoWatchdogDelayTicks: number | null;
+  readonly oomProbMultiplier: number;
+  readonly oomRpsFloor: number | null;
+  readonly watchdogPreDiagnoseOom: boolean;
+  readonly virtualizationDensityMultiplier: number;
+  readonly incidentMitigationBonus: number;
+  readonly minRoomTier: RoomTier;
   readonly coolingCapacityMultiplier: number;
   readonly coolingPowerDrawMultiplier: number;
   readonly networkCableProbMultiplier: number;
@@ -516,6 +633,7 @@ export interface DerivedModifiers {
  */
 export type GameAction =
   | { readonly type: 'BUY_RACK_CABINET'; readonly cabinetId?: RackCabinetId }
+  | { readonly type: 'SELL_RACK_CABINET'; readonly rackId: string }
   | { readonly type: 'BUY_POWER_ZONE_UPGRADE' }
   | {
       readonly type: 'BUY_HARDWARE';
@@ -578,6 +696,10 @@ export type GameAction =
   | { readonly type: 'TAKE_MICRO_BREAK' }
   | { readonly type: 'START_RESEARCH'; readonly techId: TechId }
   | { readonly type: 'ENABLE_RATE_LIMIT' }
+  | { readonly type: 'ACCEPT_CONTRACT'; readonly offerId: string }
+  | { readonly type: 'DECLINE_CONTRACT'; readonly offerId: string }
+  | { readonly type: 'TERMINATE_CONTRACT'; readonly contractId: string }
+  | { readonly type: 'ADVANCE_ERA' }
   | { readonly type: 'SET_SPEED'; readonly speed: SimulationSpeed }
   | { readonly type: 'PAUSE' }
   | { readonly type: 'RESUME' };

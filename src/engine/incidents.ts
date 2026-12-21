@@ -279,48 +279,46 @@ export function evaluateIncidentsStep(params: {
               isHardwareOperational(u.status) &&
               !hasRootCauseOnTarget('OVERHEAT', u.id),
           ) ?? null;
-        if (targetServer === null && hasAnyOverheat) {
-          // Skip if no eligible compute server without OVERHEAT
-        }
-        const isPowerOff =
-          targetServer !== null &&
-          room.temperatureC >= INCIDENT_CONFIG.overheatPowerOffTempC;
-        const symptomText = isPowerOff
-          ? 'Host inaccesible (0 RPS)'
-          : def.symptomText;
+        if (targetServer !== null) {
+          const isPowerOff =
+            room.temperatureC >= INCIDENT_CONFIG.overheatPowerOffTempC;
+          const symptomText = isPowerOff
+            ? 'Host inaccesible (0 RPS)'
+            : def.symptomText;
 
-        activeIncidents.push({
-          id: `inc_${nextEntitySeq++}`,
-          incidentId: 'inc_overheating',
-          targetHardwareId: targetServer?.id ?? null,
-          startedAtTick: tick,
-          remainingTicks: null,
-          trafficMultiplier: null,
-          availabilitySum: 0,
-          availabilitySamples: 0,
-          watchdogTriggered: false,
-          rootCause: 'OVERHEAT',
-          isPowerOff,
-          discoveredClues: [],
-          symptomText,
-        });
-        cooldowns.inc_overheating = def.trigger.cooldownTicks;
-        globalIncidentCooldownTicks = Math.max(
-          globalIncidentCooldownTicks,
-          INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
-        );
-        faultTriggeredThisTick = true;
-        const logRes = appendLog(
-          logs,
-          nextLogId,
-          maxLogEntries,
-          tick,
-          'ERR',
-          targetServer?.hostname ?? 'cpd',
-          `${symptomText} — anomaly detected (run diagnostics)`,
-        );
-        logs = logRes.logs;
-        nextLogId = logRes.nextLogId;
+          activeIncidents.push({
+            id: `inc_${nextEntitySeq++}`,
+            incidentId: 'inc_overheating',
+            targetHardwareId: targetServer.id,
+            startedAtTick: tick,
+            remainingTicks: null,
+            trafficMultiplier: null,
+            availabilitySum: 0,
+            availabilitySamples: 0,
+            watchdogTriggered: false,
+            rootCause: 'OVERHEAT',
+            isPowerOff,
+            discoveredClues: [],
+            symptomText,
+          });
+          cooldowns.inc_overheating = def.trigger.cooldownTicks;
+          globalIncidentCooldownTicks = Math.max(
+            globalIncidentCooldownTicks,
+            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+          );
+          faultTriggeredThisTick = true;
+          const logRes = appendLog(
+            logs,
+            nextLogId,
+            maxLogEntries,
+            tick,
+            'ERR',
+            targetServer.hostname,
+            `${symptomText} — anomaly detected (run diagnostics)`,
+          );
+          logs = logRes.logs;
+          nextLogId = logRes.nextLogId;
+        }
       }
     }
   }
@@ -585,7 +583,7 @@ export function evaluateIncidentsStep(params: {
     }
   }
 
-  // 2f. inc_memory_leak_hang (OOM: server ON, degraded/intermittent RPS)
+  // 2f. inc_memory_leak_hang (OOM: server ON, degraded/intermittent RPS; Watchdog mitigates prob & pre-captures top clue)
   if (canTriggerFault && !faultTriggeredThisTick) {
     const def = INCIDENTS_BY_ID.inc_memory_leak_hang;
     const minUptime = def.trigger.minUptimeTicks ?? 150;
@@ -609,7 +607,10 @@ export function evaluateIncidentsStep(params: {
         const ocRiskMult = getOverclockProfile(
           getEffectiveOverclockTier(unit, ecoActive),
         ).incidentRiskMultiplier;
-        const oomProb = Math.min(1, def.trigger.baseProbPerTick * ocRiskMult);
+        const oomProb = Math.min(
+          1,
+          def.trigger.baseProbPerTick * ocRiskMult * modifiers.oomProbMultiplier,
+        );
 
         let triggered = false;
         if (unit.ramUsedRatio >= guaranteedThreshold) {
@@ -628,10 +629,10 @@ export function evaluateIncidentsStep(params: {
             trafficMultiplier: null,
             availabilitySum: 0,
             availabilitySamples: 0,
-            watchdogTriggered: false,
+            watchdogTriggered: modifiers.watchdogPreDiagnoseOom,
             rootCause: 'OOM',
             isPowerOff: false,
-            discoveredClues: [],
+            discoveredClues: modifiers.watchdogPreDiagnoseOom ? ['top'] : [],
             symptomText: def.symptomText,
           });
           cooldowns.inc_memory_leak_hang = def.trigger.cooldownTicks;

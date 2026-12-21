@@ -120,7 +120,7 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     expect(next.traffic.tickAvailability).toBeLessThan(1);
   });
 
-  it('allows 4 basic 1U servers (320 RPS total) to run at 100% under a Lvl 1 ToR switch without bottleneck', () => {
+  it('caps 4 basic 1U servers (360 RPS compute) cleanly at the 350 RPS Lvl 1 ToR switch ceiling', () => {
     const base = createInitialState();
     const server = base.hardware.find((h) => h.category === 'compute')!;
     const basicTor = base.hardware.find(
@@ -130,7 +130,7 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
       (h) => h.hardwareId === 'hw_firewall_edge',
     )!;
 
-    // 4x 1U servers (4 * 80 = 320 RPS) in Rack 1 with ToR FE (350 RPS) at high demand (>320 RPS)
+    // 4x 1U servers (4 * 90 = 360 RPS) in Rack 1 behind ToR FE (350 RPS) -> rack cap = 350 RPS
     const fullRackState = {
       ...base,
       tick: 630,
@@ -154,12 +154,12 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     );
     const rackServedSum = rackServers.reduce((s, u) => s + u.servedRps, 0);
 
-    expect(next.trafficMetrics.incomingDemandRps).toBeGreaterThan(320);
-    expect(next.trafficMetrics.totalComputeCapacityRps).toBeCloseTo(320, 6);
-    expect(rackServedSum).toBeCloseTo(320, 6);
+    expect(next.trafficMetrics.incomingDemandRps).toBeGreaterThan(350);
+    expect(next.trafficMetrics.totalComputeCapacityRps).toBeCloseTo(350, 6);
+    expect(rackServedSum).toBeCloseTo(350, 6);
     for (const srv of rackServers) {
-      expect(srv.servedRps).toBeCloseTo(80, 6);
-      expect(srv.cpuLoadRatio).toBeCloseTo(1, 6);
+      expect(srv.servedRps).toBeCloseTo(350 / 4, 6);
+      expect(srv.cpuLoadRatio).toBeCloseTo(350 / 360, 6);
     }
     expect(next.trafficMetrics.servedRps).toBeLessThanOrEqual(
       next.trafficMetrics.totalComputeCapacityRps + 1e-9,
@@ -534,11 +534,12 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     );
     expect(highRep.trafficMetrics.reputationMultiplier).toBeCloseTo(1.15, 6);
     expect(highRep.trafficMetrics.incomingDemandRps).toBeCloseTo(
-      highRep.trafficMetrics.baseDemandRps * 1.15,
+      highRep.trafficMetrics.baseDemandRps * 1.15 +
+        highRep.traffic.contractDemandRps,
       6,
     );
 
-    // Compute bottleneck: Edge allows traffic in (600 RPS), starter Rack caps at 80 RPS
+    // Compute bottleneck: Edge allows traffic in (600 RPS), starter Rack caps at 90 RPS
     const computeBottleneck = stepTick(
       {
         ...base,
@@ -547,15 +548,15 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
       NEUTRAL_RNG,
     );
     expect(computeBottleneck.trafficMetrics.totalEdgeCapacityRps).toBe(600);
-    expect(computeBottleneck.trafficMetrics.totalComputeCapacityRps).toBe(80);
+    expect(computeBottleneck.trafficMetrics.totalComputeCapacityRps).toBe(90);
     expect(computeBottleneck.trafficMetrics.trafficEnteringCpdRps).toBeGreaterThan(
-      80,
+      90,
     );
-    expect(computeBottleneck.trafficMetrics.servedRps).toBeCloseTo(80, 6);
+    expect(computeBottleneck.trafficMetrics.servedRps).toBeCloseTo(90, 6);
     expect(computeBottleneck.trafficMetrics.droppedRps).toBeGreaterThan(0);
     expect(computeBottleneck.trafficMetrics.bottleneck).toBe('compute');
 
-    // Offline Edge -> edge bottleneck while healthy Racks still report 80 RPS capacity
+    // Offline Edge -> edge bottleneck while healthy Racks still report 90 RPS capacity
     const edgeOffline = stepTick(
       {
         ...base,
@@ -570,7 +571,7 @@ describe('Traffic generation, round-robin routing, RAM swapping, and disk logs',
     );
     expect(edgeOffline.trafficMetrics.totalEdgeCapacityRps).toBe(0);
     expect(edgeOffline.trafficMetrics.trafficEnteringCpdRps).toBe(0);
-    expect(edgeOffline.trafficMetrics.totalComputeCapacityRps).toBe(80);
+    expect(edgeOffline.trafficMetrics.totalComputeCapacityRps).toBe(90);
     expect(edgeOffline.trafficMetrics.servedRps).toBe(0);
     expect(edgeOffline.trafficMetrics.bottleneck).toBe('edge');
   });

@@ -1,7 +1,7 @@
 import type { TechId, TechNode } from './types.ts';
 
 /**
- * Era 1 (Bare Metal) technology tree defined in docs/TECH_TREE.md.
+ * Era 1 (Bare Metal) technology tree.
  * Forms an acyclic dependency graph culminating in tech_hypervisor_type1 (Era 2 unlock).
  */
 export const ERA1_TECH_TREE: readonly TechNode[] = [
@@ -161,9 +161,9 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     era: 1,
     tier: 2,
     branch: 'ops',
-    name: 'Daemon Watchdog / Auto-Restart',
+    name: 'Daemon Watchdog (Mitigación OOM)',
     description:
-      'Reinicia automáticamente servidores congelados por fuga de memoria tras 10 ticks sin generar burnout en el ingeniero.',
+      'Recicla workers secundarios ante fugas de memoria: reduce un 40% la probabilidad de OOM, eleva el suelo de rendimiento bajo OOM al 70% y pre-captura la traza `top` en consola SSH.',
     prerequisites: ['tech_bash_logrotate', 'tech_basic_monitoring'],
     moneyCost: 2000,
     researchTicks: 45,
@@ -171,9 +171,19 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     unlocksEraId: null,
     modifiers: [
       {
-        target: 'automation.autoWatchdogDelayTicks',
+        target: 'incident.inc_memory_leak_hang.probMultiplier',
+        operation: 'multiply',
+        value: 0.6,
+      },
+      {
+        target: 'incident.inc_memory_leak_hang.oomRpsFloor',
         operation: 'set',
-        value: 10,
+        value: 0.7,
+      },
+      {
+        target: 'automation.watchdogPreDiagnoseOom',
+        operation: 'set',
+        value: 1,
       },
     ],
   },
@@ -184,7 +194,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     branch: 'infra',
     name: 'Servidores Rack 2U Enterprise',
     description:
-      'Desbloquea el Servidor Rack 2U Enterprise (200 req/s, 260 W pico, RAID-1), logrando un 35% más de eficiencia energética por RPS.',
+      'Desbloquea el Servidor Rack 2U Enterprise (220 req/s, 250 W pico, RAID-1), logrando máxima eficiencia eléctrica/térmica en Era 1 y 40% menos fallos.',
     prerequisites: ['tech_gigabit_networking', 'tech_ups_surge_protection'],
     moneyCost: 3800,
     researchTicks: 60,
@@ -197,12 +207,12 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     era: 1,
     tier: 3,
     branch: 'sre',
-    name: 'Contención Pasillo Frío/Caliente',
+    name: 'Pasillos Caliente/Frío (Flujo de Aire)',
     description:
-      'Aumenta un 25% la disipación térmica efectiva de todas las unidades de A/C y reduce un 15% su consumo eléctrico.',
+      'Reorganiza la orientación de racks para separar inyección y extracción: +25% disipación térmica en A/C y -15% de consumo eléctrico de climatización.',
     prerequisites: ['tech_basic_monitoring'],
-    moneyCost: 3000,
-    researchTicks: 50,
+    moneyCost: 2600,
+    researchTicks: 45,
     unlocksHardwareIds: [],
     unlocksEraId: null,
     modifiers: [
@@ -238,11 +248,11 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     era: 1,
     tier: 3,
     branch: 'sre',
-    name: 'Contención de Pasillo Frío',
+    name: 'Cerramiento Hermético de Pasillo Frío',
     description:
-      'Cerramiento físico del pasillo frío en la sala (hasColdAisleContainment): aumenta un +35% la eficiencia de refrigeración de todos los A/C.',
+      'Instala cubierta física acristalada sobre el pasillo frío (hasColdAisleContainment): +35% eficiencia adicional de refrigeración en todos los A/C.',
     prerequisites: ['tech_crac_precision_cooling'],
-    moneyCost: 4200,
+    moneyCost: 4400,
     researchTicks: 50,
     unlocksHardwareIds: [],
     unlocksEraId: null,
@@ -276,7 +286,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     branch: 'capstone',
     name: 'Hipervisor Bare-Metal Tipo 1',
     description:
-      'Desbloquea la Era 2 (Virtualización). Convierte servidores Enterprise en hosts hipervisores capaces de desplegar VMs en 5 ticks.',
+      'Habilita el salto a Era 2 (Virtualización), desbloquea el Host Blade Hipervisor (420 RPS) y añade +15% densidad virtualizada en cómputo.',
     prerequisites: [
       'tech_enterprise_hardware',
       'tech_gigabit_networking',
@@ -284,7 +294,7 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     ],
     moneyCost: 9000,
     researchTicks: 90,
-    unlocksHardwareIds: [],
+    unlocksHardwareIds: ['hw_blade_hypervisor'],
     unlocksEraId: 2,
     modifiers: [
       {
@@ -292,11 +302,95 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
         operation: 'set',
         value: 2,
       },
+      {
+        target: 'compute.virtualizationDensityMultiplier',
+        operation: 'multiply',
+        value: 1.15,
+      },
     ],
   },
 ] as const;
 
+/**
+ * Era 2 (Virtualization) technology tree supporting continuous multi-Era scaling & room expansion.
+ */
+export const ERA2_TECH_TREE: readonly TechNode[] = [
+  {
+    id: 'tech_room_expansion_tier2',
+    era: 2,
+    tier: 2,
+    branch: 'infra',
+    name: 'Ampliación de Sala CPD Tier-II',
+    description:
+      'Expande la sala física del CPD a Tier-II: hasta 6 Armarios 5U, 3 huecos A/C murales, 3 SAIs de suelo y 3 contratos de clientes simultáneos.',
+    prerequisites: ['tech_hypervisor_type1'],
+    moneyCost: 8500,
+    researchTicks: 50,
+    unlocksHardwareIds: [],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'room.minRoomTier',
+        operation: 'set',
+        value: 2,
+      },
+    ],
+  },
+  {
+    id: 'tech_vm_live_migration',
+    era: 2,
+    tier: 2,
+    branch: 'ops',
+    name: 'Migración en Caliente de VMs (vMotion)',
+    description:
+      'Evacúa cargas ante degradación parcial en servidores virtualizados, mitigando un 25% el impacto en RPS de incidentes no destructivos.',
+    prerequisites: ['tech_hypervisor_type1'],
+    moneyCost: 11500,
+    researchTicks: 75,
+    unlocksHardwareIds: [],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'compute.incidentMitigationBonus',
+        operation: 'set',
+        value: 0.25,
+      },
+    ],
+  },
+  {
+    id: 'tech_k8s_orchestration',
+    era: 2,
+    tier: 'capstone',
+    branch: 'capstone',
+    name: 'Orquestación Kubernetes (Era 3)',
+    description:
+      'Desbloquea el salto a Era 3 (Kubernetes) y expande el CPD a Tier-III (8 Armarios 5U, 4 A/C, 4 SAIs de suelo, 4 contratos activos).',
+    prerequisites: ['tech_room_expansion_tier2', 'tech_vm_live_migration'],
+    moneyCost: 24000,
+    researchTicks: 110,
+    unlocksHardwareIds: [],
+    unlocksEraId: 3,
+    modifiers: [
+      {
+        target: 'era.current',
+        operation: 'set',
+        value: 3,
+      },
+      {
+        target: 'room.minRoomTier',
+        operation: 'set',
+        value: 3,
+      },
+    ],
+  },
+] as const;
+
+export const ALL_TECH_TREE: readonly TechNode[] = [
+  ...ERA1_TECH_TREE,
+  ...ERA2_TECH_TREE,
+] as const;
+
 export const TECH_BY_ID: Readonly<Record<TechId, TechNode>> =
   Object.fromEntries(
-    ERA1_TECH_TREE.map((node) => [node.id, node]),
+    ALL_TECH_TREE.map((node) => [node.id, node]),
   ) as Readonly<Record<TechId, TechNode>>;

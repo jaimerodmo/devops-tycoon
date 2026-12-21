@@ -50,7 +50,43 @@
 ---
 
 ## GATE 1 — Núcleo Sistémico, Economía Hardcore y Progresión Profunda
-- **Estado:** `PENDING` *(Requisitos: `typecheck/test/build`, retrocompatibilidad v0–v6 → v7, soak-test headless `>= 3.000 ticks` con 4 perfiles de bot sin softlocks y validación OC vs CapEx).*
+
+- **Fecha:** 2026-12-21
+- **Rama:** `feat/phase1-economy-contracts-eras` (desde `main` @ `84621fe`)
+- **Agentes Participantes:** `02-systems-economy` (balanceo hardcore, ROI, contratos SLA, roomTiers, OC no lineal), `06-engine-architect` (motor puro `v7`, contratos, `ADVANCE_ERA`, orden causal, migración `v0..v6 → v7`, limpieza deuda), `09-qa-playtest-lead` (regresiones, contratos, soak-test `3.000+ ticks`), `01-game-director` (ratificación Gate 1)
+
+### 1. Matriz de Validación Técnica (Gate 1)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript** | `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`) | **PASS** | `0` errores |
+| **Lint (`oxlint`)** | `npm run lint` (`oxlint`) | **PASS** | `0` errores, `0` warnings nuevos (`10` warnings UI preexistentes de Fase 0 en `69` archivos) |
+| **Vitest Suite** | `npm test` (`vitest run`) | **PASS** | `22` archivos / `165/165` tests en verde (`8.65s`) |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado limpiamente en `1.14s` (`851` módulos) |
+| **Pureza del Motor** | Auditoría estática `src/engine/` & `src/data/` | **PASS** | `0` imports de React/PixiJS/DOM/WebAudio, `0` usos de `Math.random()`/`Date.now()` |
+| **Retrocompatibilidad** | `src/engine/serialization.test.ts` (`v0..v6 → v7`) | **PASS** | `9/9` tests en verde; revive partidas `v6` congeladas en `era_2_unlocked` → `running` (`Era 2`, `roomTier 2`) e hidrata `ctr_starter_smb` + ofertas + `telemetryHistory` |
+| **Contratos & Regresiones** | `contracts.test.ts` + `phase1Regressions.test.ts` | **PASS** | `14/14` tests en verde (picos E-commerce `1.75x`, Fintech `99.5–99.9%`, rescisión grave, tick causal de diferencial con `$0` ingreso, `SELL_RACK_CABINET`, guardrail anti-softlock, fix doble cobro Power Zone, `tech_watchdog_daemon` `0.70x`/`0.60x`/`top`, `THERMAL_SHUTDOWN` `0` calor, `ADVANCE_ERA`, `telemetryHistory <= 120`) |
+| **Soak-Test 3.000+ ticks** | `src/engine/soak.test.ts` (`5` semillas × `3.000 ticks`, `4` perfiles) | **PASS** | `4/4` suites en verde (`5.65s`); cero `NaN`/`Infinity`, cero softlocks, arrays acotados y determinismo bit-a-bit tras save/load |
+
+### 2. Resultados del Soak-Test Headless (`src/engine/soak.test.ts`)
+
+| Perfil de Bot | Semillas / Horizonte | Criterios Verificados | Estado |
+| :--- | :--- | :--- | :---: |
+| **1. Operador Diligente (OC Táctico)** | `1001, 2026, 4242, 7777, 9001` (`3.000 ticks` c/u) | `5/5` sobreviven `3.000t`, transicionan a **Era 2** (`roomTier >= 2`), completan `>= 5` contratos, `avgRollingSla >= 95%`, `maxTempC < 45°C`, caja final `> $5,000`, `totalRevenue > totalOpex`, round-trip JSON + `120t` bit-idénticos | **PASS** |
+| **2. OC Táctico vs CapEx y Picos** | `505` (`65t` normal + pico `2.20x` @ `34°C`) | OC Tier 1 supera a CapEx prematuro en caja (`+$700`) y a stock en SLA (`> 95%`) e ingresos; bajo pico `2.20x` + PUE `1.50`, bajar OC `T2 → T1` preserva margen neto | **PASS** |
+| **3. Abuso OC Tier 2 Permanente** | `1001, 2026, 4242` (`3.000t`) + A/B flota igual (`400t`) | Mayor % electricidad sobre ingresos (`> 1.15x` en 3.000t; `> 1.45x` en A/B igualado), mayor temperatura pico, peor rentabilidad y menor estabilidad que el operador táctico | **PASS** |
+| **4. Operador Descuidado / Pasivo** | `2026` (`600t` pasivo + `600t` sobre-expandido) | Pasividad desploma SLA (`< 50%`) y reputación (`< 20`); sobre-expansión + negligencia dispara multas SLA y bancarrota real (`game_over: bankruptcy`) | **PASS** |
+
+### 3. Hallazgos Cerrados en Fase 1 y Deuda Remanente
+- **Cerrados (`P0`/`P1` Fase 1):** Dominancia Torre vs 1U/2U corregida (`115W`/`1.50x` fallo vs `145W`/`90 RPS` 1U y `250W`/`220 RPS` 2U); OC T2 marginalmente negativo bajo `2.20x` + PUE `1.40`; tarifas cíclicas y `src/engine/tick.ts` eliminados; Contratos SLA completos; progresión continua `ADVANCE_ERA` + `roomTier 1..4` + Era 2 (`hw_blade_hypervisor` y 3 techs); `tech_watchdog_daemon` funcional; orden causal `stepPower → stepIncidents → Economy`; refresco inmediato de vatios en `OFFLINE_FAULT`; guardrails anti-softlock (`REPLACE_PART` hasta `-$500`, `SELL_HARDWARE` último FW/ToR, `SELL_RACK_CABINET`, fix doble cobro Power Zone).
+- **Bloqueantes `P0` abiertos para Gate 1:** **`0`**.
+
+### 4. Veredicto Gate 1
+- **Estado:** **`APPROVED`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase1-economy-contracts-eras` en `main`, iniciar **Fase 2** (`feat/phase2-narrative-onboarding-ux`) con `03-gameplay-level` + `04-narrative-world` + `05-ux-ui-designer` → `07-art-director-pixi` (grabados B&N y retratos SVG) → `09-qa-playtest-lead`.
+
+---
 
 ## GATE 2 — Experiencia de Juego, Narrativa Satírica y UX de Referencia
 - **Estado:** `PENDING` *(Requisitos: `typecheck/test/build`, migración v7 → v8, validación móvil `375x812` y `390x844` sin solapamientos ni `:hover`, 16 grabados B&N + 4 retratos monocromos, tests UI de flujos críticos).*

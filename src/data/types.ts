@@ -1,9 +1,21 @@
 /**
- * Pure TypeScript data contracts for DevOps Tycoon (Era 1: Bare Metal and beyond).
+ * Pure TypeScript data contracts for DevOps Tycoon (Eras 1-4).
  * Zero React, DOM, or PixiJS dependencies.
  */
 
 export type EraId = 1 | 2 | 3 | 4;
+
+export type RoomTier = 1 | 2 | 3 | 4;
+
+export interface RoomTierConfig {
+  readonly tier: RoomTier;
+  readonly name: string;
+  readonly maxCabinets: number;
+  readonly maxCoolingSlots: number;
+  readonly maxFloorTowers: number;
+  readonly maxFloorUps: number;
+  readonly maxActiveContracts: number;
+}
 
 export type HardwareCategory = 'compute' | 'network' | 'cooling' | 'power';
 
@@ -11,6 +23,7 @@ export type HardwareId =
   | 'hw_tower_recycled'
   | 'hw_rack_1u'
   | 'hw_rack_2u_ent'
+  | 'hw_blade_hypervisor'
   | 'hw_firewall_edge'
   | 'hw_switch_basic'
   | 'hw_switch_gigabit'
@@ -41,7 +54,10 @@ export type TechId =
   | 'tech_crac_precision_cooling'
   | 'tech_cold_aisle_containment'
   | 'tech_chiller_industrial_cooling'
-  | 'tech_hypervisor_type1';
+  | 'tech_hypervisor_type1'
+  | 'tech_vm_live_migration'
+  | 'tech_room_expansion_tier2'
+  | 'tech_k8s_orchestration';
 
 export type TechBranch = 'infra' | 'ops' | 'sre' | 'capstone';
 
@@ -207,13 +223,6 @@ export type ElectricityTariffPeriod =
   | 'TARIFF_FLAT'
   | 'TARIFF_PEAK';
 
-export interface TariffPhaseDefinition {
-  readonly period: ElectricityTariffPeriod;
-  readonly label: string;
-  readonly multiplier: number;
-  readonly durationTicks: number;
-}
-
 export type OverclockTier = 0 | 1 | 2;
 
 export interface OverclockTierProfile {
@@ -250,8 +259,6 @@ export interface PowerGridConfig {
   readonly microOutageCooldownTicks: number;
   readonly microOutageDurationTicksMin: number;
   readonly microOutageDurationTicksMax: number;
-  readonly tariffSchedule: readonly TariffPhaseDefinition[];
-  readonly tariffCycleTicks: number;
   readonly overclockTiers: readonly OverclockTierProfile[];
 }
 
@@ -569,6 +576,11 @@ export interface MaintenanceConfig {
   readonly deskRestBurnoutReduction: number;
 }
 
+export interface TelemetryConfig {
+  readonly sampleIntervalTicks: number;
+  readonly maxSamples: number;
+}
+
 export interface EraUnlockRequirement {
   readonly targetEra: EraId;
   readonly sustainedRpsThreshold: number;
@@ -629,6 +641,7 @@ export interface WorldEventDefinition {
   readonly illustrationKey: WorldEventIllustrationKey;
   readonly electricityMultiplier: number;
   readonly hardwarePriceMultiplier: number;
+  readonly trafficMultiplier?: number;
 }
 
 export interface WorldEventsConfig {
@@ -637,4 +650,60 @@ export interface WorldEventsConfig {
   readonly initialEventId: WorldEventId;
   readonly initialDurationTicks: number;
   readonly maxHistoryEntries: number;
+}
+
+export type ContractArchetype =
+  | 'starter_smb'
+  | 'startup'
+  | 'ecommerce'
+  | 'fintech'
+  | 'enterprise_stream';
+
+export type ContractTemplateId =
+  | 'ctr_starter_smb'
+  | 'ctr_patatacloud'
+  | 'ctr_nubelocal'
+  | 'ctr_kebabdelivery'
+  | 'ctr_zapaflash'
+  | 'ctr_bazarcuantico'
+  | 'ctr_entradasya'
+  | 'ctr_bancabit'
+  | 'ctr_nominazero'
+  | 'ctr_criptopago'
+  | 'ctr_streamflix'
+  | 'ctr_nubeestado'
+  | 'ctr_bolsaiberica';
+
+export interface ContractTemplate {
+  readonly id: ContractTemplateId;
+  readonly archetype: ContractArchetype;
+  readonly clientName: string;
+  readonly tagline: string;
+  readonly demandRps: number;
+  /** Optional periodic traffic surge multiplier (e.g. 1.75x for E-commerce flash sales). */
+  readonly surgeMultiplier: number;
+  readonly surgeDurationTicks: number;
+  readonly surgeIntervalTicks: number;
+  /** Optional random demand variance ratio (e.g. 0.15 for ±15% Startup load). */
+  readonly varianceRatio: number;
+  readonly targetSla: number;
+  /** Contract length in ticks (0 = continuous auto-renewing baseline). */
+  readonly durationTicks: number;
+  readonly payoutPerTick: number;
+  readonly completionBonus: number;
+  readonly breachPenalty: number;
+  readonly reputationSuccess: number;
+  readonly reputationFailure: number;
+  readonly minEra: EraId;
+  readonly minReputation: number;
+  readonly isStarterBaseline: boolean;
+}
+
+export interface ContractsConfig {
+  readonly offerBoardSize: number;
+  readonly offerRefreshTicks: number;
+  readonly severeBreachMargin: number;
+  readonly severeBreachMinTicks: number;
+  readonly terminationPenaltyRatio: number;
+  readonly starterContractId: ContractTemplateId;
 }

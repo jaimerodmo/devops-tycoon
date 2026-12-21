@@ -236,6 +236,13 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
   };
 
   for (let i = 0; i < maxTicks && state.status === 'running'; i++) {
+    // Advance Era continuously as soon as Era 2 capstone & milestones complete
+    if (state.eraProgress.canAdvance && state.currentEra < 2) {
+      state = applyAction(state, { type: 'ADVANCE_ERA' });
+      assertStateInvariants(state);
+      break;
+    }
+
     const modifiers = getDerivedModifiers(state.research.completedTechIds);
     const hasTech = (id: TechId) =>
       state.research.completedTechIds.includes(id);
@@ -262,6 +269,52 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
     }
     if (state.room.isBreakerTripped && state.room.gridOutageRemainingTicks === 0) {
       state = applyAction(state, { type: 'RESET_BREAKER' });
+    }
+
+    // 1c. Client Contracts: sign safe Startup / E-commerce / Fintech contracts when capacity & SLA headroom allow
+    if (
+      state.tick >= 30 &&
+      state.sla.rollingSla >= 0.97 &&
+      state.room.temperatureC < 27 &&
+      state.activeIncidents.length === 0
+    ) {
+      const nonStarter = state.contracts.activeContracts.filter(
+        (c) => !c.isStarterBaseline,
+      );
+      const maxSlots = state.room.roomTier >= 2 ? 3 : 2;
+      if (
+        nonStarter.length < maxSlots &&
+        state.contracts.availableOffers.length > 0
+      ) {
+        const computeHeadroom =
+          state.trafficMetrics.totalComputeCapacityRps -
+          state.traffic.incomingRps;
+        const edgeHeadroom =
+          state.trafficMetrics.totalEdgeCapacityRps -
+          state.traffic.incomingRps;
+        const headroom = Math.min(computeHeadroom, edgeHeadroom);
+        const hasUps =
+          countOwnedAndPending(state, 'hw_ups_floor') > 0 ||
+          countOwnedAndPending(state, 'hw_ups_basic') > 0;
+        const viable = state.contracts.availableOffers
+          .filter((o) => {
+            if (
+              o.archetype === 'fintech' &&
+              (!hasUps || !hasTech('tech_watchdog_daemon'))
+            ) {
+              return false;
+            }
+            const peakAdd = o.demandRps * Math.max(1, o.surgeMultiplier);
+            return peakAdd <= headroom * 0.72;
+          })
+          .sort((a, b) => b.payoutPerTick - a.payoutPerTick);
+        if (viable[0]) {
+          state = applyAction(state, {
+            type: 'ACCEPT_CONTRACT',
+            offerId: viable[0].offerId,
+          });
+        }
+      }
     }
 
     // 2. Engineer manual actions (one task at a time)
@@ -331,29 +384,36 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
               type: 'INSTALL_HARDWARE',
               instanceId: awaiting.id,
             });
-          } else if (!hasTech('tech_bash_logrotate')) {
-          // 2c. Preventive log purge before disk hits 100%
-          const nearFullDisk = state.hardware.find(
-            (u) =>
-              u.category === 'compute' &&
-              u.status === 'ONLINE' &&
-              u.diskUsedRatio >= 0.82,
-          );
-          if (nearFullDisk) {
-            state = applyAction(state, {
-              type: 'CLEAN_LOGS',
-              instanceId: nearFullDisk.id,
-            });
-          }
-        } else {
-          // 2d. Rolling preventive reboot for high-RAM / swapping nodes when N+1 headroom exists
-          const swappingNode = state.hardware.find(
-            (u) =>
-              u.category === 'compute' &&
-              (u.status === 'DEGRADED' ||
-                (u.status === 'ONLINE' && u.ramUsedRatio >= 0.84)),
-          );
-            if (
+          } else {
+            const dirtyAc = state.hardware.find(
+              (u) => u.category === 'cooling' && u.filterHealth < 68,
+            );
+            const nearFullDisk = !hasTech('tech_bash_logrotate')
+              ? state.hardware.find(
+                  (u) =>
+                    u.category === 'compute' &&
+                    u.status === 'ONLINE' &&
+                    u.diskUsedRatio >= 0.8,
+                )
+              : undefined;
+            const swappingNode = state.hardware.find(
+              (u) =>
+                u.category === 'compute' &&
+                (u.status === 'DEGRADED' ||
+                  (u.status === 'ONLINE' && u.ramUsedRatio >= 0.84)),
+            );
+
+            if (dirtyAc) {
+              state = applyAction(state, {
+                type: 'MAINTAIN_HARDWARE',
+                instanceId: dirtyAc.id,
+              });
+            } else if (nearFullDisk) {
+              state = applyAction(state, {
+                type: 'CLEAN_LOGS',
+                instanceId: nearFullDisk.id,
+              });
+            } else if (
               swappingNode &&
               state.traffic.effectiveComputeRps - swappingNode.effectiveRps >
                 state.traffic.incomingRps * 1.05
@@ -439,10 +499,15 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
 
     const peakWave = 1 + ERA1_TRAFFIC_CONFIG.cycleAmplitude;
     const lookahead = hasTech('tech_enterprise_hardware') ? 72 : 52;
+    const activeContractPeakRps = state.contracts.activeContracts.reduce(
+      (sum, c) => sum + c.demandRps * Math.max(1, c.surgeMultiplier),
+      0,
+    );
     const projectedPeakRps =
       computeBaseTrafficRps(state.tick + lookahead, state.sla.reputation) *
-      state.sla.trafficMultiplier *
-      peakWave;
+        state.sla.trafficMultiplier *
+        peakWave +
+      activeContractPeakRps;
     const savingForCapstoneEarly =
       state.era2Progress.capstonePrereqsMet &&
       state.era2Progress.sustainedRpsMet &&
@@ -458,11 +523,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
 
     const totalGigabit = countOwnedAndPending(state, 'hw_switch_gigabit');
     const needGigabit =
-      totalGigabit === 0 &&
-      computeBaseTrafficRps(state.tick + 55, state.sla.reputation) *
-        state.sla.trafficMultiplier *
-        peakWave >
-        280;
+      totalGigabit === 0 && projectedPeakRps > 280;
 
     // Reserve cash for Gigabit ToR upgrade once unlocked and needed
     const waitingToBuyGigabit = needGigabit && hasTech('tech_gigabit_networking');
@@ -577,7 +638,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       state = tryBuy(state, 'hw_cooling_ac_basic');
     }
 
-    // Power Zone + Floor UPS (0U) and redundant Perimeter Firewall only while still building toward Era 2 prerequisites
+    // Power Zone + Floor UPS (0U) and redundant Perimeter Firewall proactively ahead of 600 RPS edge ceiling
     const savingForCapstone =
       state.era2Progress.capstonePrereqsMet &&
       state.era2Progress.sustainedRpsMet &&
@@ -604,12 +665,9 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
       state = tryBuy(state, 'hw_ups_floor');
     }
     if (
-      !savingForCapstone &&
-      !needCompute &&
-      !needAc &&
       countOwnedAndPending(state, 'hw_firewall_edge') < 2 &&
-      state.tick >= 300 &&
-      state.money >= shopPrice(HARDWARE_BY_ID.hw_firewall_edge.purchaseCost) + 400
+      (projectedPeakRps > 420 || state.tick >= 240) &&
+      state.money >= shopPrice(HARDWARE_BY_ID.hw_firewall_edge.purchaseCost) + 300
     ) {
       state = tryBuy(state, 'hw_firewall_edge');
     }
@@ -617,7 +675,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
     // 3b. Dynamic Overclocking: boost servers modestly during normal/cheap electricity news when saturated; dial back on heat/price spikes
     const evtElecMult = state.activeWorldEvent.electricityMultiplier;
     const isHighSaturation =
-      state.traffic.incomingRps > Math.max(1, state.trafficMetrics.totalComputeCapacityRps) * 0.88;
+      state.traffic.incomingRps > Math.max(1, state.trafficMetrics.totalComputeCapacityRps) * 0.85;
     for (const unit of state.hardware) {
       if (
         unit.category !== 'compute' ||
@@ -647,6 +705,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
     if (state.research.activeResearch === null && state.tick >= 20) {
       const capstoneId = ERA2_UNLOCK_REQUIREMENT.requiredTechId;
       if (
+        !state.era2Progress.capstoneCompleted &&
         state.era2Progress.capstonePrereqsMet &&
         state.era2Progress.sustainedRpsMet &&
         state.era2Progress.slaMet &&
@@ -665,9 +724,7 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
           const prioritizeNetworkTech =
             (nextTech === 'tech_cable_management' ||
               nextTech === 'tech_gigabit_networking') &&
-            computeBaseTrafficRps(state.tick + 100, state.sla.reputation) *
-              peakWave >
-              115;
+            projectedPeakRps > 115;
           const prioritizePowerUpgrade =
             nextTech === 'tech_enterprise_hardware' ||
             nextTech === 'tech_ups_surge_protection';
@@ -708,19 +765,23 @@ function runHeadlessEra1Bot(seed: number, maxTicks = 1200): GameState {
 }
 
 describe('Full Headless Era 1 Simulation (Bot Progression & Serialization)', () => {
-  it('progresses stably over hundreds of ticks with a basic bot, unlocks Era 2, and remains JSON-serializable', () => {
-    const finalState = runHeadlessEra1Bot(2026, 1800);
+  it('progresses stably over hundreds of ticks with a basic bot, transitions continuously to Era 2 via ADVANCE_ERA, and remains JSON-serializable', () => {
+    const finalState = runHeadlessEra1Bot(2026, 2200);
 
-    expect(finalState.status).toBe('era_2_unlocked');
+    expect(finalState.status).toBe('running');
     expect(finalState.currentEra).toBe(2);
+    expect(finalState.room.roomTier).toBe(2);
     expect(finalState.gameOverReason).toBeNull();
     expect(finalState.era2Progress.capstoneCompleted).toBe(true);
     expect(finalState.tick).toBeGreaterThanOrEqual(
       SIMULATION_CONFIG.era1TargetDurationMinTicks,
     );
-    expect(finalState.tick).toBeLessThanOrEqual(1800);
+    expect(finalState.tick).toBeLessThanOrEqual(2200);
     expect(finalState.money).toBeGreaterThan(0);
     expect(finalState.racks.length).toBeGreaterThanOrEqual(2);
+    expect(finalState.contracts.completedCount).toBeGreaterThanOrEqual(1);
+    expect(finalState.telemetryHistory.length).toBeGreaterThan(10);
+    expect(finalState.telemetryHistory.length).toBeLessThanOrEqual(120);
     expect(finalState.logs.length).toBeGreaterThan(10);
     expect(finalState.logs.length).toBeLessThanOrEqual(finalState.maxLogEntries);
 
@@ -734,13 +795,14 @@ describe('Full Headless Era 1 Simulation (Bot Progression & Serialization)', () 
   it(
     'produces identical end-to-end bot simulation results for the same seed (100% reproducible)',
     () => {
-      const first = runHeadlessEra1Bot(1337, 2000);
-      const second = runHeadlessEra1Bot(1337, 2000);
+      const first = runHeadlessEra1Bot(1337, 2200);
+      const second = runHeadlessEra1Bot(1337, 2200);
 
       expect(first.gameOverReason).toBeNull();
       expect(first.era2Progress.capstoneCompleted).toBe(true);
-      expect(first.status).toBe('era_2_unlocked');
+      expect(first.status).toBe('running');
       expect(first.currentEra).toBe(2);
+      expect(first.room.roomTier).toBe(2);
       expect(first).toEqual(second);
     },
     15000,

@@ -1,6 +1,8 @@
 import {
   BURNOUT_CONFIG,
   COMPUTE_RESOURCE_CONFIG,
+  ERA2_UNLOCK_REQUIREMENT,
+  ERA3_UNLOCK_REQUIREMENT,
   GRID_TIERS,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
@@ -9,6 +11,7 @@ import {
   OVERCLOCK_TIERS_BY_TIER,
   POWER_CONFIG,
   RACK_CABINETS_BY_ID,
+  ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -16,10 +19,14 @@ import {
 } from '../data/index.ts';
 import type {
   BurnoutBand,
+  EraId,
+  EraUnlockRequirement,
   GridTierId,
   HardwareId,
   OverclockTier,
   RackCabinetId,
+  RoomTier,
+  RoomTierConfig,
   SlaBand,
   TechId,
   TechModifier,
@@ -28,6 +35,8 @@ import type {
 import type {
   ActiveIncident,
   DerivedModifiers,
+  Era2ProgressState,
+  EraProgressState,
   FeedbackTone,
   HardwareInstance,
   HardwareStatus,
@@ -53,6 +62,21 @@ function applyModifierOp(
 }
 
 /**
+ * Resolves the effective RoomTierConfig from current room tier, current era, and tech-unlocked minRoomTier.
+ */
+export function getRoomTierConfig(
+  roomTier: RoomTier,
+  currentEra: EraId = 1,
+  minTechRoomTier: RoomTier = 1,
+): RoomTierConfig {
+  const effectiveTier = Math.max(
+    1,
+    Math.min(4, Math.max(roomTier, currentEra, minTechRoomTier)),
+  ) as RoomTier;
+  return ROOM_TIERS_BY_TIER[effectiveTier] ?? ROOM_TIERS_BY_TIER[1];
+}
+
+/**
  * Computes all effective runtime modifiers purely from completed tech nodes and src/data configs.
  * Zero hardcoded tech values.
  */
@@ -71,6 +95,12 @@ export function getDerivedModifiers(
   let serverCpuOverheadRatio = 0;
   let autoLogRotateThresholdRatio: number | null = null;
   let autoWatchdogDelayTicks: number | null = null;
+  let oomProbMultiplier = 1.0;
+  let oomRpsFloor: number | null = null;
+  let watchdogPreDiagnoseOom = false;
+  let virtualizationDensityMultiplier = 1.0;
+  let incidentMitigationBonus = 0;
+  let minRoomTier: RoomTier = 1;
   let coolingCapacityMultiplier = 1.0;
   let coolingPowerDrawMultiplier = 1.0;
   let networkCableProbMultiplier = 1.0;
@@ -99,6 +129,16 @@ export function getDerivedModifiers(
           coldAisleContainmentUnlocked =
             applyModifierOp(coldAisleContainmentUnlocked ? 1 : 0, modifier) >= 1;
           break;
+        case 'room.minRoomTier': {
+          const nextTier = Math.max(
+            1,
+            Math.min(4, Math.floor(applyModifierOp(minRoomTier, modifier))),
+          ) as RoomTier;
+          if (nextTier > minRoomTier) {
+            minRoomTier = nextTier;
+          }
+          break;
+        }
         case 'power.psuFailureMultiplier':
           psuFailureMultiplier = applyModifierOp(psuFailureMultiplier, modifier);
           break;
@@ -118,6 +158,31 @@ export function getDerivedModifiers(
           autoWatchdogDelayTicks = applyModifierOp(
             autoWatchdogDelayTicks ?? 0,
             modifier,
+          );
+          break;
+        case 'incident.inc_memory_leak_hang.probMultiplier':
+          oomProbMultiplier = applyModifierOp(oomProbMultiplier, modifier);
+          break;
+        case 'incident.inc_memory_leak_hang.oomRpsFloor':
+          oomRpsFloor = Math.max(
+            oomRpsFloor ?? 0,
+            Math.min(1, applyModifierOp(oomRpsFloor ?? 0, modifier)),
+          );
+          break;
+        case 'automation.watchdogPreDiagnoseOom':
+          watchdogPreDiagnoseOom =
+            applyModifierOp(watchdogPreDiagnoseOom ? 1 : 0, modifier) >= 1;
+          break;
+        case 'compute.virtualizationDensityMultiplier':
+          virtualizationDensityMultiplier = applyModifierOp(
+            virtualizationDensityMultiplier,
+            modifier,
+          );
+          break;
+        case 'compute.incidentMitigationBonus':
+          incidentMitigationBonus = Math.max(
+            0,
+            Math.min(0.6, applyModifierOp(incidentMitigationBonus, modifier)),
           );
           break;
         case 'cooling.capacityMultiplier':
@@ -186,6 +251,12 @@ export function getDerivedModifiers(
     serverCpuOverheadRatio: Math.max(0, Math.min(0.95, serverCpuOverheadRatio)),
     autoLogRotateThresholdRatio,
     autoWatchdogDelayTicks,
+    oomProbMultiplier: Math.max(0.1, Math.min(1, oomProbMultiplier)),
+    oomRpsFloor,
+    watchdogPreDiagnoseOom,
+    virtualizationDensityMultiplier: Math.max(1, virtualizationDensityMultiplier),
+    incidentMitigationBonus,
+    minRoomTier,
     coolingCapacityMultiplier,
     coolingPowerDrawMultiplier,
     networkCableProbMultiplier,
@@ -838,6 +909,8 @@ export function formatHostname(hardwareId: HardwareId, seq: number): string {
       return `srv-rack1u-${padded}`;
     case 'hw_rack_2u_ent':
       return `srv-ent2u-${padded}`;
+    case 'hw_blade_hypervisor':
+      return `hv-blade-${padded}`;
     case 'hw_firewall_edge':
       return `fw-edge-${padded}`;
     case 'hw_switch_basic':
@@ -1053,3 +1126,123 @@ export function deriveHardwareStatus(
 
   return 'ONLINE';
 }
+
+/**
+ * Returns the unlock requirement for advancing beyond currentEra, or null if no further automated gate exists.
+ */
+export function getNextEraRequirement(
+  currentEra: EraId,
+): EraUnlockRequirement | null {
+  if (currentEra === 1) return ERA2_UNLOCK_REQUIREMENT;
+  if (currentEra === 2) return ERA3_UNLOCK_REQUIREMENT;
+  return null;
+}
+
+/**
+ * Computes detailed Era 2 unlock progress (kept alongside generalized eraProgress for UI/test compatibility).
+ */
+export function computeEra2Progress(params: {
+  readonly servedRpsHistory: readonly number[];
+  readonly sustainedRpsTicks: number;
+  readonly rollingSla: number;
+  readonly reputation: number;
+  readonly money: number;
+  readonly completedTechIds: readonly TechId[];
+}): Era2ProgressState {
+  const {
+    servedRpsHistory,
+    sustainedRpsTicks,
+    rollingSla,
+    reputation,
+    money,
+    completedTechIds,
+  } = params;
+
+  const rollingServedRps =
+    servedRpsHistory.length > 0
+      ? servedRpsHistory.reduce((sum, value) => sum + value, 0) /
+        servedRpsHistory.length
+      : 0;
+
+  const capstoneNode = TECH_BY_ID[ERA2_UNLOCK_REQUIREMENT.requiredTechId];
+  const capstonePrereqsMet = capstoneNode.prerequisites.every((prereq) =>
+    completedTechIds.includes(prereq),
+  );
+  const capstoneCompleted = completedTechIds.includes(
+    ERA2_UNLOCK_REQUIREMENT.requiredTechId,
+  );
+
+  return {
+    rollingServedRps,
+    servedRpsHistory,
+    sustainedRpsTicks,
+    sustainedRpsMet: sustainedRpsTicks >= ERA2_UNLOCK_REQUIREMENT.sustainedTicks,
+    slaMet: rollingSla >= ERA2_UNLOCK_REQUIREMENT.minRollingSla,
+    reputationMet: reputation >= ERA2_UNLOCK_REQUIREMENT.minReputation,
+    budgetMet: money >= ERA2_UNLOCK_REQUIREMENT.minBudget,
+    capstonePrereqsMet,
+    capstoneCompleted,
+  };
+}
+
+/**
+ * Computes generalized Era progression status for Eras 1-4.
+ */
+export function computeEraProgress(params: {
+  readonly currentEra: EraId;
+  readonly rollingServedRps: number;
+  readonly sustainedRpsTicks: number;
+  readonly rollingSla: number;
+  readonly reputation: number;
+  readonly money: number;
+  readonly completedTechIds: readonly TechId[];
+}): EraProgressState {
+  const {
+    currentEra,
+    rollingServedRps,
+    sustainedRpsTicks,
+    rollingSla,
+    reputation,
+    money,
+    completedTechIds,
+  } = params;
+  const req = getNextEraRequirement(currentEra);
+  if (!req) {
+    return {
+      currentEra,
+      targetEra: null,
+      rollingServedRps,
+      sustainedRpsTicks,
+      sustainedRpsThreshold: 0,
+      sustainedTicksRequired: 0,
+      sustainedRpsMet: true,
+      slaMet: true,
+      reputationMet: true,
+      budgetMet: true,
+      capstoneCompleted: true,
+      canAdvance: false,
+    };
+  }
+
+  const sustainedRpsMet = sustainedRpsTicks >= req.sustainedTicks;
+  const slaMet = rollingSla >= req.minRollingSla;
+  const reputationMet = reputation >= req.minReputation;
+  const budgetMet = money >= req.minBudget;
+  const capstoneCompleted = completedTechIds.includes(req.requiredTechId);
+
+  return {
+    currentEra,
+    targetEra: req.targetEra,
+    rollingServedRps,
+    sustainedRpsTicks,
+    sustainedRpsThreshold: req.sustainedRpsThreshold,
+    sustainedTicksRequired: req.sustainedTicks,
+    sustainedRpsMet,
+    slaMet,
+    reputationMet,
+    budgetMet,
+    capstoneCompleted,
+    canAdvance: capstoneCompleted,
+  };
+}
+

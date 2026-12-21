@@ -1,8 +1,11 @@
 import {
   BURNOUT_CONFIG,
   COMPUTE_RESOURCE_CONFIG,
+  CONTRACTS_BY_ID,
+  CONTRACTS_CONFIG,
   ECONOMY_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
+  ERA3_UNLOCK_REQUIREMENT,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
   INCIDENT_CONFIG,
@@ -14,13 +17,20 @@ import {
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
   SIMULATION_CONFIG,
+  SLA_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
-import type { IncidentId } from '../data/index.ts';
+import type { IncidentId, RoomTier } from '../data/index.ts';
+import {
+  createActiveContractFromTemplate,
+  rollContractOffers,
+} from './contracts.ts';
 import {
   appendFeedback,
   appendLog,
+  computeEra2Progress,
+  computeEraProgress,
   computeRoomResourceUsage,
   createHardwareInstance,
   createRackCabinetInstance,
@@ -30,6 +40,7 @@ import {
   getBurnoutBand,
   getDerivedModifiers,
   getOverclockProfile,
+  getRoomTierConfig,
   getThermalBand,
   isHardwareOperational,
   syncRacksUsage,
@@ -39,6 +50,7 @@ import {
   getNextGridTierDefinition,
   isServerInEcoMode,
 } from './power.ts';
+import { nextPrngStep } from './prng.ts';
 import type {
   ActiveIncident,
   ActiveWorldEvent,
@@ -250,6 +262,11 @@ export function applyAction(state: GameState, action: GameAction): GameState {
   }
 
   const modifiers = getDerivedModifiers(state.research.completedTechIds);
+  const roomTierConfig = getRoomTierConfig(
+    state.room.roomTier,
+    state.currentEra,
+    modifiers.minRoomTier,
+  );
 
   switch (action.type) {
     case 'BUY_RACK_CABINET': {
@@ -264,7 +281,11 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      if (state.racks.length >= cabinetSpec.maxCabinetsInRoom) {
+      const maxCabinets = Math.max(
+        cabinetSpec.maxCabinetsInRoom,
+        roomTierConfig.maxCabinets,
+      );
+      if (state.racks.length >= maxCabinets) {
         const logRes = appendLog(
           state.logs,
           state.nextLogId,
@@ -272,12 +293,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           state.tick,
           'WARN',
           'shop',
-          `Límite de armarios alcanzado (máx. ${cabinetSpec.maxCabinetsInRoom} armarios en Era 1)`,
+          `Límite de armarios alcanzado (máx. ${maxCabinets} armarios en ${roomTierConfig.name})`,
         );
         return rejectAction(
           { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
           action,
-          `Max rack cabinets reached (${cabinetSpec.maxCabinetsInRoom})`,
+          `Max rack cabinets reached (${maxCabinets})`,
         );
       }
 
@@ -347,6 +368,77 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       );
     }
 
+    case 'SELL_RACK_CABINET': {
+      const targetRack = state.racks.find((r) => r.id === action.rackId);
+      if (!targetRack) {
+        return rejectAction(state, action, `Rack cabinet not found: ${action.rackId}`);
+      }
+      if (state.racks.length <= 1) {
+        return rejectAction(
+          state,
+          action,
+          'No puedes desmantelar el último armario 5U del CPD',
+        );
+      }
+      const hasInstalled = state.hardware.some((u) => u.rackId === targetRack.id);
+      const hasPending = state.pendingDeliveries.some(
+        (d) => d.targetRackId === targetRack.id,
+      );
+      if (hasInstalled || hasPending) {
+        return rejectAction(
+          state,
+          action,
+          `Vacía ${targetRack.name} (equipos y envíos pendientes) antes de vender el armario`,
+        );
+      }
+
+      const cabinetSpec = RACK_CABINETS_BY_ID[targetRack.cabinetId];
+      const refund = Math.round(
+        cabinetSpec.purchaseCost * ECONOMY_CONFIG.salvageRefundRate,
+      );
+      const racks = syncRacksUsage(
+        state.racks.filter((r) => r.id !== targetRack.id),
+        state.hardware,
+        state.pendingDeliveries,
+      );
+      const updatedUsage = computeRoomResourceUsage(
+        state.hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        racks,
+        buildUsageOptions(state.room, state.activeWorldEvent),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'shop',
+        `Desmantelado ${targetRack.name} (+$${refund} salvamento)`,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money + refund,
+          totalPowerWatts: updatedUsage.currentPowerWatts,
+          maxPowerWatts: updatedUsage.contractedGridWatts,
+          energyCostPerTick: updatedUsage.energyCostPerTick,
+          racks,
+          room: applyUsageToRoom(state.room, updatedUsage, state.activeWorldEvent),
+          economy: {
+            ...state.economy,
+            energyCostPerTick: updatedUsage.energyCostPerTick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
     case 'BUY_POWER_ZONE_UPGRADE': {
       const techId = POWER_ZONE_CONFIG.upgradeTechId;
       if (
@@ -360,7 +452,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const cost = POWER_ZONE_CONFIG.unlockCost;
+      const isResearchingSameTech =
+        state.research.activeResearch?.techId === techId;
+      const alreadyPaidCredit = isResearchingSameTech
+        ? (TECH_BY_ID[techId]?.moneyCost ?? 0)
+        : 0;
+      const cost = Math.max(0, POWER_ZONE_CONFIG.unlockCost - alreadyPaidCredit);
       if (state.money < cost) {
         return rejectAction(
           state,
@@ -370,10 +467,9 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       const completedTechIds = [...state.research.completedTechIds, techId];
-      const activeResearch =
-        state.research.activeResearch?.techId === techId
-          ? null
-          : state.research.activeResearch;
+      const activeResearch = isResearchingSameTech
+        ? null
+        : state.research.activeResearch;
 
       const logRes = appendLog(
         state.logs,
@@ -487,14 +583,18 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         item.mountType === 'floor' &&
         item.specs.maxUnitsInRoom !== undefined
       ) {
+        const maxFloorTowers = Math.min(
+          item.specs.maxUnitsInRoom,
+          roomTierConfig.maxFloorTowers,
+        );
         const existingFloorCompute =
           state.hardware.filter((u) => u.hardwareId === item.id).length +
           state.pendingDeliveries.filter((d) => d.hardwareId === item.id).length;
-        if (existingFloorCompute >= item.specs.maxUnitsInRoom) {
+        if (existingFloorCompute >= maxFloorTowers) {
           return rejectAction(
             state,
             action,
-            `Sin baldosas de suelo libres (máx. ${item.specs.maxUnitsInRoom} ${item.name} en sala)`,
+            `Sin baldosas de suelo libres (máx. ${maxFloorTowers} ${item.name} en sala)`,
           );
         }
       }
@@ -502,7 +602,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       if (item.specs.kind === 'cooling') {
         const maxCoolingSlots = Math.min(
           item.specs.maxUnitsInRoom,
-          THERMAL_CONFIG.coolingRoomMaxSlots,
+          roomTierConfig.maxCoolingSlots,
         );
         const existingCooling =
           state.hardware.filter((u) => u.category === 'cooling').length +
@@ -523,24 +623,30 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         item.specs.networkRole === 'perimeter' &&
         item.specs.maxUnitsInRoom !== undefined
       ) {
+        const maxPerimeter = Math.min(
+          item.specs.maxUnitsInRoom,
+          state.room.roomTier + 1,
+        );
         const existingPerimeter =
           state.hardware.filter((u) => u.hardwareId === item.id).length +
           state.pendingDeliveries.filter((d) => d.hardwareId === item.id)
             .length;
-        if (existingPerimeter >= item.specs.maxUnitsInRoom) {
+        if (existingPerimeter >= maxPerimeter) {
           return rejectAction(
             state,
             action,
-            `Límite de Firewall Perimetral alcanzado (máx. ${item.specs.maxUnitsInRoom})`,
+            `Límite de Firewall Perimetral alcanzado (máx. ${maxPerimeter})`,
           );
         }
       }
 
       if (item.mountType === 'power_zone') {
-        const maxFloorUps =
+        const maxFloorUps = Math.min(
           item.specs.kind === 'power' && item.specs.maxUnitsInRoom !== undefined
             ? item.specs.maxUnitsInRoom
-            : POWER_ZONE_CONFIG.maxFloorUpsUnits;
+            : roomTierConfig.maxFloorUps,
+          roomTierConfig.maxFloorUps,
+        );
         const existingFloorUps =
           state.hardware.filter(
             (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'power_zone',
@@ -984,6 +1090,78 @@ export function applyAction(state: GameState, action: GameAction): GameState {
 
       const item = HARDWARE_BY_ID[target.hardwareId];
       const refund = item.purchaseCost * ECONOMY_CONFIG.salvageRefundRate;
+
+      // Anti-softlock guard: prevent selling the sole Perimeter FW or sole ToR switch without replacement funds
+      if (item.specs.kind === 'network') {
+        if (item.specs.networkRole === 'perimeter') {
+          const otherPerimeters = state.hardware.filter(
+            (u) =>
+              u.id !== target.id &&
+              HARDWARE_BY_ID[u.hardwareId].specs.kind === 'network' &&
+              (HARDWARE_BY_ID[u.hardwareId].specs as { readonly networkRole: string })
+                .networkRole === 'perimeter',
+          );
+          const pendingPerimeters = state.pendingDeliveries.filter(
+            (d) =>
+              HARDWARE_BY_ID[d.hardwareId].specs.kind === 'network' &&
+              (HARDWARE_BY_ID[d.hardwareId].specs as { readonly networkRole: string })
+                .networkRole === 'perimeter',
+          );
+          const minReplaceCost = getEffectiveHardwarePrice(
+            HARDWARE_BY_ID.hw_firewall_edge.purchaseCost,
+            state.activeWorldEvent,
+          );
+          if (
+            otherPerimeters.length === 0 &&
+            pendingPerimeters.length === 0 &&
+            state.money + refund < minReplaceCost
+          ) {
+            return rejectAction(
+              state,
+              action,
+              `Protección anti-bloqueo: no puedes vender tu único Firewall sin fondos para reponerlo ($${minReplaceCost})`,
+            );
+          }
+        } else if (item.specs.networkRole === 'tor') {
+          const otherTors = state.hardware.filter(
+            (u) =>
+              u.id !== target.id &&
+              HARDWARE_BY_ID[u.hardwareId].specs.kind === 'network' &&
+              (HARDWARE_BY_ID[u.hardwareId].specs as { readonly networkRole: string })
+                .networkRole === 'tor',
+          );
+          const pendingTors = state.pendingDeliveries.filter(
+            (d) =>
+              HARDWARE_BY_ID[d.hardwareId].specs.kind === 'network' &&
+              (HARDWARE_BY_ID[d.hardwareId].specs as { readonly networkRole: string })
+                .networkRole === 'tor',
+          );
+          const hasFloorCompute = state.hardware.some(
+            (u) => u.category === 'compute' && u.rackId === null,
+          );
+          const hasRackedCompute = state.hardware.some(
+            (u) => u.category === 'compute' && u.rackId !== null,
+          );
+          const minReplaceCost = getEffectiveHardwarePrice(
+            HARDWARE_BY_ID.hw_switch_basic.purchaseCost,
+            state.activeWorldEvent,
+          );
+          if (
+            otherTors.length === 0 &&
+            pendingTors.length === 0 &&
+            hasRackedCompute &&
+            !hasFloorCompute &&
+            state.money + refund < minReplaceCost
+          ) {
+            return rejectAction(
+              state,
+              action,
+              `Protección anti-bloqueo: no puedes vender tu único Switch ToR sin fondos para reponerlo ($${minReplaceCost})`,
+            );
+          }
+        }
+      }
+
       const hardware = state.hardware.filter((u) => u.id !== target.id);
       const activeIncidents = state.activeIncidents.filter(
         (inc) => inc.targetHardwareId !== target.id,
@@ -1039,6 +1217,16 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         return rejectAction(state, action, 'Hardware instance not found');
       }
       if (
+        target.category === 'compute' &&
+        target.powerToggleCooldownRemaining > 0
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Power toggle cooldown active (${target.powerToggleCooldownRemaining}t remaining)`,
+        );
+      }
+      if (
         target.status === 'AWAITING_INSTALL' ||
         target.status === 'INSTALLING' ||
         target.status === 'OFFLINE_BROKEN' ||
@@ -1052,6 +1240,10 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         );
       }
 
+      const cooldownTicks =
+        target.category === 'compute'
+          ? POWER_CONFIG.serverPowerToggleCooldownTicks
+          : 0;
       let hardware: readonly HardwareInstance[];
       let message: string;
 
@@ -1077,6 +1269,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             ...u,
             isPoweredOn: true,
             status: 'ONLINE' as const,
+            powerToggleCooldownRemaining: cooldownTicks,
           };
           return {
             ...powered,
@@ -1101,6 +1294,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
                 servedRps: 0,
                 dropped503Rps: 0,
                 cpuLoadRatio: 0,
+                powerToggleCooldownRemaining: cooldownTicks,
               }
             : u,
         );
@@ -1138,7 +1332,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           energyCostPerTick: usage.energyCostPerTick,
           racks,
           hardware,
-          room: applyUsageToRoom(state.room, usage),
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1294,7 +1488,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           energyCostPerTick: usage.energyCostPerTick,
           racks,
           hardware,
-          room: applyUsageToRoom(state.room, usage),
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1395,7 +1589,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           hardware,
-          room: applyUsageToRoom(state.room, usage),
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1473,7 +1667,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           hardware,
-          room: applyUsageToRoom(state.room, usage),
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1604,7 +1798,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           hardware,
-          room: applyUsageToRoom(state.room, usage),
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1682,7 +1876,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
           racks,
-          room: applyUsageToRoom(nextRoomBase, usage),
+          room: applyUsageToRoom(nextRoomBase, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1759,7 +1953,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           energyCostPerTick: usage.energyCostPerTick,
           racks,
           hardware,
-          room: applyUsageToRoom(resetRoomBase, usage),
+          room: applyUsageToRoom(resetRoomBase, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -1850,7 +2044,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           totalPowerWatts: usage.currentPowerWatts,
           maxPowerWatts: usage.contractedGridWatts,
           energyCostPerTick: usage.energyCostPerTick,
-          room: applyUsageToRoom(upgradedRoomBase, usage),
+          room: applyUsageToRoom(upgradedRoomBase, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -2252,8 +2446,9 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         action.fixType === 'REPLACE_PART'
           ? INCIDENT_CONFIG.replacePartMoneyCost
           : 0;
-      if (state.money < moneyCost) {
-        const errMsg = `Fondos insuficientes para ${action.fixType} ($${state.money.toFixed(0)} < $${moneyCost})`;
+      const availableEmergencyCash = state.money - ECONOMY_CONFIG.overdraftLimit;
+      if (moneyCost > 0 && availableEmergencyCash < moneyCost) {
+        const errMsg = `Fondos insuficientes para ${action.fixType} ($${state.money.toFixed(0)} con descubierto hasta $${ECONOMY_CONFIG.overdraftLimit} < $${moneyCost})`;
         const logRes = appendLog(
           state.logs,
           state.nextLogId,
@@ -2438,7 +2633,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           activeIncidents: nextActiveIncidents,
           incidentCooldowns: nextIncidentCooldowns,
           globalIncidentCooldownTicks: nextGlobalCooldown,
-          room: applyUsageToRoom(nextRoom, usage),
+          room: applyUsageToRoom(nextRoom, usage, state.activeWorldEvent),
           economy: {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
@@ -2856,6 +3051,45 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         }
       }
 
+      // Capstone Era 3 research requires being in Era 2 and meeting Era 3 milestones
+      if (node.id === ERA3_UNLOCK_REQUIREMENT.requiredTechId) {
+        if (state.currentEra < 2) {
+          return rejectAction(
+            state,
+            action,
+            'Avanza a Era 2 (ADVANCE_ERA) antes de investigar el Capstone de Era 3',
+          );
+        }
+        if (!state.eraProgress.sustainedRpsMet) {
+          return rejectAction(
+            state,
+            action,
+            `Requires >= ${ERA3_UNLOCK_REQUIREMENT.sustainedRpsThreshold} req/s sustained for ${ERA3_UNLOCK_REQUIREMENT.sustainedTicks} ticks`,
+          );
+        }
+        if (!state.eraProgress.slaMet) {
+          return rejectAction(
+            state,
+            action,
+            `Requires rolling SLA >= ${(ERA3_UNLOCK_REQUIREMENT.minRollingSla * 100).toFixed(1)}%`,
+          );
+        }
+        if (!state.eraProgress.reputationMet) {
+          return rejectAction(
+            state,
+            action,
+            `Requires reputation >= ${ERA3_UNLOCK_REQUIREMENT.minReputation}`,
+          );
+        }
+        if (state.money < ERA3_UNLOCK_REQUIREMENT.minBudget) {
+          return rejectAction(
+            state,
+            action,
+            `Requires migration capital >= $${ERA3_UNLOCK_REQUIREMENT.minBudget}`,
+          );
+        }
+      }
+
       if (state.money < node.moneyCost) {
         return rejectAction(
           state,
@@ -2985,6 +3219,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
 
       let hardware = state.hardware;
       let room = state.room;
+      let energyCostPerTick = state.energyCostPerTick;
       let logMessage = '';
       let feedbackText = '';
       let feedbackTone: 'success' | 'info' | 'cooling' = 'success';
@@ -3036,7 +3271,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           MAINTENANCE_CONFIG.coolingBonusRatio * 100,
         );
 
-        room = {
+        const cooledRoomBase: RoomState = {
           ...state.room,
           temperatureC: cooledTemp,
           thermalShutdownActive: clearedShutdown,
@@ -3054,6 +3289,16 @@ export function applyAction(state: GameState, action: GameAction): GameState {
               }
             : u,
         );
+        const usage = computeRoomResourceUsage(
+          hardware,
+          state.pendingDeliveries,
+          modifiers,
+          state.activeIncidents,
+          state.racks,
+          buildUsageOptions(cooledRoomBase, state.activeWorldEvent),
+        );
+        room = applyUsageToRoom(cooledRoomBase, usage, state.activeWorldEvent);
+        energyCostPerTick = usage.energyCostPerTick;
         logMessage = `Limpieza de filtros A/C (-${actualDrop.toFixed(1)}°C, +${pctCooling}% frío por ${MAINTENANCE_CONFIG.coolingBoostDurationTicks}t)`;
         feedbackText =
           actualDrop >= 0.1
@@ -3108,7 +3353,8 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           state.racks,
           buildUsageOptions(state.room, state.activeWorldEvent),
         );
-        room = applyUsageToRoom(state.room, usage);
+        room = applyUsageToRoom(state.room, usage, state.activeWorldEvent);
+        energyCostPerTick = usage.energyCostPerTick;
         logMessage = `Test de baterías UPS (-${pctPower}% consumo por ${MAINTENANCE_CONFIG.powerBoostDurationTicks}t)`;
         feedbackText = `UPS OK · -${pctPower}% W`;
         feedbackTone = 'info';
@@ -3138,8 +3384,13 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           ...state,
           totalPowerWatts: room.currentPowerWatts,
           maxPowerWatts: room.contractedGridWatts,
+          energyCostPerTick,
           hardware,
           room,
+          economy: {
+            ...state.economy,
+            energyCostPerTick,
+          },
           engineer: burnoutRes.engineer,
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
@@ -3267,6 +3518,330 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         type: 'MAINTAIN_HARDWARE',
         instanceId: target.id,
       });
+    }
+
+    case 'ACCEPT_CONTRACT': {
+      const offer = state.contracts.availableOffers.find(
+        (o) => o.offerId === action.offerId,
+      );
+      if (!offer) {
+        return rejectAction(
+          state,
+          action,
+          `Contract offer not found: ${action.offerId}`,
+        );
+      }
+
+      const activeNonStarterCount = state.contracts.activeContracts.filter(
+        (c) => !c.isStarterBaseline,
+      ).length;
+      if (activeNonStarterCount >= roomTierConfig.maxActiveContracts) {
+        return rejectAction(
+          state,
+          action,
+          `Límite de contratos activos alcanzado (máx. ${roomTierConfig.maxActiveContracts} en ${roomTierConfig.name})`,
+        );
+      }
+
+      const template = CONTRACTS_BY_ID[offer.templateId];
+      if (!template) {
+        return rejectAction(
+          state,
+          action,
+          `Unknown contract template: ${offer.templateId}`,
+        );
+      }
+
+      let rngState = state.rngState;
+      const rng: Rng = () => {
+        const step = nextPrngStep(rngState);
+        rngState = step.nextState;
+        return step.value;
+      };
+
+      const newContract = createActiveContractFromTemplate(
+        template,
+        `ctr_${state.nextEntitySeq}`,
+        state.tick,
+      );
+      const nextActiveContracts = [
+        ...state.contracts.activeContracts,
+        newContract,
+      ];
+      const remainingOffers = state.contracts.availableOffers.filter(
+        (o) => o.offerId !== offer.offerId,
+      );
+      const rolled = rollContractOffers({
+        tick: state.tick,
+        currentEra: state.currentEra,
+        reputation: state.sla.reputation,
+        activeContracts: nextActiveContracts,
+        existingOffers: remainingOffers,
+        nextEntitySeq: state.nextEntitySeq + 1,
+        rng,
+      });
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'contracts',
+        `Contrato firmado: ${newContract.clientName} (+${newContract.demandRps} RPS · SLA ${(newContract.targetSla * 100).toFixed(1)}% · $${newContract.payoutPerTick.toFixed(2)}/t · ${newContract.totalTicks}t)`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        `Contrato: ${newContract.clientName}`,
+        'success',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          rngState,
+          nextEntitySeq: rolled.nextEntitySeq,
+          contracts: {
+            ...state.contracts,
+            availableOffers: rolled.offers,
+            activeContracts: nextActiveContracts,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'DECLINE_CONTRACT': {
+      const offer = state.contracts.availableOffers.find(
+        (o) => o.offerId === action.offerId,
+      );
+      if (!offer) {
+        return rejectAction(
+          state,
+          action,
+          `Contract offer not found: ${action.offerId}`,
+        );
+      }
+
+      let rngState = state.rngState;
+      const rng: Rng = () => {
+        const step = nextPrngStep(rngState);
+        rngState = step.nextState;
+        return step.value;
+      };
+
+      const remainingOffers = state.contracts.availableOffers.filter(
+        (o) => o.offerId !== offer.offerId,
+      );
+      const rolled = rollContractOffers({
+        tick: state.tick,
+        currentEra: state.currentEra,
+        reputation: state.sla.reputation,
+        activeContracts: state.contracts.activeContracts,
+        existingOffers: remainingOffers,
+        nextEntitySeq: state.nextEntitySeq,
+        rng,
+      });
+
+      return acceptAction(
+        {
+          ...state,
+          rngState,
+          nextEntitySeq: rolled.nextEntitySeq,
+          contracts: {
+            ...state.contracts,
+            availableOffers: rolled.offers,
+          },
+        },
+        action,
+      );
+    }
+
+    case 'TERMINATE_CONTRACT': {
+      const target = state.contracts.activeContracts.find(
+        (c) => c.id === action.contractId,
+      );
+      if (!target) {
+        return rejectAction(
+          state,
+          action,
+          `Active contract not found: ${action.contractId}`,
+        );
+      }
+      if (target.isStarterBaseline) {
+        return rejectAction(
+          state,
+          action,
+          'No se puede rescindir el contrato base de Pymes locales',
+        );
+      }
+
+      const fee = Math.round(
+        target.breachPenalty * CONTRACTS_CONFIG.terminationPenaltyRatio,
+      );
+      const repDelta = Math.round(target.reputationFailure * 0.5);
+      const nextReputation = Math.max(
+        SLA_CONFIG.minReputation,
+        Math.min(SLA_CONFIG.maxReputation, state.sla.reputation + repDelta),
+      );
+      const nextActiveContracts = state.contracts.activeContracts.filter(
+        (c) => c.id !== target.id,
+      );
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'WARN',
+        'contracts',
+        `Contrato rescindido anticipadamente: ${target.clientName} (cláusula -$${fee}, rep ${repDelta})`,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - fee,
+          economy: {
+            ...state.economy,
+            totalOpexSpent: state.economy.totalOpexSpent + fee,
+          },
+          sla: {
+            ...state.sla,
+            reputation: nextReputation,
+          },
+          contracts: {
+            ...state.contracts,
+            activeContracts: nextActiveContracts,
+            breachedCount: state.contracts.breachedCount + 1,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'ADVANCE_ERA': {
+      if (
+        !state.eraProgress.canAdvance ||
+        state.eraProgress.targetEra === null
+      ) {
+        return rejectAction(
+          state,
+          action,
+          'Aún no se cumplen los hitos necesarios para avanzar de Era',
+        );
+      }
+
+      const nextEra = state.eraProgress.targetEra;
+      const nextRoomTier = Math.max(
+        state.room.roomTier,
+        nextEra,
+        modifiers.minRoomTier,
+      ) as RoomTier;
+
+      let rngState = state.rngState;
+      const rng: Rng = () => {
+        const step = nextPrngStep(rngState);
+        rngState = step.nextState;
+        return step.value;
+      };
+
+      const rolled = rollContractOffers({
+        tick: state.tick,
+        currentEra: nextEra,
+        reputation: state.sla.reputation,
+        activeContracts: state.contracts.activeContracts,
+        nextEntitySeq: state.nextEntitySeq,
+        rng,
+      });
+
+      const nextTierCfg = getRoomTierConfig(
+        nextRoomTier,
+        nextEra,
+        modifiers.minRoomTier,
+      );
+      const eraMilestoneBonus =
+        nextEra === 2 ? 2000 : nextEra === 3 ? 5000 : 8000;
+      const nextMoney = state.money + eraMilestoneBonus;
+
+      const nextEra2Progress = computeEra2Progress({
+        servedRpsHistory: state.era2Progress.servedRpsHistory,
+        sustainedRpsTicks: 0,
+        rollingSla: state.sla.rollingSla,
+        reputation: state.sla.reputation,
+        money: nextMoney,
+        completedTechIds: state.research.completedTechIds,
+      });
+      const nextEraProgress = computeEraProgress({
+        currentEra: nextEra,
+        rollingServedRps: nextEra2Progress.rollingServedRps,
+        sustainedRpsTicks: 0,
+        rollingSla: state.sla.rollingSla,
+        reputation: state.sla.reputation,
+        money: nextMoney,
+        completedTechIds: state.research.completedTechIds,
+      });
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'system',
+        `¡ERA ${nextEra} ACTIVA! (+$${eraMilestoneBonus} bono de hito). Sala expandida a ${nextTierCfg.name} (${nextTierCfg.maxCabinets} armarios, ${nextTierCfg.maxCoolingSlots} A/C, ${nextTierCfg.maxActiveContracts} contratos simultáneos).`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        `¡ERA ${nextEra}! +$${eraMilestoneBonus}`,
+        'success',
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          currentEra: nextEra,
+          status: 'running',
+          money: nextMoney,
+          economy: {
+            ...state.economy,
+            totalRevenueEarned:
+              state.economy.totalRevenueEarned + eraMilestoneBonus,
+          },
+          rngState,
+          nextEntitySeq: rolled.nextEntitySeq,
+          room: {
+            ...state.room,
+            roomTier: nextRoomTier,
+          },
+          contracts: {
+            ...state.contracts,
+            availableOffers: rolled.offers,
+            nextOfferRefreshTick: state.tick + CONTRACTS_CONFIG.offerRefreshTicks,
+          },
+          era2Progress: nextEra2Progress,
+          eraProgress: nextEraProgress,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
     }
   }
 }
@@ -3501,6 +4076,7 @@ export function advanceEngineerStep(params: {
                     activeIncidents,
                     room.thermalShutdownActive,
                     isThrottling,
+                    room.isBreakerTripped,
                   ),
                 };
                 hardware.push(mountedUnit);
@@ -3546,6 +4122,7 @@ export function advanceEngineerStep(params: {
                     activeIncidents,
                     room.thermalShutdownActive,
                     isThrottling,
+                    room.isBreakerTripped,
                   ),
                 };
               });
@@ -3602,6 +4179,7 @@ export function advanceEngineerStep(params: {
                   activeIncidents,
                   room.thermalShutdownActive,
                   isThrottling,
+                  room.isBreakerTripped,
                 ),
               };
             });
@@ -3652,6 +4230,7 @@ export function advanceEngineerStep(params: {
                   activeIncidents,
                   room.thermalShutdownActive,
                   isThrottling,
+                  room.isBreakerTripped,
                 ),
               };
             });
@@ -3822,6 +4401,7 @@ export function advanceEngineerStep(params: {
                         activeIncidents,
                         room.thermalShutdownActive,
                         isThrottling,
+                        room.isBreakerTripped,
                       ),
                     };
                   });

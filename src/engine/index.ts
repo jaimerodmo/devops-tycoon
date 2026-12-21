@@ -6,19 +6,27 @@ export {
   getDerivedModifiers,
   getEffectiveOverclockTier,
   getOverclockProfile,
+  getRoomTierConfig,
   getSlaBand,
   getThermalBand,
 } from './modifiers.ts';
 export {
   computeThermalPue,
   computeUpsBatteryTotals,
-  getElectricityTariffForTick,
   getGridTierDefinition,
   getNextGridTierDefinition,
   isServerInEcoMode,
   simulatePowerStep,
 } from './power.ts';
-export type { PowerStepResult, TariffSnapshot } from './power.ts';
+export type { PowerStepResult } from './power.ts';
+export {
+  computeContractsDemandStep,
+  createActiveContractFromTemplate,
+  createInitialContractsState,
+  rollContractOffers,
+  settleContractsStep,
+} from './contracts.ts';
+export type { ContractsSettlementResult } from './contracts.ts';
 export {
   computeBaseTrafficRps,
   computeRawCurveTrafficRps,
@@ -28,7 +36,13 @@ export {
 } from './traffic.ts';
 export { applyAction } from './actions.ts';
 export { computeCoolingFilterEfficiency } from './thermal.ts';
-export { createInitialState, stepTick } from './simulation.ts';
+export {
+  computeEra2Progress,
+  computeEraProgress,
+  createInitialState,
+  getNextEraRequirement,
+  stepTick,
+} from './simulation.ts';
 export { deserializeGameState, serializeGameState } from './serialization.ts';
 export {
   createInitialWorldEvent,
@@ -37,5 +51,3 @@ export {
   stepWorldEvent,
 } from './worldEvents.ts';
 export type { WorldEventStepResult } from './worldEvents.ts';
-export { advanceTick, INITIAL_STATE } from './tick.ts';
-export type { SimulationState } from './tick.ts';

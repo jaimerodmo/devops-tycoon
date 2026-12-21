@@ -94,7 +94,9 @@ describe('world events & tower shop integration', () => {
       HARDWARE_BY_ID.hw_rack_1u.purchaseCost,
       state.activeWorldEvent,
     );
-    expect(expectedDiscounted1u).toBe(Math.round(1400 * 0.8));
+    expect(expectedDiscounted1u).toBe(
+      Math.round(HARDWARE_BY_ID.hw_rack_1u.purchaseCost * 0.8),
+    );
 
     const startMoney = state.money;
     state = applyAction(state, {

@@ -1,5 +1,7 @@
 import {
   BURNOUT_CONFIG,
+  CONTRACTS_BY_ID,
+  CONTRACTS_CONFIG,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
   INCIDENT_CONFIG,
@@ -8,12 +10,14 @@ import {
   RACK_CABINETS_BY_ID,
   SLA_CONFIG,
   TECH_BY_ID,
+  TELEMETRY_CONFIG,
   THERMAL_CONFIG,
   WORLD_EVENTS_BY_ID,
   WORLD_EVENTS_CONFIG,
 } from '../data/index.ts';
 import type {
   BurnoutStateId,
+  ContractTemplateId,
   DiagnosticCommand,
   ElectricityTariffPeriod,
   EraId,
@@ -23,12 +27,14 @@ import type {
   IncidentRootCause,
   OverclockTier,
   RackCabinetId,
+  RoomTier,
   SlaTierId,
   TechId,
   ThermalStateId,
   WorldEventId,
 } from '../data/index.ts';
 import {
+  computeEraProgress,
   computeRoomResourceUsage,
   deriveHardwareStatus,
   getBurnoutBand,
@@ -41,9 +47,12 @@ import { createInitialState } from './simulation.ts';
 import { CURRENT_SAVE_VERSION } from './types.ts';
 import type {
   ActionResult,
+  ActiveContract,
   ActiveIncident,
   ActiveResearch,
   ActiveWorldEvent,
+  ContractOffer,
+  ContractsState,
   DeliveryStatus,
   EconomyState,
   EngineerState,
@@ -65,6 +74,7 @@ import type {
   RoomState,
   SimulationSpeed,
   SlaState,
+  TelemetrySample,
   TrafficBottleneck,
   TrafficMetrics,
   TrafficState,
@@ -76,6 +86,7 @@ import {
 } from './worldEvents.ts';
 
 const VALID_ERAS = new Set<EraId>([1, 2, 3, 4]);
+const VALID_ROOM_TIERS = new Set<RoomTier>([1, 2, 3, 4]);
 const VALID_GAME_STATUSES = new Set<GameStatus>([
   'running',
   'paused',
@@ -167,6 +178,7 @@ const VALID_FEEDBACK_TARGETS = new Set<'hardware' | 'desk' | 'room'>([
 ]);
 const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'BUY_RACK_CABINET',
+  'SELL_RACK_CABINET',
   'BUY_POWER_ZONE_UPGRADE',
   'BUY_HARDWARE',
   'BUY_SERVER',
@@ -193,6 +205,10 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'TAKE_MICRO_BREAK',
   'START_RESEARCH',
   'ENABLE_RATE_LIMIT',
+  'ACCEPT_CONTRACT',
+  'DECLINE_CONTRACT',
+  'TERMINATE_CONTRACT',
+  'ADVANCE_ERA',
   'SET_SPEED',
   'PAUSE',
   'RESUME',
@@ -788,6 +804,195 @@ function deserializeActiveResearch(raw: unknown): ActiveResearch | null {
   };
 }
 
+function isContractTemplateId(value: unknown): value is ContractTemplateId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(CONTRACTS_BY_ID, value)
+  );
+}
+
+function deserializeContracts(
+  raw: unknown,
+  defaults: ContractsState,
+  tick: number,
+): ContractsState {
+  if (!isRecord(raw)) {
+    return defaults;
+  }
+
+  const availableOffers: ContractOffer[] = [];
+  if (Array.isArray(raw.availableOffers)) {
+    for (let i = 0; i < raw.availableOffers.length; i++) {
+      const entry = raw.availableOffers[i];
+      if (!isRecord(entry) || !isContractTemplateId(entry.templateId)) continue;
+      const tpl = CONTRACTS_BY_ID[entry.templateId];
+      availableOffers.push({
+        offerId: readString(entry.offerId, `offer_hydrated_${i + 1}`),
+        templateId: tpl.id,
+        archetype: tpl.archetype,
+        clientName: readString(entry.clientName, tpl.clientName),
+        tagline: readString(entry.tagline, tpl.tagline),
+        demandRps: readNonNegNumber(entry.demandRps, tpl.demandRps),
+        surgeMultiplier: readClampedNumber(
+          entry.surgeMultiplier,
+          tpl.surgeMultiplier,
+          1,
+          5,
+        ),
+        surgeDurationTicks: readNonNegInt(
+          entry.surgeDurationTicks,
+          tpl.surgeDurationTicks,
+        ),
+        surgeIntervalTicks: readNonNegInt(
+          entry.surgeIntervalTicks,
+          tpl.surgeIntervalTicks,
+        ),
+        targetSla: readClampedNumber(entry.targetSla, tpl.targetSla, 0.5, 1),
+        durationTicks: readNonNegInt(entry.durationTicks, tpl.durationTicks),
+        payoutPerTick: readNonNegNumber(entry.payoutPerTick, tpl.payoutPerTick),
+        completionBonus: readNonNegNumber(
+          entry.completionBonus,
+          tpl.completionBonus,
+        ),
+        breachPenalty: readNonNegNumber(entry.breachPenalty, tpl.breachPenalty),
+        reputationSuccess: readFiniteNumber(
+          entry.reputationSuccess,
+          tpl.reputationSuccess,
+        ),
+        reputationFailure: readFiniteNumber(
+          entry.reputationFailure,
+          tpl.reputationFailure,
+        ),
+        offeredAtTick: readNonNegInt(entry.offeredAtTick, tick),
+        expiresAtTick: readNonNegInt(
+          entry.expiresAtTick,
+          tick + CONTRACTS_CONFIG.offerRefreshTicks,
+        ),
+      });
+    }
+  }
+
+  const activeContracts: ActiveContract[] = [];
+  if (Array.isArray(raw.activeContracts)) {
+    for (let i = 0; i < raw.activeContracts.length; i++) {
+      const entry = raw.activeContracts[i];
+      if (!isRecord(entry) || !isContractTemplateId(entry.templateId)) continue;
+      const tpl = CONTRACTS_BY_ID[entry.templateId];
+      const totalTicks = readNonNegInt(entry.totalTicks, tpl.durationTicks);
+      const remainingTicks = readNonNegInt(entry.remainingTicks, totalTicks);
+      const availabilitySamples = readNonNegInt(entry.availabilitySamples, 0);
+      const availabilitySum = readNonNegNumber(
+        entry.availabilitySum,
+        availabilitySamples,
+      );
+      const currentSla = readClampedNumber(
+        entry.currentSla,
+        availabilitySamples > 0 ? availabilitySum / availabilitySamples : 1.0,
+        0,
+        1,
+      );
+      activeContracts.push({
+        id: readString(entry.id, `ctr_hydrated_${i + 1}`),
+        templateId: tpl.id,
+        archetype: tpl.archetype,
+        clientName: readString(entry.clientName, tpl.clientName),
+        demandRps: readNonNegNumber(entry.demandRps, tpl.demandRps),
+        surgeMultiplier: readClampedNumber(
+          entry.surgeMultiplier,
+          tpl.surgeMultiplier,
+          1,
+          5,
+        ),
+        surgeDurationTicks: readNonNegInt(
+          entry.surgeDurationTicks,
+          tpl.surgeDurationTicks,
+        ),
+        surgeIntervalTicks: readNonNegInt(
+          entry.surgeIntervalTicks,
+          tpl.surgeIntervalTicks,
+        ),
+        varianceRatio: readClampedNumber(
+          entry.varianceRatio,
+          tpl.varianceRatio,
+          0,
+          0.5,
+        ),
+        targetSla: readClampedNumber(entry.targetSla, tpl.targetSla, 0.5, 1),
+        payoutPerTick: readNonNegNumber(entry.payoutPerTick, tpl.payoutPerTick),
+        completionBonus: readNonNegNumber(
+          entry.completionBonus,
+          tpl.completionBonus,
+        ),
+        breachPenalty: readNonNegNumber(entry.breachPenalty, tpl.breachPenalty),
+        reputationSuccess: readFiniteNumber(
+          entry.reputationSuccess,
+          tpl.reputationSuccess,
+        ),
+        reputationFailure: readFiniteNumber(
+          entry.reputationFailure,
+          tpl.reputationFailure,
+        ),
+        isStarterBaseline: readBoolean(
+          entry.isStarterBaseline,
+          tpl.isStarterBaseline,
+        ),
+        startedAtTick: readNonNegInt(entry.startedAtTick, 0),
+        totalTicks,
+        remainingTicks,
+        availabilitySum,
+        availabilitySamples,
+        currentSla,
+        isSurgeActive: readBoolean(entry.isSurgeActive, false),
+      });
+    }
+  }
+
+  // Ensure starter SMB baseline retainer exists when migrating or sanitizing empty active lists
+  const hasStarter = activeContracts.some((c) => c.isStarterBaseline);
+  if (!hasStarter && defaults.activeContracts.length > 0) {
+    activeContracts.unshift(defaults.activeContracts[0]);
+  }
+
+  return {
+    availableOffers:
+      availableOffers.length > 0 ? availableOffers : defaults.availableOffers,
+    activeContracts,
+    completedCount: readNonNegInt(raw.completedCount, defaults.completedCount),
+    breachedCount: readNonNegInt(raw.breachedCount, defaults.breachedCount),
+    nextOfferRefreshTick: readNonNegInt(
+      raw.nextOfferRefreshTick,
+      tick + CONTRACTS_CONFIG.offerRefreshTicks,
+    ),
+  };
+}
+
+function deserializeTelemetryHistory(
+  raw: unknown,
+): readonly TelemetrySample[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const sanitized: TelemetrySample[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.tick !== 'number' || !Number.isFinite(entry.tick)) continue;
+    sanitized.push({
+      tick: Math.max(0, Math.floor(entry.tick)),
+      money: readFiniteNumber(entry.money, 0),
+      watts: readNonNegNumber(entry.watts, 0),
+      contractedWatts: readNonNegNumber(
+        entry.contractedWatts,
+        POWER_CONFIG.baseGridLimitWatts,
+      ),
+      tempC: readFiniteNumber(entry.tempC, THERMAL_CONFIG.ambientTempC),
+      sla: readClampedNumber(entry.sla, 100, 0, 100),
+      servedRps: readNonNegNumber(entry.servedRps, 0),
+      netIncome: readFiniteNumber(entry.netIncome, 0),
+    });
+  }
+  return sanitized.slice(-TELEMETRY_CONFIG.maxSamples);
+}
+
 function deserializeRoom(
   raw: unknown,
   defaults: RoomState,
@@ -796,8 +1001,16 @@ function deserializeRoom(
   derivedPowerZoneUnlocked: boolean,
   derivedColdAisleContainment: boolean,
   activeWorldEventElectricityMultiplier: number,
+  derivedMinRoomTier: RoomTier,
 ): RoomState {
   const src = isRecord(raw) ? raw : {};
+  const rawRoomTier =
+    typeof src.roomTier === 'number' &&
+    VALID_ROOM_TIERS.has(src.roomTier as RoomTier)
+      ? (src.roomTier as RoomTier)
+      : derivedMinRoomTier;
+  const roomTier = Math.max(rawRoomTier, derivedMinRoomTier) as RoomTier;
+
   const temperatureC = Math.max(
     THERMAL_CONFIG.ambientTempC,
     readFiniteNumber(src.temperatureC, defaults.temperatureC),
@@ -859,6 +1072,7 @@ function deserializeRoom(
       : derivedTariffPeriod;
 
   return {
+    roomTier,
     maxRackUnits: readNonNegInt(src.maxRackUnits, computedUsage.maxRackUnits),
     usedRackUnits: readNonNegInt(
       src.usedRackUnits,
@@ -961,6 +1175,10 @@ function deserializeTraffic(
   const src = isRecord(raw) ? raw : {};
   return {
     baseRps: readNonNegNumber(src.baseRps, defaults.baseRps),
+    contractDemandRps: readNonNegNumber(
+      src.contractDemandRps,
+      defaults.contractDemandRps,
+    ),
     slaTrafficMultiplier: readClampedNumber(
       src.slaTrafficMultiplier,
       defaults.slaTrafficMultiplier,
@@ -1067,6 +1285,18 @@ function deserializeEconomy(
     lastTickRevenue: readFiniteNumber(
       src.lastTickRevenue,
       defaults.lastTickRevenue,
+    ),
+    lastTickContractRevenue: readNonNegNumber(
+      src.lastTickContractRevenue,
+      defaults.lastTickContractRevenue,
+    ),
+    lastTickContractBonuses: readNonNegNumber(
+      src.lastTickContractBonuses,
+      defaults.lastTickContractBonuses,
+    ),
+    lastTickContractPenalties: readNonNegNumber(
+      src.lastTickContractPenalties,
+      defaults.lastTickContractPenalties,
     ),
     lastTickMaintenance: readNonNegNumber(
       src.lastTickMaintenance,
@@ -1305,7 +1535,7 @@ export function serializeGameState(state: GameState): string {
 
 /**
  * Safely validates and hydrates a serialized GameState (JSON string or parsed object).
- * Applies safe defaults from createInitialState() for any missing, legacy, or corrupted fields
+ * Applies safe defaults from createInitialState() for any missing, legacy (v0..v6), or corrupted fields
  * so future schema additions never trigger a runtime crash or blank screen.
  */
 export function deserializeGameState(raw: unknown): GameState {
@@ -1329,16 +1559,24 @@ export function deserializeGameState(raw: unknown): GameState {
   const defaults = createInitialState();
 
   const tick = readNonNegInt(parsed.tick, defaults.tick);
-  const currentEra =
+  const rawEra =
     typeof parsed.currentEra === 'number' &&
     VALID_ERAS.has(parsed.currentEra as EraId)
       ? (parsed.currentEra as EraId)
       : defaults.currentEra;
-  const status =
+  const rawStatus =
     typeof parsed.status === 'string' &&
     VALID_GAME_STATUSES.has(parsed.status as GameStatus)
       ? (parsed.status as GameStatus)
       : defaults.status;
+
+  // Migrate legacy v0..v6 saves frozen in 'era_2_unlocked' into active Era 2 continuous play
+  const isLegacyEra2Frozen = rawStatus === 'era_2_unlocked';
+  const currentEra: EraId = isLegacyEra2Frozen
+    ? (Math.max(rawEra, 2) as EraId)
+    : rawEra;
+  const status: GameStatus = isLegacyEra2Frozen ? 'running' : rawStatus;
+
   const gameOverReason: GameOverReason | null =
     parsed.gameOverReason === 'bankruptcy' ? 'bankruptcy' : null;
   const speed =
@@ -1431,6 +1669,10 @@ export function deserializeGameState(raw: unknown): GameState {
 
   const racks = syncRacksUsage(rawRacks, hardware, pendingDeliveries);
   const modifiers = getDerivedModifiers(completedTechIds);
+  const derivedMinRoomTier = Math.max(
+    currentEra,
+    modifiers.minRoomTier,
+  ) as RoomTier;
   const hasExplicitRoomGridTier = isGridTierId(rawRoomRecord.gridTierId);
   const rawGridTierId: GridTierId = isGridTierId(rawRoomRecord.gridTierId)
     ? rawRoomRecord.gridTierId
@@ -1466,6 +1708,7 @@ export function deserializeGameState(raw: unknown): GameState {
     modifiers.powerZoneUnlocked,
     derivedColdAisleContainment,
     activeWorldEvent.electricityMultiplier,
+    derivedMinRoomTier,
   );
   const traffic = deserializeTraffic(parsed.traffic, defaults.traffic);
   const trafficMetrics = deserializeTrafficMetrics(
@@ -1480,10 +1723,25 @@ export function deserializeGameState(raw: unknown): GameState {
     room.gridFixedCostPerTick,
   );
   const sla = deserializeSla(parsed.sla, defaults.sla);
+  const contracts = deserializeContracts(
+    parsed.contracts,
+    defaults.contracts,
+    tick,
+  );
+  const telemetryHistory = deserializeTelemetryHistory(parsed.telemetryHistory);
   const era2Progress = deserializeEra2Progress(
     parsed.era2Progress,
     defaults.era2Progress,
   );
+  const eraProgress = computeEraProgress({
+    currentEra,
+    rollingServedRps: era2Progress.rollingServedRps,
+    sustainedRpsTicks: era2Progress.sustainedRpsTicks,
+    rollingSla: sla.rollingSla,
+    reputation: sla.reputation,
+    money,
+    completedTechIds,
+  });
   const logs = deserializeLogs(parsed.logs, defaults.logs, maxLogEntries);
   const recentFeedback = deserializeFeedback(parsed.recentFeedback);
   const lastActionResult = deserializeLastActionResult(parsed.lastActionResult);
@@ -1528,7 +1786,10 @@ export function deserializeGameState(raw: unknown): GameState {
       completedTechIds,
       activeResearch,
     },
+    contracts,
+    telemetryHistory,
     era2Progress,
+    eraProgress,
     hasColdAisleContainment: room.hasColdAisleContainment,
     activeWorldEvent,
     worldEventHistory,

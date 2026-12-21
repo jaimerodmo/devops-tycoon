@@ -17,7 +17,21 @@ export const ERA2_UNLOCK_REQUIREMENT: EraUnlockRequirement = {
 } as const;
 
 /**
- * Era progression metadata for DevOps Tycoon.
+ * Quantified unlock milestones required to transition from Era 2 (Virtualization)
+ * to Era 3 (Kubernetes / Tier-III CPD).
+ */
+export const ERA3_UNLOCK_REQUIREMENT: EraUnlockRequirement = {
+  targetEra: 3,
+  sustainedRpsThreshold: 650,
+  sustainedTicks: 240,
+  minRollingSla: 0.99,
+  minReputation: 82,
+  minBudget: 25000,
+  requiredTechId: 'tech_k8s_orchestration',
+} as const;
+
+/**
+ * Era progression metadata for DevOps Tycoon (Eras 1-4).
  */
 export const ERAS: readonly EraDefinition[] = [
   {
@@ -25,7 +39,7 @@ export const ERAS: readonly EraDefinition[] = [
     code: 'bare_metal',
     name: 'Era 1: Bare Metal',
     summary:
-      'Operación de servidores físicos en rack 12U con envíos lentos, calor acumulado, logs manuales y burnout del ingeniero.',
+      'Operación de servidores físicos en armarios 5U con envíos físicos, calor acoplado a vatios, logs manuales y diagnóstico SSH/IPMI.',
     unlockRequirement: null,
   },
   {
@@ -33,7 +47,7 @@ export const ERAS: readonly EraDefinition[] = [
     code: 'virtualization',
     name: 'Era 2: Virtualización',
     summary:
-      'Consolidación sobre hipervisores Tipo 1, plantillas de VMs en 5 ticks, overcommit de recursos, balanceadores L4/L7 y SAN/NAS.',
+      'Consolidación sobre hipervisores Tipo 1, hosts Blade de alta densidad, migración en caliente, sala Tier-II (6 armarios) y contratos Enterprise.',
     unlockRequirement: ERA2_UNLOCK_REQUIREMENT,
   },
   {
@@ -41,15 +55,22 @@ export const ERAS: readonly EraDefinition[] = [
     code: 'kubernetes',
     name: 'Era 3: Kubernetes',
     summary:
-      'Orquestación de contenedores, pods efímeros, autoescalado horizontal (HPA), rolling updates y servicio de descubrimiento.',
-    unlockRequirement: null,
+      'Orquestación de contenedores en Data Center Tier-III (8 armarios, 4 A/C, 4 contratos simultáneos), autoescalado y resiliencia de clúster.',
+    unlockRequirement: ERA3_UNLOCK_REQUIREMENT,
   },
   {
     id: 4,
     code: 'iac_gitops',
     name: 'Era 4: IaC & GitOps',
     summary:
-      'Infraestructura declarativa, observabilidad distribuida, SLOs, error budgets y operación autónoma multi-región Five Nines.',
+      'Infraestructura declarativa, observabilidad distribuida, SLOs, error budgets y operación autónoma Five Nines (99.999%).',
     unlockRequirement: null,
   },
 ] as const;
+
+export const ERAS_BY_ID: Readonly<Record<EraDefinition['id'], EraDefinition>> = {
+  1: ERAS[0],
+  2: ERAS[1],
+  3: ERAS[2],
+  4: ERAS[3],
+} as const;
