@@ -24,12 +24,15 @@ export type HardwareId =
   | 'hw_rack_1u'
   | 'hw_rack_2u_ent'
   | 'hw_blade_hypervisor'
+  | 'hw_k8s_worker_node'
+  | 'hw_gpu_ai_cluster'
   | 'hw_firewall_edge'
   | 'hw_switch_basic'
   | 'hw_switch_gigabit'
   | 'hw_cooling_ac_basic'
   | 'hw_cooling_crac'
   | 'hw_cooling_chiller'
+  | 'hw_cooling_liquid_loop'
   | 'hw_ups_basic'
   | 'hw_ups_floor';
 
@@ -57,7 +60,13 @@ export type TechId =
   | 'tech_hypervisor_type1'
   | 'tech_vm_live_migration'
   | 'tech_room_expansion_tier2'
-  | 'tech_k8s_orchestration';
+  | 'tech_k8s_orchestration'
+  | 'tech_k8s_hpa_autoscaler'
+  | 'tech_liquid_cooling_rack'
+  | 'tech_iac_blueprints'
+  | 'tech_gitops_control_plane'
+  | 'tech_ai_gpu_fabric'
+  | 'tech_autonomous_sre_aiops';
 
 export type TechBranch = 'infra' | 'ops' | 'sre' | 'capstone';
 
@@ -684,7 +693,10 @@ export type ContractTemplateId =
   | 'ctr_criptopago'
   | 'ctr_streamflix'
   | 'ctr_nubeestado'
-  | 'ctr_bolsaiberica';
+  | 'ctr_bolsaiberica'
+  | 'ctr_cloudmesh_global'
+  | 'ctr_neuronet_inference'
+  | 'ctr_hyperscale_llm';
 
 export interface ContractTemplate {
   readonly id: ContractTemplateId;
@@ -809,6 +821,8 @@ export interface AchievementDefinition {
   readonly description: string;
   readonly flavorQuote: string;
   readonly points: number;
+  readonly rewardLabel?: string;
+  readonly cosmeticBadge?: string;
 }
 
 export interface DevOpsRankDefinition {
@@ -936,4 +950,72 @@ export interface ClientTrustConfig {
   readonly completionBonusPerLevel: number;
 }
 
+// =============================================================================
+// Phase 4 (v2.0): Eras 3-4 Endgame, IaC Blueprints, Prestige, Offline & OKRs
+// =============================================================================
 
+export type IacBlueprintPresetId = 'k8s_pod_rack' | 'ai_gpu_rack';
+
+export interface IacBlueprintConfig {
+  readonly discountRatio: number;
+  readonly deliverySpeedMultiplier: number;
+}
+
+export interface PrestigeConfig {
+  readonly revenueBonusPerCampus: number;
+  readonly researchSpeedBonusPerCampus: number;
+  readonly maxCampusBonus: number;
+  readonly startingBudgetBonusPerCampus: number;
+  readonly maxStartingBudgetBonus: number;
+}
+
+export interface OfflineHandoverConfig {
+  readonly minAwaySeconds: number;
+  readonly maxAwaySeconds: number;
+  readonly secondsPerShiftTick: number;
+  readonly baseEfficiencyRatio: number;
+  readonly runbookEfficiencyBonus: number;
+  readonly crewEfficiencyBonus: number;
+  readonly maxEfficiencyRatio: number;
+  readonly researchProgressRatio: number;
+}
+
+export type SprintOkrId =
+  | 'okr_sla_steady_30'
+  | 'okr_temp_cool_25'
+  | 'okr_enable_runbook'
+  | 'okr_hire_first_crew'
+  | 'okr_complete_contract'
+  | 'okr_net_profit_400'
+  | 'okr_ops_resolved_3'
+  | 'okr_research_node'
+  | 'okr_sustained_rps_400'
+  | 'okr_k8s_era_mastery';
+
+export type SprintOkrMetric =
+  | 'sla_streak'
+  | 'temp_cool_streak'
+  | 'complete_contract'
+  | 'auto_or_fix_ops'
+  | 'sustained_rps'
+  | 'net_profit'
+  | 'hire_crew'
+  | 'enable_runbooks'
+  | 'research_tech'
+  | 'era_advance';
+
+export interface SprintOkrDefinition {
+  readonly id: SprintOkrId;
+  readonly title: string;
+  readonly description: string;
+  readonly metric: SprintOkrMetric;
+  readonly target: number;
+  readonly minEra: EraId;
+  readonly rewardMoney: number;
+  readonly rewardReputation: number;
+}
+
+export interface SprintOkrsConfig {
+  readonly slaStreakTarget: number;
+  readonly tempCoolCeilingC: number;
+}

@@ -3,6 +3,7 @@ import {
   COMPUTE_RESOURCE_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   ERA3_UNLOCK_REQUIREMENT,
+  ERA4_UNLOCK_REQUIREMENT,
   GRID_TIERS,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
@@ -10,6 +11,7 @@ import {
   MAINTENANCE_CONFIG,
   OVERCLOCK_TIERS_BY_TIER,
   POWER_CONFIG,
+  PRESTIGE_CONFIG,
   RACK_CABINETS_BY_ID,
   ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
@@ -44,6 +46,7 @@ import type {
   LogLevel,
   MaintenanceFeedback,
   PendingDelivery,
+  PrestigeState,
   RackCabinetInstance,
 } from './types.ts';
 
@@ -111,6 +114,7 @@ export function getDerivedModifiers(
   let ramWarningThresholdRatio = COMPUTE_RESOURCE_CONFIG.ramSwapThresholdRatio;
   let tempWarningThresholdC = defaultTempWarn;
   let trafficTrendForecastEnabled = false;
+  let iacBlueprintUnlocked = false;
 
   for (const techId of completedTechIds) {
     const node = TECH_BY_ID[techId];
@@ -237,6 +241,10 @@ export function getDerivedModifiers(
           trafficTrendForecastEnabled =
             applyModifierOp(trafficTrendForecastEnabled ? 1 : 0, modifier) >= 1;
           break;
+        case 'automation.iacBlueprintUnlocked':
+          iacBlueprintUnlocked =
+            applyModifierOp(iacBlueprintUnlocked ? 1 : 0, modifier) >= 1;
+          break;
         default:
           break;
       }
@@ -269,6 +277,7 @@ export function getDerivedModifiers(
     ramWarningThresholdRatio,
     tempWarningThresholdC,
     trafficTrendForecastEnabled,
+    iacBlueprintUnlocked,
   };
 }
 
@@ -936,6 +945,10 @@ export function formatHostname(hardwareId: HardwareId, seq: number): string {
       return `srv-ent2u-${padded}`;
     case 'hw_blade_hypervisor':
       return `hv-blade-${padded}`;
+    case 'hw_k8s_worker_node':
+      return `k8s-node-${padded}`;
+    case 'hw_gpu_ai_cluster':
+      return `ai-gpu-${padded}`;
     case 'hw_firewall_edge':
       return `fw-edge-${padded}`;
     case 'hw_switch_basic':
@@ -948,6 +961,8 @@ export function formatHostname(hardwareId: HardwareId, seq: number): string {
       return `crac-${padded}`;
     case 'hw_cooling_chiller':
       return `chiller-${padded}`;
+    case 'hw_cooling_liquid_loop':
+      return `liq-loop-${padded}`;
     case 'hw_ups_basic':
       return `ups-rack-${padded}`;
     case 'hw_ups_floor':
@@ -1160,7 +1175,36 @@ export function getNextEraRequirement(
 ): EraUnlockRequirement | null {
   if (currentEra === 1) return ERA2_UNLOCK_REQUIREMENT;
   if (currentEra === 2) return ERA3_UNLOCK_REQUIREMENT;
+  if (currentEra === 3) return ERA4_UNLOCK_REQUIREMENT;
   return null;
+}
+
+/**
+ * Computes permanent compounding Prestige ("Nuevo Campus") bonuses across runs.
+ */
+export function getPrestigeBonuses(prestige: PrestigeState): {
+  readonly revenueMultiplier: number;
+  readonly researchSpeedMultiplier: number;
+  readonly startingBudgetBonus: number;
+} {
+  const campuses = Math.max(0, Math.floor(prestige.campusCount));
+  const revBonus = Math.min(
+    PRESTIGE_CONFIG.maxCampusBonus,
+    campuses * PRESTIGE_CONFIG.revenueBonusPerCampus,
+  );
+  const researchBonus = Math.min(
+    PRESTIGE_CONFIG.maxCampusBonus,
+    campuses * PRESTIGE_CONFIG.researchSpeedBonusPerCampus,
+  );
+  const startingBudgetBonus = Math.min(
+    PRESTIGE_CONFIG.maxStartingBudgetBonus,
+    Math.round(campuses * 1000 * PRESTIGE_CONFIG.startingBudgetBonusPerCampus),
+  );
+  return {
+    revenueMultiplier: Math.round((1 + revBonus) * 1000) / 1000,
+    researchSpeedMultiplier: Math.round((1 + researchBonus) * 1000) / 1000,
+    startingBudgetBonus,
+  };
 }
 
 /**

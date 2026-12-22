@@ -169,3 +169,17 @@ flowchart LR
     E2 -->|"Contenedores"| E3
     E3 -->|"IaC + CI/CD"| E4
 ```
+
+---
+
+## Tecnologías Implementadas Eras 3 y 4 (v2.0 Gold Master)
+
+| Era | Tech ID | Nombre | Coste | Ticks | Efecto Principal |
+| :-: | :--- | :--- | ---: | :-: | :--- |
+| `3` | `tech_k8s_hpa_autoscaler` | Autoescalado HPA de Pods | `$18.500` | `65t` | `+18%` densidad cómputo, `+10%` mitigación incidentes |
+| `3` | `tech_liquid_cooling_rack` | Refrigeración Líquida (DTC) | `$16.500` | `60t` | Desbloquea `hw_cooling_liquid_loop`, `+15%` frío, `-10%` W A/C |
+| `3` | `tech_iac_blueprints` | Blueprints IaC (1 Toque) | `$22.000` | `75t` | Habilita `DEPLOY_IAC_BLUEPRINT` (`-10%` dto., envío `2x`) |
+| `3` | `tech_gitops_control_plane` | Plano de Control GitOps | `$42.000` | `110t` | Capstone Era 4 (`roomTier 4`) |
+| `4` | `tech_ai_gpu_fabric` | Tejido GPU/IA Alta Densidad | `$36.000` | `85t` | Desbloquea `hw_gpu_ai_cluster`, `+20%` densidad cómputo |
+| `4` | `tech_autonomous_sre_aiops` | AIOps Autónomo (Five Nines) | `$48.000` | `100t` | `-50%` riesgo OOM, `+15%` mitigación, `+15%` frío |
+

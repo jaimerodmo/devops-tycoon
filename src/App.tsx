@@ -10,7 +10,7 @@ import {
 } from './audio/index.ts';
 import { cycleTacticalViewLens, type TacticalViewLens } from './canvas/isoMath.ts';
 import { PixiCanvas, type CameraFocusTarget } from './canvas/PixiCanvas.tsx';
-import { SIMULATION_CONFIG } from './data/index.ts';
+import { OFFLINE_HANDOVER_CONFIG, SIMULATION_CONFIG } from './data/index.ts';
 import {
   applyAction,
   createInitialState,
@@ -197,7 +197,8 @@ export function App({
   const authUserRef = useRef<AuthUserSummary | null>(initialAuthUser ?? null);
   const [isLoadingAuth, setIsLoadingAuth] = useState<boolean>(
     () =>
-      initialLoadingAuth ?? (initialAuthUser === undefined ? true : false),
+      initialLoadingAuth ??
+      (initialAuthUser === undefined && getSupabaseClient() !== null),
   );
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(
     () => initialPasswordRecovery ?? false,
@@ -408,21 +409,37 @@ export function App({
       setSyncStatus('syncing');
       const resolved = await loadBestSave({ userId });
 
-      if (resolved.source === 'cloud' && resolved.envelope) {
-        applyHydratedState(resolved.envelope.state);
-        setLastCloudSaveAt(resolved.envelope.updatedAt);
-        setSyncStatus('synced');
-        return;
-      }
-
-      if (resolved.source === 'local' && resolved.envelope) {
-        applyHydratedState(resolved.envelope.state);
-        const pushRes = await saveToCloud(resolved.envelope.state);
-        if (pushRes.ok) {
+      if (
+        (resolved.source === 'cloud' || resolved.source === 'local') &&
+        resolved.envelope
+      ) {
+        const parsedAt = Date.parse(resolved.envelope.updatedAt);
+        const elapsedSeconds = Number.isFinite(parsedAt)
+          ? Math.max(0, Math.floor((Date.now() - parsedAt) / 1000))
+          : 0;
+        let hydratedState = resolved.envelope.state;
+        if (
+          elapsedSeconds >= OFFLINE_HANDOVER_CONFIG.minAwaySeconds &&
+          hydratedState.tick >= 10 &&
+          hydratedState.status === 'running'
+        ) {
+          hydratedState = applyAction(hydratedState, {
+            type: 'APPLY_OFFLINE_HANDOVER',
+            elapsedSeconds,
+          });
+        }
+        applyHydratedState(hydratedState);
+        if (resolved.source === 'cloud') {
+          setLastCloudSaveAt(resolved.envelope.updatedAt);
           setSyncStatus('synced');
-          if (pushRes.updatedAt) setLastCloudSaveAt(pushRes.updatedAt);
         } else {
-          setSyncStatus(pushRes.skipped ? 'local' : 'error');
+          const pushRes = await saveToCloud(hydratedState);
+          if (pushRes.ok) {
+            setSyncStatus('synced');
+            if (pushRes.updatedAt) setLastCloudSaveAt(pushRes.updatedAt);
+          } else {
+            setSyncStatus(pushRes.skipped ? 'local' : 'error');
+          }
         }
         return;
       }
@@ -450,10 +467,7 @@ export function App({
 
     const client = getSupabaseClient();
     if (!client) {
-      setAuthUser(null);
       authUserRef.current = null;
-      setSyncStatus('local');
-      setIsLoadingAuth(false);
       return;
     }
 

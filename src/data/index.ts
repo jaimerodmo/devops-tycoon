@@ -11,3 +11,5 @@ export * from './achievements.ts';
 export * from './runbooks.ts';
 export * from './crew.ts';
 export * from './postmortems.ts';
+export * from './offline.ts';
+export * from './okrs.ts';

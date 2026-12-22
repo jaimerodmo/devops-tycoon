@@ -373,7 +373,7 @@ export const ERA2_TECH_TREE: readonly TechNode[] = [
     prerequisites: ['tech_room_expansion_tier2', 'tech_vm_live_migration'],
     moneyCost: 24000,
     researchTicks: 110,
-    unlocksHardwareIds: [],
+    unlocksHardwareIds: ['hw_k8s_worker_node'],
     unlocksEraId: 3,
     modifiers: [
       {
@@ -390,9 +390,174 @@ export const ERA2_TECH_TREE: readonly TechNode[] = [
   },
 ] as const;
 
+/**
+ * Era 3 (Kubernetes) technology tree leading into GitOps, IaC Blueprints, and Liquid Cooling.
+ */
+export const ERA3_TECH_TREE: readonly TechNode[] = [
+  {
+    id: 'tech_k8s_hpa_autoscaler',
+    era: 3,
+    tier: 2,
+    branch: 'ops',
+    name: 'Autoescalado HPA de Pods',
+    description:
+      'Escala réplicas de forma elástica dentro de cada nodo Kubernetes: +18% densidad de cómputo efectivo y +10% mitigación ante incidentes.',
+    prerequisites: ['tech_k8s_orchestration'],
+    moneyCost: 18500,
+    researchTicks: 65,
+    unlocksHardwareIds: [],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'compute.virtualizationDensityMultiplier',
+        operation: 'multiply',
+        value: 1.18,
+      },
+      {
+        target: 'compute.incidentMitigationBonus',
+        operation: 'add',
+        value: 0.1,
+      },
+    ],
+  },
+  {
+    id: 'tech_liquid_cooling_rack',
+    era: 3,
+    tier: 2,
+    branch: 'infra',
+    name: 'Refrigeración Líquida Direct-to-Chip',
+    description:
+      'Desbloquea el Circuito de Refrigeración Líquida (48 uds frío) y mejora la capacidad térmica global un 15% con un 10% menos consumo de A/C.',
+    prerequisites: ['tech_k8s_orchestration'],
+    moneyCost: 16500,
+    researchTicks: 60,
+    unlocksHardwareIds: ['hw_cooling_liquid_loop'],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'cooling.capacityMultiplier',
+        operation: 'multiply',
+        value: 1.15,
+      },
+      {
+        target: 'cooling.powerDrawMultiplier',
+        operation: 'multiply',
+        value: 0.9,
+      },
+    ],
+  },
+  {
+    id: 'tech_iac_blueprints',
+    era: 3,
+    tier: 3,
+    branch: 'sre',
+    name: 'Blueprints IaC (Despliegue en 1 Toque)',
+    description:
+      'Habilita plantillas declarativas de armario completo (10% descuento por lote y 50% de tiempo de envío) desde la Tienda de Racks.',
+    prerequisites: ['tech_k8s_hpa_autoscaler'],
+    moneyCost: 22000,
+    researchTicks: 75,
+    unlocksHardwareIds: [],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'automation.iacBlueprintUnlocked',
+        operation: 'set',
+        value: 1,
+      },
+    ],
+  },
+  {
+    id: 'tech_gitops_control_plane',
+    era: 3,
+    tier: 'capstone',
+    branch: 'capstone',
+    name: 'Plano de Control GitOps (Era 4)',
+    description:
+      'Desbloquea la Era 4 (IaC & GitOps), expande el CPD a Campus Tier-IV y prepara la infraestructura para clústeres GPU/IA.',
+    prerequisites: ['tech_k8s_hpa_autoscaler', 'tech_liquid_cooling_rack'],
+    moneyCost: 42000,
+    researchTicks: 110,
+    unlocksHardwareIds: [],
+    unlocksEraId: 4,
+    modifiers: [
+      {
+        target: 'era.current',
+        operation: 'set',
+        value: 4,
+      },
+      {
+        target: 'room.minRoomTier',
+        operation: 'set',
+        value: 4,
+      },
+    ],
+  },
+] as const;
+
+/**
+ * Era 4 (IaC, GitOps & Hyperscale AI) endgame technologies.
+ */
+export const ERA4_TECH_TREE: readonly TechNode[] = [
+  {
+    id: 'tech_ai_gpu_fabric',
+    era: 4,
+    tier: 3,
+    branch: 'infra',
+    name: 'Tejido GPU/IA de Alta Densidad',
+    description:
+      'Desbloquea el Rack GPU Tensor AI (1.850 RPS · 820 W) y potencia la densidad global de cómputo otro +20%.',
+    prerequisites: ['tech_gitops_control_plane'],
+    moneyCost: 36000,
+    researchTicks: 85,
+    unlocksHardwareIds: ['hw_gpu_ai_cluster'],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'compute.virtualizationDensityMultiplier',
+        operation: 'multiply',
+        value: 1.2,
+      },
+    ],
+  },
+  {
+    id: 'tech_autonomous_sre_aiops',
+    era: 4,
+    tier: 'capstone',
+    branch: 'sre',
+    name: 'AIOps Autónomo (Five Nines)',
+    description:
+      'Reduce el riesgo global de fallos OOM un 50%, aumenta la mitigación de incidentes al máximo y consolida el campus autónomo.',
+    prerequisites: ['tech_gitops_control_plane', 'tech_iac_blueprints'],
+    moneyCost: 48000,
+    researchTicks: 100,
+    unlocksHardwareIds: [],
+    unlocksEraId: null,
+    modifiers: [
+      {
+        target: 'incident.inc_memory_leak_hang.probMultiplier',
+        operation: 'multiply',
+        value: 0.5,
+      },
+      {
+        target: 'compute.incidentMitigationBonus',
+        operation: 'add',
+        value: 0.15,
+      },
+      {
+        target: 'cooling.capacityMultiplier',
+        operation: 'multiply',
+        value: 1.15,
+      },
+    ],
+  },
+] as const;
+
 export const ALL_TECH_TREE: readonly TechNode[] = [
   ...ERA1_TECH_TREE,
   ...ERA2_TECH_TREE,
+  ...ERA3_TECH_TREE,
+  ...ERA4_TECH_TREE,
 ] as const;
 
 export const TECH_BY_ID: Readonly<Record<TechId, TechNode>> =

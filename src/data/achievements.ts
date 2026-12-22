@@ -17,6 +17,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Opera con al menos 2 servidores de cómputo o 2 armarios 5U en el CPD.',
     flavorQuote: '«En mi local funcionaba, pero en rack 1U ya factura.»',
     points: 15,
+    rewardLabel: 'Insignia Rack Starter · +0.5% ingresos',
+    cosmeticBadge: 'RACK-01',
   },
   {
     id: 'ach_first_ssh_fix',
@@ -26,6 +28,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Diagnostica y resuelve tu primer incidente de servidor sin reinicio a ciegas.',
     flavorQuote: '«dmesg nunca miente; el ticket del cliente, casi siempre.»',
     points: 15,
+    rewardLabel: 'Insignia Root Shell · -1% riesgo fallos',
+    cosmeticBadge: 'TTY-0',
   },
   {
     id: 'ach_blackout_ups_survivor',
@@ -35,6 +39,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Mantén el CPD online descargando tus baterías SAI durante un corte o pico eléctrico.',
     flavorQuote: '«Cuando el barrio se queda a oscuras, tus LEDs siguen en verde.»',
     points: 25,
+    rewardLabel: 'Insignia Amber Shield · -1% riesgo fallos',
+    cosmeticBadge: 'UPS-OK',
   },
   {
     id: 'ach_zero_downtime_500',
@@ -44,6 +50,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Mantén un SLA rolling ≥ 99,0% sirviendo tráfico durante 500 ticks consecutivos.',
     flavorQuote: '«Cinco nueves no se prometen en PowerPoint: se sudan en guardia.»',
     points: 35,
+    rewardLabel: 'Insignia Five-Nines · +1% ingresos',
+    cosmeticBadge: '99.999',
   },
   {
     id: 'ach_overclock_master',
@@ -53,6 +61,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Opera servidores con Overclock activo durante 150 ticks sin apagado térmico ni avería PSU.',
     flavorQuote: '«Exprimiendo el silicio al límite sin fundir ni un condensador.»',
     points: 25,
+    rewardLabel: 'Insignia Turbo Tune · +1.5% refrigeración',
+    cosmeticBadge: 'OC-PRO',
   },
   {
     id: 'ach_first_fintech_sla',
@@ -62,6 +72,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Completa un contrato Fintech de alto SLA o 3 contratos comerciales sin incumplimiento.',
     flavorQuote: '«Sus abogados siguen esperando un 503 que jamás llegó.»',
     points: 30,
+    rewardLabel: 'Insignia Compliance · +1% ingresos',
+    cosmeticBadge: 'SOC2',
   },
   {
     id: 'ach_cold_aisle_tier3',
@@ -71,6 +83,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Opera con Contención de Pasillo Frío, Zona de Energía/SAI y al menos 2 armarios 5U.',
     flavorQuote: '«Aire frío delante, escape caliente detrás y auditoría impecable.»',
     points: 30,
+    rewardLabel: 'Insignia Cryo Flow · +2.5% refrigeración',
+    cosmeticBadge: 'TIER-3',
   },
   {
     id: 'ach_energy_whale_dodge',
@@ -80,6 +94,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Mantén beneficio neto positivo durante 15 ticks de crisis energética (≥ +40% luz) usando Eco o sin OC.',
     flavorQuote: '«El Diario del Silicio avisó y tú sí bajaste el diferencial.»',
     points: 20,
+    rewardLabel: 'Insignia Eco Quant · +0.5% ingresos',
+    cosmeticBadge: 'ECO-HQ',
   },
   {
     id: 'ach_era2_virtualizer',
@@ -89,6 +105,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Completa el hito de Era 1 y evoluciona el CPD a Era 2 (Virtualización).',
     flavorQuote: '«Adiós al bare metal solitario; hola hipervisores de alta densidad.»',
     points: 30,
+    rewardLabel: 'Insignia Hypervisor · -1.5% riesgo fallos',
+    cosmeticBadge: 'ERA-2',
   },
   {
     id: 'ach_high_throughput_300',
@@ -98,6 +116,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Alcanza un pico de tráfico real servido de al menos 300 RPS en producción.',
     flavorQuote: '«La fibra arde y el balanceador ni se despeina.»',
     points: 25,
+    rewardLabel: 'Insignia Fiber Core · +0.5% ingresos',
+    cosmeticBadge: '300RPS',
   },
   {
     id: 'ach_treasury_15k',
@@ -107,6 +127,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Acumula $15.000 o más en caja manteniendo una reputación mínima de 75.',
     flavorQuote: '«CapEx amortizado, PUE domado y margen neto para dos vidas.»',
     points: 25,
+    rewardLabel: 'Insignia Treasury · +0.5% ingresos',
+    cosmeticBadge: 'CFO',
   },
   {
     id: 'ach_devops_zen',
@@ -116,6 +138,8 @@ export const ALL_ACHIEVEMENTS: readonly AchievementDefinition[] = [
     description: 'Alcanza el tick 300 con al menos 5 incidentes resueltos sin sufrir jamás un lockout por burnout.',
     flavorQuote: '«Automatización, café a tiempo y cero guardias destructivas.»',
     points: 25,
+    rewardLabel: 'Insignia Calm Ops · -2.5% riesgo fallos',
+    cosmeticBadge: 'ZEN',
   },
 ] as const;
 

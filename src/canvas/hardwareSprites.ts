@@ -2435,6 +2435,10 @@ export function getShortDeliveryLabel(hardwareId: PendingDelivery['hardwareId'])
       return 'Srv 2U';
     case 'hw_blade_hypervisor':
       return 'Blade 2U';
+    case 'hw_k8s_worker_node':
+      return 'K8s 2U';
+    case 'hw_gpu_ai_cluster':
+      return 'GPU AI 2U';
     case 'hw_tower_recycled':
       return 'Torre';
     case 'hw_switch_basic':
@@ -2449,6 +2453,8 @@ export function getShortDeliveryLabel(hardwareId: PendingDelivery['hardwareId'])
       return 'CRAC';
     case 'hw_cooling_chiller':
       return 'Chiller';
+    case 'hw_cooling_liquid_loop':
+      return 'DTC Liq';
     case 'hw_ups_basic':
       return 'SAI 2U';
     case 'hw_ups_floor':
@@ -3609,7 +3615,13 @@ export function buildIsoRackCabinet5uSprite(params: {
   const orderedPayload = [...payloadMounted].sort((a, b) => {
     const rank = (u: HardwareInstance): number => {
       if (u.category === 'power') return 0; // Heavy 2U battery UPS always sits at rack bottom
-      if (u.hardwareId === 'hw_blade_hypervisor') return 1;
+      if (
+        u.hardwareId === 'hw_blade_hypervisor' ||
+        u.hardwareId === 'hw_k8s_worker_node' ||
+        u.hardwareId === 'hw_gpu_ai_cluster'
+      ) {
+        return 1;
+      }
       if (u.hardwareId === 'hw_rack_2u_ent') return 1;
       return 2;
     };
@@ -3622,7 +3634,10 @@ export function buildIsoRackCabinet5uSprite(params: {
     const spanU = Math.max(1, spec.rackUnits);
     if (bayCursor + spanU > payloadBays) break;
     const isUps = unit.category === 'power';
-    const isBlade = unit.hardwareId === 'hw_blade_hypervisor';
+    const isK8s = unit.hardwareId === 'hw_k8s_worker_node';
+    const isGpuAi = unit.hardwareId === 'hw_gpu_ai_cluster';
+    const isBlade =
+      unit.hardwareId === 'hw_blade_hypervisor' || isK8s || isGpuAi;
     const is2uEnt = unit.hardwareId === 'hw_rack_2u_ent';
     const running = isUnitRunning(unit);
     const poweredOff = !unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL';
@@ -3638,11 +3653,15 @@ export function buildIsoRackCabinet5uSprite(params: {
       ? PALETTE.serverOffFace
       : isUps
         ? 0x243244
-        : isBlade
-          ? 0x2f3f52
-          : is2uEnt
-            ? 0x36475e
-            : 0x334155;
+        : isGpuAi
+          ? 0x3b1f4a
+          : isK8s
+            ? 0x1e3a52
+            : isBlade
+              ? 0x2f3f52
+              : is2uEnt
+                ? 0x36475e
+                : 0x334155;
     const accentColor =
       unit.status === 'OFFLINE_BROKEN' || unit.status === 'DISK_FULL'
         ? PALETTE.danger
@@ -3656,7 +3675,11 @@ export function buildIsoRackCabinet5uSprite(params: {
                 ? PALETTE.ocTier2
                 : effectiveOcTier === 1
                   ? PALETTE.ocTier1Bright
-                  : PALETTE.computeBright;
+                  : isGpuAi
+                    ? 0xe879f9
+                    : isK8s
+                      ? 0x22d3ee
+                      : PALETTE.computeBright;
 
     drawBayFace({
       startBay: bayCursor,

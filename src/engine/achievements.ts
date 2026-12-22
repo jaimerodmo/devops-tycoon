@@ -382,3 +382,65 @@ export function getAchievementProgress(
     }
   }
 }
+
+export interface AchievementPassiveBonuses {
+  readonly revenueBonus: number;
+  readonly incidentRiskReduction: number;
+  readonly coolingEfficiencyBonus: number;
+}
+
+/**
+ * Computes modest capped passive gameplay bonuses earned by unlocked achievements.
+ * Returns exact zeroes when no achievements are unlocked so tick-0 balance is untouched.
+ */
+export function getAchievementPassiveBonuses(
+  unlocked: readonly UnlockedAchievement[],
+): AchievementPassiveBonuses {
+  let revenueBonus = 0;
+  let incidentRiskReduction = 0;
+  let coolingEfficiencyBonus = 0;
+
+  for (const entry of unlocked) {
+    switch (entry.id) {
+      case 'ach_first_rack_server':
+      case 'ach_energy_whale_dodge':
+      case 'ach_high_throughput_300':
+      case 'ach_treasury_15k':
+        revenueBonus += 0.005;
+        break;
+      case 'ach_zero_downtime_500':
+      case 'ach_first_fintech_sla':
+        revenueBonus += 0.01;
+        break;
+      case 'ach_first_ssh_fix':
+      case 'ach_blackout_ups_survivor':
+        incidentRiskReduction += 0.01;
+        break;
+      case 'ach_era2_virtualizer':
+        incidentRiskReduction += 0.015;
+        break;
+      case 'ach_devops_zen':
+        incidentRiskReduction += 0.025;
+        break;
+      case 'ach_overclock_master':
+        coolingEfficiencyBonus += 0.015;
+        break;
+      case 'ach_cold_aisle_tier3':
+        coolingEfficiencyBonus += 0.025;
+        break;
+    }
+  }
+
+  return {
+    revenueBonus: Math.min(0.04, Math.round(revenueBonus * 1000) / 1000),
+    incidentRiskReduction: Math.min(
+      0.06,
+      Math.round(incidentRiskReduction * 1000) / 1000,
+    ),
+    coolingEfficiencyBonus: Math.min(
+      0.04,
+      Math.round(coolingEfficiencyBonus * 1000) / 1000,
+    ),
+  };
+}
+

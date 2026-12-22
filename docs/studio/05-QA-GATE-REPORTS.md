@@ -289,3 +289,42 @@
 - **Estado:** **`APPROVED`**
 - **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
 - **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase3-runbooks-crew-lofi-audio` en `main`, iniciar **Fase 4 — Endgame Eras 3–4, Offline Shift Handover, OKRs & Gold Master v2.0**.
+
+---
+
+## CICLO 2 (v2.0) · GATE 4 — Endgame Eras 3–4 (`IN-5`), Offline Shift Handover (`IN-6`), Sprint OKRs & Recompensas de Logros (`IN-8`), Saneamiento Total CI (`0` warnings) y Certificación **Gold Master v2.0** (Fase 4)
+
+- **Fecha:** 2026-12-22
+- **Rama:** `feat/phase4-endgame-offline-okrs-goldmaster-v2` (desde `main` @ `01741d9`, PR #55 merged)
+- **Agentes Participantes:** `02-systems-economy` (`ERA4_UNLOCK_REQUIREMENT`, `IAC_BLUEPRINT_CONFIG`, `PRESTIGE_CONFIG`, hardware Eras 3–4, 6 techs Eras 3–4, 3 contratos globales Enterprise/AI, `offline.ts`, `okrs.ts`, recompensas/insignias en `achievements.ts` y §8 en `02-SYSTEMS-ECONOMY-SPEC.md`), `06-engine-architect` (motor puro `v12`: `offline.ts`, `okrs.ts`, `getAchievementPassiveBonuses`, `getPrestigeBonuses`, 6 acciones `DEPLOY_IAC_BLUEPRINT`/`PRESTIGE_NEW_CAMPUS`/`APPLY_OFFLINE_HANDOVER`/`DISMISS_OFFLINE_HANDOVER`/`CLAIM_OKR_REWARD`/`SKIP_OKR`, `VALID_ACTION_TYPES` completo y migración encadenada `v0..v11 → v12`), `07-art-director-pixi` (etiquetas y paletas Neo-Industrial 2U para `hw_k8s_worker_node` y `hw_gpu_ai_cluster` en `hardwareSprites.ts`), `08-audio-juice` (mapeo SFX en `gameAudioBridge.ts`), `05-ux-ui-designer` (`ShiftHandoverModal`, `SprintOkrCard`, `PRESTIGE_NEW_CAMPUS` e insignias en `EraProgressSheet`, Blueprints IaC y badges Eras 3–4 en Tienda, Smart Auto-Pause offline y saneamiento total de los 12 warnings `oxlint` extrayendo `rackTelemetryHelpers.ts`, `useEngravingPatternIds.ts` y `debugTerminalHelpers.ts`), `09-qa-playtest-lead` (`phase4Endgame.test.ts`, `Phase4EndgameUi.test.tsx`, Gate 4 20-seed Era 1→4 en `soak.test.ts`, eliminación `simulateEra1Progression()`, `src/assets/` borrado, `oxlint --deny-warnings`, pureza `Math.random`/`Date.now`/`new Date`, `0` `:hover` en 19 CSS y certificación Gold Master v2.0), `01-game-director` (ratificación final Gold Master v2.0 y sincronización de `docs/GDD.md`, `docs/ECONOMY.md`, `docs/TECH_TREE.md`).
+
+### 1. Matriz de Validación Técnica (Ciclo 2 · Gate 4 — Gold Master v2.0)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript (`app` + `node strict`)** | `npm run typecheck` | **PASS** | `0` errores en todo el workspace |
+| **Lint Estricto (`--deny-warnings`)** | `npm run lint` (`oxlint --deny-warnings`) | **PASS** | **`0` warnings y `0` errores** en `119` archivos (`503ms`, `116` reglas) |
+| **Vitest Suite Completa** | `npm test` (`vitest run`) | **PASS** | **`35/35` archivos · `245/245` tests en verde** (`15.97s`), incl. `phase4Endgame.test.ts` (`6/6`), `Phase4EndgameUi.test.tsx` (`4/4` DOM real), `balance.test.ts` (`16/16` sin simulador sombra) y `soak.test.ts` (`11/11`) |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `990ms` (`901` módulos, **`0` warnings de chunk**): `index.js` `235.85 kB` (`58.93 kB` gzip), `game-canvas.js` `465.80 kB` (`129.35 kB` gzip), `vendor-pixi.js` `561.75 kB` (`161.21 kB` gzip) |
+| **Endgame Eras 3–4 & Prestigio (`IN-5`)** | `phase4Endgame.test.ts` (`6/6`) + `soak.test.ts` (`Gate 4`) | **PASS** | Transición continua Era 1 → 2 → 3 → 4 (`roomTier 4`, `+$8.000`), Blueprints IaC (`-10%` coste en lote, envío `2x`, armario + 3 entregas atómicas), Prestigio *Nuevo Campus* (`+10%` ingresos/I+D permanente, conserva logros, `saveEpoch + 1`). **Gate 4 (20 semillas Era 1→4):** `0%` softlocks, `0%` bancarrota destructiva y round-trip `v12` exacto |
+| **Offline Shift Handover & OKRs (`IN-6`, `IN-8`)** | `phase4Endgame.test.ts` + `Phase4EndgameUi.test.tsx` (`4/4`) | **PASS** | Ausencia `< 120s` ignorada; tope `8h` (`28.800s` / `480t`); `>= $0` ingresos netos, progreso/cierre I+D y **`0` incidentes/apagones/pérdida SLA**; OKRs de Sprint (`CLAIM_OKR_REWARD`, `SKIP_OKR` sin penalización) y bonos pasivos modestos de logros (`0` en tick 0) |
+| **Migraciones Encadenadas (`v0..v11 → v12`)** | `phase4Endgame.test.ts` + `serialization.test.ts` + `phase3Automation.test.ts` + `achievements.test.ts` | **PASS** | Payloads `v0, v6, v8, v9, v10, v11` migran sin pérdida de dinero, ticks, racks, I+D ni logros a `CURRENT_SAVE_VERSION = 12` |
+| **Pureza, Deuda & UX Móvil** | `GoldMaster.test.tsx` (`4/4`) | **PASS** | **`0` selectores `:hover`** en los **19 archivos CSS** de `src/`; `0` `Math.random(`, `0` `Date.now(`, `0` `new Date(` en todo `src/engine/` y `src/data/`; `src/assets/` huérfanos eliminados; `simulateEra1Progression()` eliminado |
+
+### 2. Resumen Ejecutivo del Ciclo 2 (v2.0 Gold Master)
+
+| Fase / Gate | PR / Rama | Resultado | Hito Principal Entregado |
+| :--- | :--- | :---: | :--- |
+| **Fase 0 / Gate 0** | PR `#52` (`docs/studio-audit-and-proposal`) | **MERGED · APPROVED** | Auditoría forense, Constitución AA/AAA 9 roles, Propuestas `IN-1..IN-8` y Plan |
+| **Fase 1 / Gate 1** | PR `#53` (`feat/phase1-solvency-antistress`) | **MERGED · APPROVED** | Solvencia, Comité Crisis 3 vías, Cozy/Estándar/Hardcore, Auto-Pausa, `saveEpoch` (`v10`) |
+| **Fase 2 / Gate 2** | PR `#54` (`feat/phase2-neo-industrial-visual-ux`) | **MERGED · APPROVED** | *Tactile Neo-Industrial Diorama* (`#131822`), rig 4-dir, dirty-flags y Design System 2.0 |
+| **Fase 3 / Gate 3** | PR `#55` (`feat/phase3-runbooks-crew-lofi-audio`) | **MERGED · APPROVED** | 6 Runbooks IF-THEN, 4 Crew DevOps, Postmortems, VIP y Audio `"Lo-Fi Ops"` (`v11`) |
+| **Fase 4 / Gate 4** | `feat/phase4-endgame-offline-okrs-goldmaster-v2` | **APPROVED (GOLD MASTER v2.0)** | Eras 3–4 (K8s/IaC/IA), Offline Handover, OKRs, Prestigio, `0`-warning CI (`v12`) |
+
+### 3. Veredicto Gate 4 (Ciclo 2 — Gold Master v2.0)
+- **Bloqueantes `P0`/`P1` abiertos:** **`0`**.
+- **Warnings `oxlint --deny-warnings`:** **`0`**.
+- **Estado:** **`APPROVED (GOLD MASTER v2.0)`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Veredicto de Lanzamiento:** **DevOps Tycoon v2.0 Gold Master** cumple integralmente todas las directrices del CEO: rediseño visual *Opción A*, erradicación de bancarrota destructiva en Cozy/Estándar, cero estrés tóxico con automatización completa Runbooks+Crew, Endgame Eras 1–4 con Prestigio, progreso offline respetuoso, OKRs, `0` warnings CI, `35/35` archivos (`245/245` tests) y migraciones `v0..v12`.
+

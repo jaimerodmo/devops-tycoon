@@ -13,6 +13,7 @@ import type {
   GridTierId,
   HardwareCategory,
   HardwareId,
+  IacBlueprintPresetId,
   IncidentFixType,
   IncidentId,
   IncidentRootCause,
@@ -24,6 +25,7 @@ import type {
   RoomTier,
   RunbookRuleId,
   SlaTierId,
+  SprintOkrId,
   TechId,
   ThermalStateId,
   WorldEventId,
@@ -36,11 +38,13 @@ export type {
   CrewShiftMode,
   DiagnosticCommand,
   DifficultyId,
+  IacBlueprintPresetId,
   IncidentFixType,
   IncidentRootCause,
   PostmortemTakeawayId,
   PostmortemTriggerKind,
   RunbookRuleId,
+  SprintOkrId,
 };
 
 /**
@@ -710,12 +714,62 @@ export interface PostmortemsState {
 }
 
 /**
- * Current schema version for serialized GameState snapshots.
- * v11 (Phase 3 v2.0 Runbooks, Crew & Narrative): adds automation (IF-THEN runbooks),
- * crew (multi-specialist team & shifts), postmortems (blameless learning rewards),
- * economy.lastTickCrewSalaries, and contracts.clientTrust.
+ * Summary report displayed by "Parte de Cambio de Turno" after returning from an offline break (v12+).
  */
-export const CURRENT_SAVE_VERSION = 11;
+export interface OfflineHandoverReport {
+  readonly elapsedSeconds: number;
+  readonly shiftTicks: number;
+  readonly efficiencyRatio: number;
+  readonly moneyEarned: number;
+  readonly researchTicksAdvanced: number;
+  readonly completedTechName: string | null;
+  readonly incidentsPrevented: number;
+}
+
+/**
+ * Respectful offline progress state (v12+).
+ */
+export interface OfflineHandoverState {
+  readonly pendingReport: OfflineHandoverReport | null;
+  readonly totalClaimedCount: number;
+  readonly totalOfflineEarned: number;
+}
+
+/**
+ * Active optional Sprint OKR goal (v12+).
+ */
+export interface ActiveSprintOkr {
+  readonly okrId: SprintOkrId;
+  readonly progress: number;
+  readonly target: number;
+  readonly completed: boolean;
+  readonly startedAtTick: number;
+  readonly baselineValue: number;
+}
+
+/**
+ * Optional Sprint OKRs progression state (v12+).
+ */
+export interface SprintOkrsState {
+  readonly activeOkr: ActiveSprintOkr | null;
+  readonly completedCount: number;
+  readonly completedIds: readonly SprintOkrId[];
+}
+
+/**
+ * Permanent Prestige ("Nuevo Campus") progression across runs (v12+).
+ */
+export interface PrestigeState {
+  readonly campusCount: number;
+  readonly totalLifetimeErasCompleted: number;
+}
+
+/**
+ * Current schema version for serialized GameState snapshots.
+ * v12 (Phase 4 v2.0 Gold Master): adds okrs (Sprint OKRs), prestige (Nuevo Campus),
+ * and offlineHandover (Parte de Cambio de Turno), plus Eras 3-4 content.
+ */
+export const CURRENT_SAVE_VERSION = 12;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.
@@ -766,6 +820,9 @@ export interface GameState {
   readonly automation: AutomationState;
   readonly crew: CrewState;
   readonly postmortems: PostmortemsState;
+  readonly okrs: SprintOkrsState;
+  readonly prestige: PrestigeState;
+  readonly offlineHandover: OfflineHandoverState;
   readonly logs: readonly LogEntry[];
   readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly lastActionResult: ActionResult | null;
@@ -808,6 +865,7 @@ export interface DerivedModifiers {
   readonly ramWarningThresholdRatio: number;
   readonly tempWarningThresholdC: number;
   readonly trafficTrendForecastEnabled: boolean;
+  readonly iacBlueprintUnlocked: boolean;
 }
 
 /**
@@ -922,6 +980,18 @@ export type GameAction =
       readonly postmortemId: string;
       readonly takeawayId: PostmortemTakeawayId;
     }
+  | {
+      readonly type: 'DEPLOY_IAC_BLUEPRINT';
+      readonly preset: IacBlueprintPresetId;
+    }
+  | { readonly type: 'PRESTIGE_NEW_CAMPUS' }
+  | {
+      readonly type: 'APPLY_OFFLINE_HANDOVER';
+      readonly elapsedSeconds: number;
+    }
+  | { readonly type: 'DISMISS_OFFLINE_HANDOVER' }
+  | { readonly type: 'CLAIM_OKR_REWARD' }
+  | { readonly type: 'SKIP_OKR' }
   | {
       readonly type: 'ADVANCE_ONBOARDING_STEP';
       readonly stepId?: OnboardingStepId;

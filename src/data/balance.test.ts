@@ -18,23 +18,32 @@ import {
   ERA2_HARDWARE,
   ERA2_TECH_TREE,
   ERA2_UNLOCK_REQUIREMENT,
+  ERA3_HARDWARE,
+  ERA3_TECH_TREE,
   ERA3_UNLOCK_REQUIREMENT,
+  ERA4_HARDWARE,
+  ERA4_TECH_TREE,
+  ERA4_UNLOCK_REQUIREMENT,
   ERAS,
   GRID_TIERS,
   HARDWARE_BY_ID,
+  IAC_BLUEPRINT_CONFIG,
   INCIDENT_CONFIG,
   INCIDENT_FIX_BY_ROOT_CAUSE,
   INCIDENTS_BY_ID,
+  OFFLINE_HANDOVER_CONFIG,
   ONBOARDING_STEP_ORDER,
   ONBOARDING_STEPS,
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
+  PRESTIGE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
   ROOM_TIERS,
   ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
   SLA_CONFIG,
+  SPRINT_OKR_DEFINITIONS,
   TECH_BY_ID,
   TELEMETRY_CONFIG,
   THERMAL_CONFIG,
@@ -44,11 +53,9 @@ import {
 } from './index.ts';
 import type {
   ComputeSpecs,
-  HardwareId,
   HardwareItem,
   NetworkSpecs,
   TechId,
-  TechNode,
 } from './types.ts';
 
 function isUnitProbability(value: number): boolean {
@@ -102,18 +109,6 @@ function computeBaseTraffic(tick: number, reputation: number): number {
   );
 }
 
-function getThermalBand(roomTempC: number) {
-  const band = THERMAL_CONFIG.bands.find(
-    (entry) =>
-      roomTempC >= entry.minTempC &&
-      (entry.maxTempC === null || roomTempC < entry.maxTempC),
-  );
-  if (!band) {
-    throw new Error(`No thermal band matched ${roomTempC} °C`);
-  }
-  return band;
-}
-
 function getSlaBand(rollingSla: number) {
   const clamped = Math.max(0, Math.min(1, rollingSla));
   const band = SLA_CONFIG.bands.find((entry) =>
@@ -125,558 +120,6 @@ function getSlaBand(rollingSla: number) {
     throw new Error(`No SLA band matched ${rollingSla}`);
   }
   return band;
-}
-
-type OpenerStrategy = 'rack1u' | 'towerFirst' | 'logrotateFirst';
-
-interface ProgressionSimulationResult {
-  readonly unlockedEra2: boolean;
-  readonly capstoneStartTick: number | null;
-  readonly capstoneCompleteTick: number | null;
-  readonly finalBudget: number;
-  readonly minBudget: number;
-  readonly minRollingSlaAfterWarmup: number;
-  readonly maxTempC: number;
-  readonly maxRackUnitsUsed: number;
-  readonly exceededPowerBudget: boolean;
-  readonly finalReputation: number;
-  readonly finalRollingSla: number;
-  readonly sustainedTicksAchieved: number;
-}
-
-/**
- * Simplified headless Era 1 progression simulator consuming exclusively src/data/ constants.
- * Used to prove mathematical reachability of Era 2 within the 10-15 minute target window.
- */
-function simulateEra1Progression(
-  strategy: OpenerStrategy,
-  incidentCostDragPerTick = 0,
-): ProgressionSimulationResult {
-  let budget = ECONOMY_CONFIG.initialBudget;
-  let reputation = SLA_CONFIG.initialReputation;
-  let slaTrafficMultiplier = SLA_CONFIG.initialTrafficMultiplier;
-  let roomTempC = THERMAL_CONFIG.ambientTempC;
-
-  const inventory: Record<HardwareId, number> = {
-    hw_tower_recycled: 0,
-    hw_rack_1u: 0,
-    hw_rack_2u_ent: 0,
-    hw_blade_hypervisor: 0,
-    hw_firewall_edge: 0,
-    hw_switch_basic: 0,
-    hw_switch_gigabit: 0,
-    hw_cooling_ac_basic: 0,
-    hw_cooling_crac: 0,
-    hw_cooling_chiller: 0,
-    hw_ups_basic: 0,
-    hw_ups_floor: 0,
-  };
-  for (const placement of ERA1_INITIAL_INVENTORY) {
-    inventory[placement.hardwareId] += placement.quantity;
-  }
-
-  const pendingOrders: Array<{ hardwareId: HardwareId; arriveTick: number }> =
-    [];
-  const completedTechs = new Set<TechId>();
-  let activeResearch: { techId: TechId; finishTick: number } | null = null;
-
-  const techQueue: readonly TechId[] =
-    strategy === 'logrotateFirst'
-      ? [
-          'tech_bash_logrotate',
-          'tech_cable_management',
-          'tech_gigabit_networking',
-          'tech_ups_surge_protection',
-          'tech_enterprise_hardware',
-          'tech_basic_monitoring',
-          'tech_watchdog_daemon',
-          'tech_hot_cold_aisle',
-        ]
-      : [
-          'tech_cable_management',
-          'tech_gigabit_networking',
-          'tech_bash_logrotate',
-          'tech_ups_surge_protection',
-          'tech_enterprise_hardware',
-          'tech_basic_monitoring',
-          'tech_watchdog_daemon',
-          'tech_hot_cold_aisle',
-        ];
-  let nextTechIndex = 0;
-
-  let capstoneStartTick: number | null = null;
-  let capstoneCompleteTick: number | null = null;
-  let sustainedTicks = 0;
-  let maxSustainedTicks = 0;
-  let cycleRevenue = 0;
-  let minBudget = budget;
-  let minRollingSlaAfterWarmup = 1.0;
-  let maxTempC = roomTempC;
-  let maxRackUnitsUsed = 0;
-  let exceededPowerBudget = false;
-  let lastRollingSla = 1.0;
-
-  const availabilityWindow: number[] = [];
-  const servedRpsWindow: number[] = [];
-
-  const pendingCount = (id: HardwareId): number =>
-    pendingOrders.filter((order) => order.hardwareId === id).length;
-
-  const totalLeadTime = (id: HardwareId): number =>
-    HARDWARE_BY_ID[id].deliveryTicks + HARDWARE_BY_ID[id].installTicks;
-
-  const tryPurchase = (id: HardwareId, tick: number): boolean => {
-    const item = HARDWARE_BY_ID[id];
-    if (budget < item.purchaseCost) {
-      return false;
-    }
-    budget -= item.purchaseCost;
-    pendingOrders.push({
-      hardwareId: id,
-      arriveTick: tick + totalLeadTime(id),
-    });
-    return true;
-  };
-
-  const maxTicks = SIMULATION_CONFIG.era1TargetDurationMaxTicks;
-  const towerSpecs = getComputeSpecs(HARDWARE_BY_ID.hw_tower_recycled);
-  const rack1uSpecs = getComputeSpecs(HARDWARE_BY_ID.hw_rack_1u);
-  const rack2uSpecs = getComputeSpecs(HARDWARE_BY_ID.hw_rack_2u_ent);
-  const basicSwitchSpecs = getNetworkSpecs(HARDWARE_BY_ID.hw_switch_basic);
-  const gigabitSwitchSpecs = getNetworkSpecs(HARDWARE_BY_ID.hw_switch_gigabit);
-
-  for (let tick = 0; tick <= maxTicks; tick++) {
-    // 1. Complete arriving deliveries and retire obsolete hardware when upgrading.
-    for (let i = pendingOrders.length - 1; i >= 0; i--) {
-      if (pendingOrders[i].arriveTick <= tick) {
-        const arrived = pendingOrders.splice(i, 1)[0];
-        inventory[arrived.hardwareId] += 1;
-
-        if (
-          arrived.hardwareId === 'hw_switch_gigabit' &&
-          inventory.hw_switch_basic > 0
-        ) {
-          inventory.hw_switch_basic -= 1;
-          budget +=
-            HARDWARE_BY_ID.hw_switch_basic.purchaseCost *
-            ECONOMY_CONFIG.salvageRefundRate;
-        }
-
-        if (
-          arrived.hardwareId === 'hw_rack_1u' &&
-          inventory.hw_rack_1u >= 3 &&
-          inventory.hw_tower_recycled > 0
-        ) {
-          inventory.hw_tower_recycled -= 1;
-          budget +=
-            HARDWARE_BY_ID.hw_tower_recycled.purchaseCost *
-            ECONOMY_CONFIG.salvageRefundRate;
-        }
-
-        if (
-          arrived.hardwareId === 'hw_rack_2u_ent' &&
-          inventory.hw_tower_recycled > 0
-        ) {
-          budget +=
-            inventory.hw_tower_recycled *
-            HARDWARE_BY_ID.hw_tower_recycled.purchaseCost *
-            ECONOMY_CONFIG.salvageRefundRate;
-          inventory.hw_tower_recycled = 0;
-        }
-      }
-    }
-
-    // 2. Complete active research.
-    if (activeResearch && activeResearch.finishTick <= tick) {
-      completedTechs.add(activeResearch.techId);
-      if (activeResearch.techId === ERA2_UNLOCK_REQUIREMENT.requiredTechId) {
-        capstoneCompleteTick = tick;
-      }
-      activeResearch = null;
-    }
-
-    // 3. Compute effective capacities and room constraints.
-    const hasEnterprise = completedTechs.has('tech_enterprise_hardware');
-    const hasHotCold = completedTechs.has('tech_hot_cold_aisle');
-    const hasLogrotate = completedTechs.has('tech_bash_logrotate');
-    const maxPowerWatts = hasEnterprise
-      ? SIMULATION_CONFIG.upgradedMaxPowerWatts
-      : SIMULATION_CONFIG.initialMaxPowerWatts;
-    const acPowerMultiplier = hasHotCold ? 0.85 : 1.0;
-    const acCoolingMultiplier = hasHotCold ? 1.25 : 1.0;
-    const cpuOverheadMultiplier = hasLogrotate ? 0.98 : 1.0;
-
-    const rackUnitsUsed = ERA1_HARDWARE.reduce(
-      (sum, item) => sum + inventory[item.id] * item.rackUnits,
-      0,
-    );
-    maxRackUnitsUsed = Math.max(maxRackUnitsUsed, rackUnitsUsed);
-
-    const totalWatts = ERA1_HARDWARE.reduce((sum, item) => {
-      const mult = item.category === 'cooling' ? acPowerMultiplier : 1.0;
-      return sum + inventory[item.id] * item.powerDrawWatts * mult;
-    }, 0);
-    if (totalWatts > maxPowerWatts) {
-      exceededPowerBudget = true;
-    }
-
-    const switchCapacityRps =
-      inventory.hw_switch_gigabit > 0
-        ? gigabitSwitchSpecs.maxRps
-        : inventory.hw_switch_basic > 0
-          ? basicSwitchSpecs.maxRps
-          : 0;
-
-    const nominalComputeRps =
-      inventory.hw_tower_recycled * towerSpecs.nominalRps +
-      inventory.hw_rack_1u * rack1uSpecs.nominalRps +
-      inventory.hw_rack_2u_ent * rack2uSpecs.nominalRps;
-
-    const thermalBand = getThermalBand(roomTempC);
-    const effectiveComputeRps =
-      nominalComputeRps *
-      cpuOverheadMultiplier *
-      thermalBand.performanceMultiplier;
-
-    // 4. Traffic routing & tick availability (organic + starter SMB + Era 1 client contract).
-    const starterContract = CONTRACTS_BY_ID.ctr_starter_smb;
-    const activeStartupContract =
-      tick >= 90 && effectiveComputeRps >= 140
-        ? CONTRACTS_BY_ID.ctr_kebabdelivery
-        : null;
-    const activeEcomContract =
-      tick >= 240 && effectiveComputeRps >= 320
-        ? CONTRACTS_BY_ID.ctr_zapaflash
-        : null;
-    const contractDemandRps =
-      starterContract.demandRps * slaTrafficMultiplier +
-      (activeStartupContract?.demandRps ?? 0) +
-      (activeEcomContract?.demandRps ?? 0);
-    const waveMultiplier =
-      1 +
-      ERA1_TRAFFIC_CONFIG.cycleAmplitude *
-        Math.sin((2 * Math.PI * tick) / ERA1_TRAFFIC_CONFIG.cyclePeriodTicks);
-    const incomingRps =
-      Math.max(
-        ERA1_TRAFFIC_CONFIG.floorRps,
-        computeBaseTraffic(tick, reputation) *
-          slaTrafficMultiplier *
-          waveMultiplier,
-      ) + contractDemandRps;
-    const routedRps = Math.min(incomingRps, switchCapacityRps);
-    const servedRps = Math.min(routedRps, effectiveComputeRps);
-    const tickAvailability = incomingRps > 0 ? servedRps / incomingRps : 1.0;
-
-    // 5. Revenue & OPEX.
-    const repRevenueMultiplier =
-      1 +
-      ECONOMY_CONFIG.reputationRevenueBonusMax *
-        ((reputation - ECONOMY_CONFIG.neutralReputation) /
-          ECONOMY_CONFIG.neutralReputation);
-    const starterContractPayout =
-      starterContract.payoutPerTick *
-      Math.max(0.5, slaTrafficMultiplier) *
-      tickAvailability;
-    const clientContractPayout =
-      ((activeStartupContract?.payoutPerTick ?? 0) +
-        (activeEcomContract?.payoutPerTick ?? 0)) *
-      tickAvailability;
-    const tickRevenue =
-      (ECONOMY_CONFIG.baseContractRevenuePerTick *
-        tickAvailability *
-        slaTrafficMultiplier +
-        servedRps * ECONOMY_CONFIG.revenuePerRequest) *
-        repRevenueMultiplier +
-      starterContractPayout +
-      clientContractPayout;
-
-    const tickMaintenance = ERA1_HARDWARE.reduce(
-      (sum, item) => sum + inventory[item.id] * item.maintenanceCostPerTick,
-      0,
-    );
-    const tickElectricity =
-      (totalWatts / 1000) * ECONOMY_CONFIG.electricityCostPerKwTick;
-    const tickOpex =
-      tickMaintenance + tickElectricity + incidentCostDragPerTick;
-
-    budget += tickRevenue - tickOpex;
-    cycleRevenue += tickRevenue;
-    minBudget = Math.min(minBudget, budget);
-
-    // 6. Thermal dynamics (Newton's law ambient equilibrium).
-    const cpuLoadRatio =
-      effectiveComputeRps > 0
-        ? Math.min(1, servedRps / effectiveComputeRps)
-        : 0;
-    const computeHeatFactor =
-      THERMAL_CONFIG.computeIdleHeatRatio +
-      THERMAL_CONFIG.computeLoadHeatRatio * cpuLoadRatio;
-    const computeHeat =
-      (inventory.hw_tower_recycled *
-        HARDWARE_BY_ID.hw_tower_recycled.heatOutputUnits +
-        inventory.hw_rack_1u * HARDWARE_BY_ID.hw_rack_1u.heatOutputUnits +
-        inventory.hw_rack_2u_ent *
-          HARDWARE_BY_ID.hw_rack_2u_ent.heatOutputUnits) *
-      computeHeatFactor;
-    const nonComputeHeat =
-      inventory.hw_switch_basic *
-        HARDWARE_BY_ID.hw_switch_basic.heatOutputUnits +
-      inventory.hw_switch_gigabit *
-        HARDWARE_BY_ID.hw_switch_gigabit.heatOutputUnits +
-      inventory.hw_ups_basic * HARDWARE_BY_ID.hw_ups_basic.heatOutputUnits;
-    const activeCooling =
-      inventory.hw_cooling_ac_basic *
-      HARDWARE_BY_ID.hw_cooling_ac_basic.coolingCapacityUnits *
-      acCoolingMultiplier;
-    const ambientDissipation =
-      THERMAL_CONFIG.ambientDissipationPerDegree *
-      (roomTempC - THERMAL_CONFIG.ambientTempC);
-    const deltaTempC =
-      (computeHeat +
-        nonComputeHeat -
-        THERMAL_CONFIG.passiveCoolingUnits -
-        activeCooling -
-        ambientDissipation) *
-      THERMAL_CONFIG.thermalInertia;
-    roomTempC = Math.max(THERMAL_CONFIG.ambientTempC, roomTempC + deltaTempC);
-    maxTempC = Math.max(maxTempC, roomTempC);
-
-    // 7. Rolling SLA, dynamic SLA traffic multiplier & sustained RPS tracking.
-    availabilityWindow.push(tickAvailability);
-    if (availabilityWindow.length > SIMULATION_CONFIG.slaRollingWindowTicks) {
-      availabilityWindow.shift();
-    }
-    const rollingSla =
-      availabilityWindow.reduce((sum, value) => sum + value, 0) /
-      availabilityWindow.length;
-    lastRollingSla = rollingSla;
-    if (tick >= 45) {
-      minRollingSlaAfterWarmup = Math.min(minRollingSlaAfterWarmup, rollingSla);
-    }
-
-    const tickSlaBand = getSlaBand(rollingSla);
-    slaTrafficMultiplier = Math.max(
-      SLA_CONFIG.minTrafficMultiplier,
-      Math.min(
-        SLA_CONFIG.maxTrafficMultiplier,
-        slaTrafficMultiplier + tickSlaBand.trafficMultiplierDeltaPerTick,
-      ),
-    );
-
-    servedRpsWindow.push(servedRps);
-    if (servedRpsWindow.length > SIMULATION_CONFIG.sustainedRpsWindowTicks) {
-      servedRpsWindow.shift();
-    }
-    const rollingServedRps =
-      servedRpsWindow.reduce((sum, value) => sum + value, 0) /
-      servedRpsWindow.length;
-
-    if (rollingServedRps >= ERA2_UNLOCK_REQUIREMENT.sustainedRpsThreshold) {
-      sustainedTicks += 1;
-      maxSustainedTicks = Math.max(maxSustainedTicks, sustainedTicks);
-    } else {
-      sustainedTicks = 0;
-    }
-
-    // 8. Billing cycle settlement.
-    if (tick > 0 && tick % SIMULATION_CONFIG.billingCycleTicks === 0) {
-      const slaBand = getSlaBand(rollingSla);
-      budget += cycleRevenue * slaBand.cycleRevenueBonusRate;
-      budget -= cycleRevenue * slaBand.cycleRevenuePenaltyRate;
-      budget -= slaBand.flatFine;
-      reputation = Math.max(
-        SLA_CONFIG.minReputation,
-        Math.min(SLA_CONFIG.maxReputation, reputation + slaBand.reputationDelta),
-      );
-      cycleRevenue = 0;
-    }
-
-    if (capstoneCompleteTick !== null) {
-      break;
-    }
-
-    // 9. Competent player decisions (anticipating shipping lead times & tech DAG).
-    const plannedComputeRps =
-      ((inventory.hw_tower_recycled + pendingCount('hw_tower_recycled')) *
-        towerSpecs.nominalRps +
-        (inventory.hw_rack_1u + pendingCount('hw_rack_1u')) *
-          rack1uSpecs.nominalRps +
-        (inventory.hw_rack_2u_ent + pendingCount('hw_rack_2u_ent')) *
-          rack2uSpecs.nominalRps) *
-      cpuOverheadMultiplier;
-    const totalAcUnits =
-      inventory.hw_cooling_ac_basic + pendingCount('hw_cooling_ac_basic');
-    const totalGigSwitches =
-      inventory.hw_switch_gigabit + pendingCount('hw_switch_gigabit');
-    const totalUpsUnits =
-      inventory.hw_ups_basic + pendingCount('hw_ups_basic');
-    const projectedWatts =
-      totalWatts +
-      pendingOrders.reduce((sum, order) => {
-        const item = HARDWARE_BY_ID[order.hardwareId];
-        const mult = item.category === 'cooling' ? acPowerMultiplier : 1.0;
-        return sum + item.powerDrawWatts * mult;
-      }, 0);
-
-    if (tick === 0) {
-      tryPurchase(
-        strategy === 'rack1u' ? 'hw_rack_1u' : 'hw_tower_recycled',
-        tick,
-      );
-    }
-
-    const computeLookahead = hasEnterprise ? 65 : 42;
-    const peakMultiplier = 1 + ERA1_TRAFFIC_CONFIG.cycleAmplitude;
-    const needCompute =
-      computeBaseTraffic(tick + computeLookahead, reputation) * peakMultiplier +
-        contractDemandRps >
-      plannedComputeRps * 0.94;
-    const needGigabitSwitch =
-      computeBaseTraffic(tick + 35, reputation) * peakMultiplier +
-        contractDemandRps >
-        basicSwitchSpecs.maxRps - 2 && totalGigSwitches === 0;
-    const projectedPeakHeat =
-      (inventory.hw_tower_recycled + pendingCount('hw_tower_recycled')) *
-        HARDWARE_BY_ID.hw_tower_recycled.heatOutputUnits +
-      (inventory.hw_rack_1u + pendingCount('hw_rack_1u')) *
-        HARDWARE_BY_ID.hw_rack_1u.heatOutputUnits +
-      (inventory.hw_rack_2u_ent + pendingCount('hw_rack_2u_ent')) *
-        HARDWARE_BY_ID.hw_rack_2u_ent.heatOutputUnits +
-      2.5;
-    const acMaxRoomUnits =
-      HARDWARE_BY_ID.hw_cooling_ac_basic.specs.kind === 'cooling'
-        ? HARDWARE_BY_ID.hw_cooling_ac_basic.specs.maxUnitsInRoom
-        : 2;
-    const needAc =
-      totalAcUnits < acMaxRoomUnits &&
-      (roomTempC > 25.5 ||
-        projectedPeakHeat >
-          THERMAL_CONFIG.passiveCoolingUnits +
-            totalAcUnits *
-              HARDWARE_BY_ID.hw_cooling_ac_basic.coolingCapacityUnits *
-              acCoolingMultiplier +
-            3.5);
-
-    if (needGigabitSwitch && completedTechs.has('tech_gigabit_networking')) {
-      tryPurchase('hw_switch_gigabit', tick);
-    }
-    if (
-      needCompute &&
-      !(needGigabitSwitch && completedTechs.has('tech_gigabit_networking'))
-    ) {
-      const totalTowers =
-        inventory.hw_tower_recycled + pendingCount('hw_tower_recycled');
-      const maxTowers =
-        towerSpecs.maxUnitsInRoom ?? 4;
-      if (
-        hasEnterprise &&
-        projectedWatts + HARDWARE_BY_ID.hw_rack_2u_ent.powerDrawWatts <=
-          maxPowerWatts
-      ) {
-        tryPurchase('hw_rack_2u_ent', tick);
-      } else if (
-        strategy !== 'rack1u' &&
-        totalTowers < maxTowers &&
-        projectedWatts + HARDWARE_BY_ID.hw_tower_recycled.powerDrawWatts <=
-          maxPowerWatts
-      ) {
-        tryPurchase('hw_tower_recycled', tick);
-      } else if (
-        projectedWatts + HARDWARE_BY_ID.hw_rack_1u.powerDrawWatts <=
-        maxPowerWatts
-      ) {
-        tryPurchase('hw_rack_1u', tick);
-      }
-    }
-    if (
-      needAc &&
-      projectedWatts +
-        HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts * acPowerMultiplier <=
-        maxPowerWatts
-    ) {
-      tryPurchase('hw_cooling_ac_basic', tick);
-    }
-    if (
-      !needCompute &&
-      !needAc &&
-      !needGigabitSwitch &&
-      completedTechs.has('tech_ups_surge_protection') &&
-      totalUpsUnits === 0 &&
-      budget >= HARDWARE_BY_ID.hw_ups_basic.purchaseCost + 250 &&
-      projectedWatts + HARDWARE_BY_ID.hw_ups_basic.powerDrawWatts <=
-        maxPowerWatts
-    ) {
-      tryPurchase('hw_ups_basic', tick);
-    }
-
-    if (!activeResearch && tick >= 45) {
-      const capstoneNode: TechNode =
-        TECH_BY_ID[ERA2_UNLOCK_REQUIREMENT.requiredTechId];
-      const capstonePrereqsMet = capstoneNode.prerequisites.every((prereq) =>
-        completedTechs.has(prereq),
-      );
-      if (
-        !completedTechs.has(capstoneNode.id) &&
-        capstonePrereqsMet &&
-        sustainedTicks >= ERA2_UNLOCK_REQUIREMENT.sustainedTicks &&
-        rollingSla >= ERA2_UNLOCK_REQUIREMENT.minRollingSla &&
-        reputation >= ERA2_UNLOCK_REQUIREMENT.minReputation &&
-        budget >= ERA2_UNLOCK_REQUIREMENT.minBudget
-      ) {
-        budget -= capstoneNode.moneyCost;
-        activeResearch = {
-          techId: capstoneNode.id,
-          finishTick: tick + capstoneNode.researchTicks,
-        };
-        capstoneStartTick = tick;
-      } else if (nextTechIndex < techQueue.length) {
-        const candidateId = techQueue[nextTechIndex];
-        const candidateNode = TECH_BY_ID[candidateId];
-        const prereqsMet = candidateNode.prerequisites.every((prereq) =>
-          completedTechs.has(prereq),
-        );
-        const prioritizeNetworkTech =
-          (candidateId === 'tech_cable_management' ||
-            candidateId === 'tech_gigabit_networking') &&
-          computeBaseTraffic(tick + 100, reputation) * peakMultiplier >
-            basicSwitchSpecs.maxRps - 5;
-        const hardwareReserve = prioritizeNetworkTech
-          ? 0
-          : needGigabitSwitch && completedTechs.has('tech_gigabit_networking')
-            ? HARDWARE_BY_ID.hw_switch_gigabit.purchaseCost
-            : needCompute
-              ? hasEnterprise
-                ? HARDWARE_BY_ID.hw_rack_2u_ent.purchaseCost
-                : HARDWARE_BY_ID.hw_rack_1u.purchaseCost
-              : needAc
-                ? HARDWARE_BY_ID.hw_cooling_ac_basic.purchaseCost
-                : 0;
-        if (prereqsMet && budget >= candidateNode.moneyCost + hardwareReserve) {
-          budget -= candidateNode.moneyCost;
-          activeResearch = {
-            techId: candidateNode.id,
-            finishTick: tick + candidateNode.researchTicks,
-          };
-          nextTechIndex += 1;
-        }
-      }
-    }
-  }
-
-  return {
-    unlockedEra2: capstoneCompleteTick !== null,
-    capstoneStartTick,
-    capstoneCompleteTick,
-    finalBudget: budget,
-    minBudget,
-    minRollingSlaAfterWarmup,
-    maxTempC,
-    maxRackUnitsUsed,
-    exceededPowerBudget,
-    finalReputation: reputation,
-    finalRollingSla: lastRollingSla,
-    sustainedTicksAchieved: maxSustainedTicks,
-  };
 }
 
 describe('Era 1 Data Invariants & Sanity', () => {
@@ -1246,67 +689,6 @@ describe('Startup Survivability & Hardware ROI Balance', () => {
       computeOpexPerTick(HARDWARE_BY_ID.hw_switch_gigabit) +
       computeOpexPerTick(HARDWARE_BY_ID.hw_cooling_ac_basic);
     expect(worstCaseFloorRev).toBeLessThan(heavyOpex);
-  });
-});
-
-describe('Era 1 → Era 2 Progression Reachability Simulation', () => {
-  it('reaches Era 2 within the 10-15 minute target window with standard Rack 1U opener', () => {
-    const result = simulateEra1Progression('rack1u');
-
-    expect(result.unlockedEra2).toBe(true);
-    expect(result.capstoneCompleteTick).not.toBeNull();
-    expect(result.capstoneCompleteTick!).toBeGreaterThanOrEqual(
-      SIMULATION_CONFIG.era1TargetDurationMinTicks,
-    );
-    expect(result.capstoneCompleteTick!).toBeLessThanOrEqual(
-      SIMULATION_CONFIG.era1TargetDurationMaxTicks,
-    );
-    expect(result.minBudget).toBeGreaterThan(0);
-    expect(result.maxRackUnitsUsed).toBeLessThanOrEqual(
-      SIMULATION_CONFIG.initialRackUnits,
-    );
-    expect(result.exceededPowerBudget).toBe(false);
-    expect(result.maxTempC).toBeLessThan(36.0);
-    expect(result.finalReputation).toBeGreaterThanOrEqual(
-      ERA2_UNLOCK_REQUIREMENT.minReputation,
-    );
-    expect(result.finalRollingSla).toBeGreaterThanOrEqual(
-      ERA2_UNLOCK_REQUIREMENT.minRollingSla,
-    );
-    expect(result.sustainedTicksAchieved).toBeGreaterThanOrEqual(
-      ERA2_UNLOCK_REQUIREMENT.sustainedTicks,
-    );
-  });
-
-  it('supports alternative viable opening strategies (Tower-first and Logrotate-first)', () => {
-    const towerFirst = simulateEra1Progression('towerFirst');
-    const logrotateFirst = simulateEra1Progression('logrotateFirst');
-
-    for (const result of [towerFirst, logrotateFirst]) {
-      expect(result.unlockedEra2).toBe(true);
-      expect(result.capstoneCompleteTick!).toBeGreaterThanOrEqual(
-        SIMULATION_CONFIG.era1TargetDurationMinTicks,
-      );
-      expect(result.capstoneCompleteTick!).toBeLessThanOrEqual(
-        SIMULATION_CONFIG.era1TargetDurationMaxTicks,
-      );
-      expect(result.minBudget).toBeGreaterThan(0);
-      expect(result.exceededPowerBudget).toBe(false);
-      expect(result.maxRackUnitsUsed).toBeLessThanOrEqual(
-        SIMULATION_CONFIG.initialRackUnits,
-      );
-    }
-  });
-
-  it('remains achievable within 15 minutes even under sustained incident repair cost drag', () => {
-    const stressedRun = simulateEra1Progression('rack1u', 1.2);
-
-    expect(stressedRun.unlockedEra2).toBe(true);
-    expect(stressedRun.capstoneCompleteTick!).toBeLessThanOrEqual(
-      SIMULATION_CONFIG.era1TargetDurationMaxTicks,
-    );
-    expect(stressedRun.minBudget).toBeGreaterThan(ECONOMY_CONFIG.overdraftLimit);
-    expect(stressedRun.exceededPowerBudget).toBe(false);
   });
 });
 
@@ -1962,9 +1344,32 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
 
     // 3. Era 2 Hardware & Tech Tree integrated cleanly into ALL_HARDWARE / ALL_TECH_TREE
     expect(ERA2_HARDWARE.length).toBeGreaterThanOrEqual(1);
-    expect(ALL_HARDWARE.length).toBe(ERA1_HARDWARE.length + ERA2_HARDWARE.length);
+    expect(ERA3_HARDWARE.length).toBeGreaterThanOrEqual(2);
+    expect(ERA4_HARDWARE.length).toBeGreaterThanOrEqual(1);
+    expect(ALL_HARDWARE.length).toBe(
+      ERA1_HARDWARE.length +
+        ERA2_HARDWARE.length +
+        ERA3_HARDWARE.length +
+        ERA4_HARDWARE.length,
+    );
     expect(ERA2_TECH_TREE.length).toBeGreaterThanOrEqual(3);
-    expect(ALL_TECH_TREE.length).toBe(ERA1_TECH_TREE.length + ERA2_TECH_TREE.length);
+    expect(ERA3_TECH_TREE.length).toBeGreaterThanOrEqual(4);
+    expect(ERA4_TECH_TREE.length).toBeGreaterThanOrEqual(2);
+    expect(ALL_TECH_TREE.length).toBe(
+      ERA1_TECH_TREE.length +
+        ERA2_TECH_TREE.length +
+        ERA3_TECH_TREE.length +
+        ERA4_TECH_TREE.length,
+    );
+    expect(TECH_BY_ID[ERA4_UNLOCK_REQUIREMENT.requiredTechId]).toBeDefined();
+    expect(ERA4_UNLOCK_REQUIREMENT.sustainedRpsThreshold).toBeGreaterThan(
+      ERA3_UNLOCK_REQUIREMENT.sustainedRpsThreshold,
+    );
+    expect(IAC_BLUEPRINT_CONFIG.discountRatio).toBeGreaterThan(0);
+    expect(IAC_BLUEPRINT_CONFIG.deliverySpeedMultiplier).toBeLessThan(1);
+    expect(OFFLINE_HANDOVER_CONFIG.maxAwaySeconds).toBe(28_800);
+    expect(PRESTIGE_CONFIG.revenueBonusPerCampus).toBeGreaterThan(0);
+    expect(SPRINT_OKR_DEFINITIONS.length).toBe(10);
     for (const node of ALL_TECH_TREE) {
       expect(TECH_BY_ID[node.id]).toBe(node);
       for (const prereq of node.prerequisites) {

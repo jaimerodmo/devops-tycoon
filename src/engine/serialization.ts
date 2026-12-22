@@ -3,6 +3,7 @@ import {
   ALL_ACHIEVEMENTS,
   ALL_CREW_ROLE_IDS,
   ALL_RUNBOOK_IDS,
+  ALL_SPRINT_OKR_IDS,
   BURNOUT_CONFIG,
   CLIENT_TRUST_CONFIG,
   CONTRACTS_BY_ID,
@@ -22,6 +23,7 @@ import {
   RUNBOOKS_BY_ID,
   RUNBOOKS_CONFIG,
   SLA_CONFIG,
+  SPRINT_OKRS_BY_ID,
   TECH_BY_ID,
   TELEMETRY_CONFIG,
   THERMAL_CONFIG,
@@ -50,6 +52,7 @@ import type {
   RoomTier,
   RunbookRuleId,
   SlaTierId,
+  SprintOkrId,
   TechId,
   ThermalStateId,
   WorldEventId,
@@ -68,6 +71,8 @@ import {
   getThermalBand,
   syncRacksUsage,
 } from './modifiers.ts';
+import { createInitialOfflineHandoverState } from './offline.ts';
+import { createInitialOkrsState } from './okrs.ts';
 import { createInitialOnboardingState } from './onboarding.ts';
 import { createInitialPostmortemsState } from './postmortems.ts';
 import { computeThermalPue, getGridTierDefinition } from './power.ts';
@@ -276,6 +281,18 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'ADVANCE_ERA',
   'SET_DIFFICULTY',
   'RESOLVE_FINANCIAL_CRISIS',
+  'TOGGLE_RUNBOOK_RULE',
+  'REORDER_RUNBOOK_RULE',
+  'HIRE_CREW_MEMBER',
+  'FIRE_CREW_MEMBER',
+  'SET_CREW_SHIFT',
+  'COMPLETE_POSTMORTEM',
+  'DEPLOY_IAC_BLUEPRINT',
+  'PRESTIGE_NEW_CAMPUS',
+  'APPLY_OFFLINE_HANDOVER',
+  'DISMISS_OFFLINE_HANDOVER',
+  'CLAIM_OKR_REWARD',
+  'SKIP_OKR',
   'ADVANCE_ONBOARDING_STEP',
   'SKIP_ONBOARDING',
   'COMPLETE_ONBOARDING',
@@ -2066,8 +2083,103 @@ function deserializePostmortems(raw: unknown): PostmortemsState {
   };
 }
 
+const VALID_SPRINT_OKR_IDS = new Set<SprintOkrId>(ALL_SPRINT_OKR_IDS);
+
+function deserializeOkrs(raw: unknown, currentEra: EraId, tick: number) {
+  if (!isRecord(raw)) {
+    return createInitialOkrsState(currentEra, tick);
+  }
+  const completedIds: SprintOkrId[] = [];
+  if (Array.isArray(raw.completedIds)) {
+    for (const id of raw.completedIds) {
+      if (
+        typeof id === 'string' &&
+        VALID_SPRINT_OKR_IDS.has(id as SprintOkrId) &&
+        !completedIds.includes(id as SprintOkrId)
+      ) {
+        completedIds.push(id as SprintOkrId);
+      }
+    }
+  }
+  let activeOkr = createInitialOkrsState(currentEra, tick).activeOkr;
+  if (raw.activeOkr === null) {
+    activeOkr = null;
+  } else if (
+    isRecord(raw.activeOkr) &&
+    typeof raw.activeOkr.okrId === 'string' &&
+    VALID_SPRINT_OKR_IDS.has(raw.activeOkr.okrId as SprintOkrId)
+  ) {
+    const def = SPRINT_OKRS_BY_ID[raw.activeOkr.okrId as SprintOkrId];
+    const target = readPositiveInt(raw.activeOkr.target, def.target);
+    const progress = readClampedNumber(raw.activeOkr.progress, 0, 0, target);
+    activeOkr = {
+      okrId: def.id,
+      progress,
+      target,
+      completed: readBoolean(raw.activeOkr.completed, progress >= target),
+      startedAtTick: readNonNegInt(raw.activeOkr.startedAtTick, tick),
+      baselineValue: readNonNegNumber(raw.activeOkr.baselineValue, 0),
+    };
+  }
+  return {
+    activeOkr,
+    completedCount: readNonNegInt(raw.completedCount, completedIds.length),
+    completedIds,
+  };
+}
+
+function deserializePrestige(raw: unknown) {
+  if (!isRecord(raw)) {
+    return { campusCount: 0, totalLifetimeErasCompleted: 0 };
+  }
+  return {
+    campusCount: readNonNegInt(raw.campusCount, 0),
+    totalLifetimeErasCompleted: readNonNegInt(
+      raw.totalLifetimeErasCompleted,
+      0,
+    ),
+  };
+}
+
+function deserializeOfflineHandover(raw: unknown) {
+  if (!isRecord(raw)) {
+    return createInitialOfflineHandoverState();
+  }
+  let pendingReport = null;
+  if (isRecord(raw.pendingReport)) {
+    pendingReport = {
+      elapsedSeconds: readNonNegInt(raw.pendingReport.elapsedSeconds, 0),
+      shiftTicks: readNonNegInt(raw.pendingReport.shiftTicks, 0),
+      efficiencyRatio: readClampedNumber(
+        raw.pendingReport.efficiencyRatio,
+        0.45,
+        0,
+        1,
+      ),
+      moneyEarned: readNonNegNumber(raw.pendingReport.moneyEarned, 0),
+      researchTicksAdvanced: readNonNegInt(
+        raw.pendingReport.researchTicksAdvanced,
+        0,
+      ),
+      completedTechName: readNullableString(
+        raw.pendingReport.completedTechName,
+        null,
+      ),
+      incidentsPrevented: readNonNegInt(
+        raw.pendingReport.incidentsPrevented,
+        0,
+      ),
+    };
+  }
+  return {
+    pendingReport,
+    totalClaimedCount: readNonNegInt(raw.totalClaimedCount, 0),
+    totalOfflineEarned: readNonNegNumber(raw.totalOfflineEarned, 0),
+  };
+}
+
 /**
- * Runs explicit step-by-step schema migrations from legacy saveVersion (v0..v10) up to CURRENT_SAVE_VERSION (v11).
+ * Runs explicit step-by-step schema migrations from legacy saveVersion (v0..v11) up to CURRENT_SAVE_VERSION (v12).
  */
 function migrateRawSaveToCurrent(
   raw: Record<string, unknown>,
@@ -2129,6 +2241,30 @@ function migrateRawSaveToCurrent(
         ? migrated.postmortems
         : createInitialPostmortemsState(),
       saveVersion: 11,
+    };
+  }
+
+  // v11 -> v12: add Sprint OKRs (okrs), Prestige (prestige), and Offline Shift Handover (offlineHandover).
+  if (version < 12) {
+    const era =
+      typeof migrated.currentEra === 'number' &&
+      migrated.currentEra >= 1 &&
+      migrated.currentEra <= 4
+        ? (Math.floor(migrated.currentEra) as EraId)
+        : 1;
+    const tick = readNonNegInt(migrated.tick, 0);
+    migrated = {
+      ...migrated,
+      okrs: isRecord(migrated.okrs)
+        ? migrated.okrs
+        : createInitialOkrsState(era, tick),
+      prestige: isRecord(migrated.prestige)
+        ? migrated.prestige
+        : { campusCount: 0, totalLifetimeErasCompleted: 0 },
+      offlineHandover: isRecord(migrated.offlineHandover)
+        ? migrated.offlineHandover
+        : createInitialOfflineHandoverState(),
+      saveVersion: 12,
     };
   }
 
@@ -2429,6 +2565,9 @@ export function deserializeGameState(raw: unknown): GameState {
     automation: deserializeAutomation(migrated.automation),
     crew: deserializeCrew(migrated.crew),
     postmortems: deserializePostmortems(migrated.postmortems),
+    okrs: deserializeOkrs(migrated.okrs, currentEra, tick),
+    prestige: deserializePrestige(migrated.prestige),
+    offlineHandover: deserializeOfflineHandover(migrated.offlineHandover),
     logs,
     recentFeedback,
     lastActionResult,

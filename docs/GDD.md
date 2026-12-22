@@ -382,3 +382,14 @@ Para mantener el cumplimiento estricto de `AGENTS.md`, el diseño de Era 1 se tr
 | `src/data/incidents.json` | Definición de los 6 incidentes, disparadores, efectos, costes de resolución y metadatos visuales (`visualCue`). |
 | `src/data/tech-tree.json` | Nodos del árbol tecnológico (ver [`docs/TECH_TREE.md`](./TECH_TREE.md)), costes, dependencias y modificadores. |
 | `src/data/eras.json` | Condiciones de desbloqueo de Era 2–4 y multiplicadores globales de cada era. |
+
+---
+
+## Estado Actual — DevOps Tycoon v2.0 Gold Master (Engine `v12`)
+
+- **Nota de implementación:** los catálogos reales viven en módulos TypeScript puros (`src/data/*.ts`), no `.json`.
+- **Solvencia y anti-estrés (Fase 1, `v10`):** perfiles *Cozy / Estándar / Hardcore*, Comité de Crisis Financiera (3 vías de rescate), A/C *inverter*, Auto Load-Shedding, Smart Auto-Pause y blindaje `saveEpoch` + *throttler* cloud.
+- **Dirección de Arte *Tactile Neo-Industrial Diorama* y UX Mobile-First (Fase 2):** unificación `#131822`, 4 escenarios evolutivos (Eras 1–4), rig 4-direcciones, dirty-flags estructurales, 27 iconos SVG y 19 CSS con `0` `:hover`.
+- **Automatización, Equipo, Narrativa y Audio (Fase 3, `v11`):** 6 Runbooks IF-THEN, 4 especialistas DevOps con turnos/sprites en sala, Postmortems Blameless, Client Trust VIP (`+8%/nivel`) y secuenciador procedural `"Lo-Fi Ops"` + háptica.
+- **Endgame Eras 3–4, Offline y OKRs (Fase 4, `v12`):** nodos K8s (`hw_k8s_worker_node`), refrigeración líquida (`hw_cooling_liquid_loop`), GPU/IA (`hw_gpu_ai_cluster`), 6 tecnologías Eras 3–4, Blueprints IaC, contratos globales, *Parte de Cambio de Turno* (máx. 8h, 0 catástrofes), 10 OKRs de Sprint, bonos/insignias de logros y modo Prestigio (*Nuevo Campus*).
+

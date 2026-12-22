@@ -408,9 +408,109 @@ export const ERA2_HARDWARE: readonly HardwareItem[] = [
   },
 ] as const;
 
+/**
+ * Era 3 (Kubernetes) hardware catalog: containerized worker nodes and liquid cooling loops.
+ */
+export const ERA3_HARDWARE: readonly HardwareItem[] = [
+  {
+    id: 'hw_k8s_worker_node',
+    era: 3,
+    category: 'compute',
+    mountType: 'rack',
+    name: 'Nodo Worker Kubernetes (2U)',
+    description:
+      'Clúster denso de contenedores con autoescalado de pods (900 RPS · 480 W · 0.53 W/RPS) optimizado para plataformas globales de Era 3.',
+    rackUnits: 2,
+    purchaseCost: 11500,
+    maintenanceCostPerTick: 3.4,
+    deliveryTicks: 40,
+    installTicks: 4,
+    installBurnoutCost: 6,
+    idlePowerDrawWatts: 120,
+    powerDrawWatts: 480,
+    heatOutputUnits: 8.64,
+    coolingCapacityUnits: 0,
+    failureRateMultiplier: 0.42,
+    specs: {
+      kind: 'compute',
+      nominalRps: 900,
+      cpuCores: 32,
+      ramGb: 256,
+      diskGb: 8000,
+      baseDiskUsedRatio: 0.1,
+      nicMbps: 25000,
+    },
+    requiredTechId: 'tech_k8s_orchestration',
+  },
+  {
+    id: 'hw_cooling_liquid_loop',
+    era: 3,
+    category: 'cooling',
+    mountType: 'wall',
+    name: 'Circuito de Refrigeración Líquida (DTC)',
+    description:
+      'Intercambiador directo al chip con circuito cerrado de glicol (48 uds frío · 680 W máx · 180 W reposo). Diseñado para densidades K8s y racks GPU/IA.',
+    rackUnits: 0,
+    purchaseCost: 9200,
+    maintenanceCostPerTick: 2.2,
+    deliveryTicks: 38,
+    installTicks: 5,
+    installBurnoutCost: 7,
+    idlePowerDrawWatts: 180,
+    powerDrawWatts: 680,
+    heatOutputUnits: 0,
+    coolingCapacityUnits: 48,
+    failureRateMultiplier: 0.45,
+    specs: {
+      kind: 'cooling',
+      coolingCapacityUnits: 48,
+      maxUnitsInRoom: 4,
+    },
+    requiredTechId: 'tech_liquid_cooling_rack',
+  },
+] as const;
+
+/**
+ * Era 4 (IaC, GitOps & Hyperscale AI) flagship compute hardware.
+ */
+export const ERA4_HARDWARE: readonly HardwareItem[] = [
+  {
+    id: 'hw_gpu_ai_cluster',
+    era: 4,
+    category: 'compute',
+    mountType: 'rack',
+    name: 'Rack GPU Tensor AI (2U)',
+    description:
+      'Acelerador masivo para inferencia LLM y entrenamiento distribuido (1.850 RPS · 820 W · 0.44 W/RPS). Requiere refrigeración líquida para sostener el pico.',
+    rackUnits: 2,
+    purchaseCost: 24000,
+    maintenanceCostPerTick: 5.8,
+    deliveryTicks: 35,
+    installTicks: 4,
+    installBurnoutCost: 6,
+    idlePowerDrawWatts: 210,
+    powerDrawWatts: 820,
+    heatOutputUnits: 14.76,
+    coolingCapacityUnits: 0,
+    failureRateMultiplier: 0.38,
+    specs: {
+      kind: 'compute',
+      nominalRps: 1850,
+      cpuCores: 64,
+      ramGb: 512,
+      diskGb: 16000,
+      baseDiskUsedRatio: 0.08,
+      nicMbps: 100000,
+    },
+    requiredTechId: 'tech_ai_gpu_fabric',
+  },
+] as const;
+
 export const ALL_HARDWARE: readonly HardwareItem[] = [
   ...ERA1_HARDWARE,
   ...ERA2_HARDWARE,
+  ...ERA3_HARDWARE,
+  ...ERA4_HARDWARE,
 ] as const;
 
 export const HARDWARE_BY_ID: Readonly<Record<HardwareId, HardwareItem>> =

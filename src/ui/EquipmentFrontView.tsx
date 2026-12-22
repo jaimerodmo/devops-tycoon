@@ -13,13 +13,13 @@ import type {
   GameState,
   HardwareInstance,
 } from '../engine/index.ts';
-import { isServerHostDown } from './DebugTerminalModal.tsx';
+import { isServerHostDown } from './debugTerminalHelpers.ts';
 import {
   countServerDiagnosticIncidents,
   estimateUnitDisplayWatts,
   findServerDiagnosticIncident,
   getComputeServerTelemetry,
-} from './RackFrontView.tsx';
+} from './rackTelemetryHelpers.ts';
 import { formatMarketMultiplier } from './worldNewsHelpers.ts';
 import './equipmentFrontView.css';
 
@@ -147,15 +147,19 @@ export function EquipmentFrontView({
   onOpenDebug,
   onDispatch,
 }: EquipmentFrontViewProps) {
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  useEffect(() => {
-    setConfirmDeleteId(null);
-  }, [unit.id]);
+  const [confirmDelete, setConfirmDelete] = useState<{
+    readonly unitId: string;
+    readonly id: string;
+  } | null>(null);
+  const confirmDeleteId =
+    confirmDelete?.unitId === unit.id ? confirmDelete.id : null;
+  const setConfirmDeleteId = (id: string | null) => {
+    setConfirmDelete(id === null ? null : { unitId: unit.id, id });
+  };
 
   useEffect(() => {
     if (confirmDeleteId === null) return;
-    const timer = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    const timer = window.setTimeout(() => setConfirmDelete(null), 4000);
     return () => window.clearTimeout(timer);
   }, [confirmDeleteId]);
 

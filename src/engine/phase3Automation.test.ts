@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CREW_ROLES_BY_ID, HARDWARE_BY_ID, POSTMORTEM_CONFIG } from '../data/index.ts';
 import {
+  CURRENT_SAVE_VERSION,
   applyAction,
   createInitialState,
   deserializeGameState,
@@ -296,27 +297,27 @@ describe('Phase 3 v2.0 — Runbooks, Crew, Postmortems, Client Trust & v11 Migra
       },
     };
 
-    // Lossless v11 round-trip
+    // Lossless round-trip to current save version
     const roundTripped = deserializeGameState(serializeGameState(state));
-    expect(roundTripped.saveVersion).toBe(11);
+    expect(roundTripped.saveVersion).toBe(CURRENT_SAVE_VERSION);
     expect(roundTripped.crew.members).toHaveLength(1);
     expect(roundTripped.automation.enabledRuleIds).toContain('rb_temp_ac_turbo');
     expect(roundTripped.contracts.clientTrust.ctr_patatacloud).toBe(2);
 
-    // Explicit v10 -> v11 migration
+    // Explicit v10 -> current migration
     const legacyV10 = JSON.parse(serializeGameState(state)) as Record<string, unknown>;
     legacyV10.saveVersion = 10;
     delete legacyV10.automation;
     delete legacyV10.crew;
     delete legacyV10.postmortems;
     const migratedV10 = deserializeGameState(legacyV10);
-    expect(migratedV10.saveVersion).toBe(11);
+    expect(migratedV10.saveVersion).toBe(CURRENT_SAVE_VERSION);
     expect(migratedV10.money).toBeCloseTo(state.money, 4);
     expect(migratedV10.automation.enabledRuleIds).toEqual([]);
     expect(migratedV10.crew.members).toEqual([]);
     expect(migratedV10.postmortems.resilienceBonus).toBe(0);
 
-    // Explicit v9 -> v11 migration
+    // Explicit v9 -> current migration
     const legacyV9 = JSON.parse(serializeGameState(state)) as Record<string, unknown>;
     legacyV9.saveVersion = 9;
     delete legacyV9.automation;
@@ -324,7 +325,7 @@ describe('Phase 3 v2.0 — Runbooks, Crew, Postmortems, Client Trust & v11 Migra
     delete legacyV9.postmortems;
     delete legacyV9.difficulty;
     const migratedV9 = deserializeGameState(legacyV9);
-    expect(migratedV9.saveVersion).toBe(11);
+    expect(migratedV9.saveVersion).toBe(CURRENT_SAVE_VERSION);
     expect(migratedV9.difficulty).toBe('standard');
     expect(migratedV9.economy.lastTickCrewSalaries).toBe(0);
   });
