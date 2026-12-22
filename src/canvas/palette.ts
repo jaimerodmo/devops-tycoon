@@ -1,3 +1,4 @@
+import type { EraId } from '../data/index.ts';
 import type { HardwareInstance } from '../engine/index.ts';
 
 /**
@@ -176,7 +177,11 @@ export function getLedColors(
     return [PALETTE.ledOff, PALETTE.ledOff, PALETTE.ledOff, PALETTE.ledOff];
   }
 
-  if (unit.status === 'OFFLINE_BROKEN' || unit.status === 'THERMAL_SHUTDOWN') {
+  if (
+    unit.status === 'OFFLINE_BROKEN' ||
+    unit.status === 'OFFLINE_FAULT' ||
+    unit.status === 'THERMAL_SHUTDOWN'
+  ) {
     return [PALETTE.ledRed, PALETTE.ledOff, PALETTE.ledOff, PALETTE.ledOff];
   }
 
@@ -265,4 +270,125 @@ export function getThermalVisual(tempC: number): {
     badgeColor: PALETTE.ledGreen,
     isHot: false,
   };
+}
+
+/**
+ * Progressive architectural theme across Eras 1–4 (04-ART-AUDIO-BIBLE.md §1.3).
+ */
+export interface EraVisualTheme {
+  readonly era: EraId;
+  readonly signPrefix: string;
+  readonly floorAisleA: number;
+  readonly floorAisleB: number;
+  readonly floorZoneA: number;
+  readonly floorZoneB: number;
+  readonly floorGridLine: number;
+  readonly floorSlabLeft: number;
+  readonly floorSlabRight: number;
+  readonly wallLeft: number;
+  readonly wallLeftSeam: number;
+  readonly wallRight: number;
+  readonly wallRightSeam: number;
+  readonly wallLedCore: number;
+  readonly wallLedGlow: number;
+  readonly baseboardColor: number;
+  readonly accentColor: number;
+  readonly hasWallMoldings: boolean;
+  readonly hasFloorChannels: boolean;
+  readonly hasHolographicSloBar: boolean;
+}
+
+export const ERA_THEMES: Readonly<Record<EraId, EraVisualTheme>> = {
+  1: {
+    era: 1,
+    signPrefix: 'CPD ERA 1 · BARE METAL',
+    floorAisleA: PALETTE.floorAisleA,
+    floorAisleB: PALETTE.floorAisleB,
+    floorZoneA: PALETTE.floorZoneA,
+    floorZoneB: PALETTE.floorZoneB,
+    floorGridLine: PALETTE.floorGridLine,
+    floorSlabLeft: PALETTE.floorSlabLeft,
+    floorSlabRight: PALETTE.floorSlabRight,
+    wallLeft: PALETTE.wallLeft,
+    wallLeftSeam: PALETTE.wallLeftSeam,
+    wallRight: PALETTE.wallRight,
+    wallRightSeam: PALETTE.wallRightSeam,
+    wallLedCore: PALETTE.wallLedCore,
+    wallLedGlow: PALETTE.wallLedGlow,
+    baseboardColor: PALETTE.hazardYellow,
+    accentColor: PALETTE.compute,
+    hasWallMoldings: false,
+    hasFloorChannels: false,
+    hasHolographicSloBar: false,
+  },
+  2: {
+    era: 2,
+    signPrefix: 'CPD ERA 2 · VIRTUALIZACIÓN',
+    floorAisleA: 0xc8dcf0,
+    floorAisleB: 0xbfd3e8,
+    floorZoneA: 0xb0c7e0,
+    floorZoneB: 0xa2bcd8,
+    floorGridLine: 0x7b98b8,
+    floorSlabLeft: 0x526a87,
+    floorSlabRight: 0x3b506b,
+    wallLeft: 0x7f97b5,
+    wallLeftSeam: 0x627c9c,
+    wallRight: 0x99b1ce,
+    wallRightSeam: 0x7a93b3,
+    wallLedCore: 0xe0f2fe,
+    wallLedGlow: 0x22d3ee,
+    baseboardColor: 0x38bdf8,
+    accentColor: 0x22d3ee,
+    hasWallMoldings: true,
+    hasFloorChannels: false,
+    hasHolographicSloBar: false,
+  },
+  3: {
+    era: 3,
+    signPrefix: 'CPD ERA 3 · KUBERNETES',
+    floorAisleA: 0xafc3d9,
+    floorAisleB: 0x9fb4cc,
+    floorZoneA: 0x90a7c2,
+    floorZoneB: 0x8299b5,
+    floorGridLine: 0x627d9e,
+    floorSlabLeft: 0x3f5570,
+    floorSlabRight: 0x2c3f57,
+    wallLeft: 0x647d99,
+    wallLeftSeam: 0x4b637d,
+    wallRight: 0x7d97b5,
+    wallRightSeam: 0x617a96,
+    wallLedCore: 0xd1fae5,
+    wallLedGlow: 0x10b981,
+    baseboardColor: 0x10b981,
+    accentColor: 0x10b981,
+    hasWallMoldings: true,
+    hasFloorChannels: true,
+    hasHolographicSloBar: false,
+  },
+  4: {
+    era: 4,
+    signPrefix: 'CPD ERA 4 · IAC & GITOPS',
+    floorAisleA: 0x3b4d66,
+    floorAisleB: 0x314259,
+    floorZoneA: 0x27364a,
+    floorZoneB: 0x1f2d3f,
+    floorGridLine: 0x475569,
+    floorSlabLeft: 0x1e293b,
+    floorSlabRight: 0x0f172a,
+    wallLeft: 0x243449,
+    wallLeftSeam: 0x334155,
+    wallRight: 0x2f4159,
+    wallRightSeam: 0x475569,
+    wallLedCore: 0xfef3c7,
+    wallLedGlow: 0xfbbf24,
+    baseboardColor: 0xfbbf24,
+    accentColor: 0xfbbf24,
+    hasWallMoldings: true,
+    hasFloorChannels: true,
+    hasHolographicSloBar: true,
+  },
+} as const;
+
+export function getEraVisualTheme(era: EraId): EraVisualTheme {
+  return ERA_THEMES[era] ?? ERA_THEMES[1];
 }

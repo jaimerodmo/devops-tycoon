@@ -119,7 +119,33 @@
 ---
 
 ## GATE 3 — Dirección de Arte AAA, Iluminación, Mapa Térmico y Motor de Audio Procedural
-- **Estado:** `PENDING` *(Requisitos: `typecheck/test/build`, refactor dirty-flags en PixiJS, pruebas memoria/`StrictMode`/`resolution <= 2`/pool `<= 40`, mapa térmico/eléctrico, evolución Era 1–4, tests `AudioEngine` seguro y juice).*
+
+- **Fecha:** 2026-12-22
+- **Rama:** `feat/phase3-art-lighting-audio` (desde `main` @ `9bc83b4`)
+- **Agentes Participantes:** `07-art-director-pixi` (refactor dirty-flags en `ServerRoomScene.ts`, 4 temas arquitectónicos Era 1–4, atmósfera reactiva térmica/sobrecarga/apagón con balizas SAI ámbar, capa táctica Mapa Térmico y Flujo Eléctrico, fix visual `OFFLINE_FAULT`, cero `new TextStyle` por rebuild, unificación `#0f172a` y auto-resync `webglcontextrestored`), `08-audio-juice` (motor procedural `src/audio/` Web Audio API `0 KB` con 14 SFX, ambiente reactivo, tope `<= 8` voces, `visibilitychange`, persistencia `devops_tycoon_audio_v1`, easing `easeInOutCubic`, camera shake amortiguado respetando `prefers-reduced-motion` y textos flotantes económicos/hitos), `03-gameplay-level` (expansión dinámica `ROOM_TIERS_BY_TIER` hasta 8 racks / 4 A/C / 4 SAI sin colisiones de torres), `05-ux-ui-designer` (toggle táctico `>= 44×44px` en canvas y popover térmico, controles de audio en `ProfileSheet`, hooks SFX en HUD/terminal/prensa), `09-qa-playtest-lead` (`AudioEngine.test.ts`, `canvasPhase3.test.tsx`, certificación Gate 3), `01-game-director` (ratificación Gate 3)
+
+### 1. Matriz de Validación Técnica (Gate 3)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript** | `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`) | **PASS** | `0` errores |
+| **Lint (`oxlint`)** | `npm run lint` (`oxlint`) | **PASS** | `0` errores (`12` warnings base en `84` archivos; `0` nuevos warnings) |
+| **Vitest Suite** | `npm test` (`vitest run`) | **PASS** | `25` archivos / `187/187` tests en verde (`9.00s`), incl. `12` nuevos tests Fase 3 y soak-test `5×3.000t` |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `1.25s` (`867` módulos; `0 KB` assets externos de audio) |
+| **Motor de Audio Procedural** | `src/audio/AudioEngine.test.ts` (`7/7`) | **PASS** | No-op headless seguro; cero `AudioContext` antes de `unlock()`; `suspend/resume` en `visibilitychange`; `14/14` SFX con cooldowns y tope estricto `<= 8` voces; ambiente reactivo (carga/calor/OC2/sobrecarga/apagón/pausa); persistencia `devops_tycoon_audio_v1`; puente `gameAudioBridge` validado |
+| **PixiJS, Eras 1–4 y Capas Tácticas** | `src/canvas/canvasPhase3.test.tsx` (`5/5`) | **PASS** | Pool de partículas `16 + 20 + 4 = 40` (`<= 40`); dirty-flags `syncSceneIncremental`; eliminación de `positionHeatWaves` y `new TextStyle(` por rebuild; `resolution <= 2` + `preference: ['webgl', 'canvas']` + `forceResync()` en `webglcontextrestored`; unificación `#0f172a`; campo térmico `8×8` + buses eléctricos `W/%`; temas Era 1–4 y `OFFLINE_FAULT`; controles de audio en `ProfileSheet` y `0` `:hover` en `hud.css` |
+| **Retrocompatibilidad & Motor Puro** | `src/engine/serialization.test.ts` (`10/10`) + `soak.test.ts` (`4/4`) | **PASS** | Esquema `v8` intacto (`0` regresiones de guardados); `src/engine/` y `src/data/` 100% libres de React/PixiJS/DOM/WebAudio |
+
+### 2. Hallazgos Cerrados en Fase 3
+- **Cerrados (`P0`/`P1` Fase 3):** Reemplazado `redrawAll()` por actualización incremental por *dirty-flags* (`syncSceneIncremental`) y desacoplado el cartel superior (`updateHeaderPill`); eliminada la fuga de `new TextStyle()` en `buildIsoWallAcSprite` y el *stutter* de `positionHeatWaves()`; acotado el pool estricto a `40` partículas y `0` asignaciones en `handleTick`; corregida la representación visual de `OFFLINE_FAULT` (LED rojo + humo/chispas `psu_burnout`); añadida evolución arquitectónica progresiva Eras 1–4, iluminación reactiva con balizas SAI ámbar en apagón, capa táctica conmutada (`👁 / 🔥 / ⚡`), recuperación automática en `webglcontextrestored`, motor de audio procedural Web Audio API (`src/audio/`) con controles en `ProfileSheet` y *juice* (`easeInOutCubic` `0.38s`, *camera shake* amortiguado con `prefers-reduced-motion`, textos flotantes).
+- **Bloqueantes `P0` abiertos para Gate 3:** **`0`**.
+
+### 3. Veredicto Gate 3
+- **Estado:** **`APPROVED`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase3-art-lighting-audio` en `main`, iniciar **Fase 4** (`feat/phase4-gold-master-achievements`) con `09-qa-playtest-lead` liderando junto a `01-game-director`, `02-systems-economy`, `05-ux-ui-designer` y `06-engine-architect`.
+
+---
 
 ## GATE 4 — Certificación "Gold Master", Logros y Pulido Final
 - **Estado:** `PENDING` *(Requisitos: `typecheck/test/build/lint`, migración v8 → v9 con 12 Logros DevOps, resiliencia Auth/Supabase/`ErrorBoundary`, `0` P0/P1 abiertos, soak-test integral `>= 3.000 ticks` y firma Gold Master).*

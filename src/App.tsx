@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
+import {
+  audioEngine,
+  detectActionAudio,
+  detectStateTransitionAudio,
+  extractAudioAmbienceTelemetry,
+  type AudioSettings,
+  type SoundEffectId,
+} from './audio/index.ts';
+import { cycleTacticalViewLens, type TacticalViewLens } from './canvas/isoMath.ts';
 import { PixiCanvas, type CameraFocusTarget } from './canvas/PixiCanvas.tsx';
 import { SIMULATION_CONFIG } from './data/index.ts';
 import {
@@ -214,13 +223,97 @@ export function App({
   const [powerPanelNonce, setPowerPanelNonce] = useState(0);
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
   const focusTargetRef = useRef<CameraFocusTarget | null>(null);
+  const [viewLens, setViewLens] = useState<TacticalViewLens>('normal');
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
+    audioEngine.getSettings(),
+  );
+  const prevAudioStateRef = useRef<GameState>(gameState);
+  const lastDispatchedActionRef = useRef<GameAction | null>(null);
 
   useEffect(() => {
     focusTargetRef.current = focusTarget;
   }, [focusTarget]);
 
+  // Procedural Web Audio API lifecycle: unlock strictly on first user gesture + suspend on hidden tab
+  useEffect(() => {
+    const unsubscribe = audioEngine.subscribeSettings(setAudioSettings);
+
+    const handleFirstGesture = () => {
+      audioEngine.unlock();
+      if (audioEngine.isUnlocked()) {
+        window.removeEventListener('pointerdown', handleFirstGesture);
+        window.removeEventListener('keydown', handleFirstGesture);
+      }
+    };
+
+    const handleAudioVisibility = () => {
+      audioEngine.setPageVisible(document.visibilityState !== 'hidden');
+    };
+
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+    document.addEventListener('visibilitychange', handleAudioVisibility);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+      document.removeEventListener('visibilitychange', handleAudioVisibility);
+    };
+  }, []);
+
+  // Reactive CPD ambience + deterministic SFX triggers on committed state transitions
+  useEffect(() => {
+    const prevState = prevAudioStateRef.current;
+    const dispatchedAction = lastDispatchedActionRef.current;
+    lastDispatchedActionRef.current = null;
+    prevAudioStateRef.current = gameState;
+
+    if (isLoadingAuth || isPasswordRecovery || !authUser) {
+      return;
+    }
+
+    audioEngine.updateAmbience(extractAudioAmbienceTelemetry(gameState));
+
+    if (dispatchedAction !== null) {
+      const actionTrigger = detectActionAudio(
+        dispatchedAction,
+        prevState,
+        gameState,
+      );
+      if (actionTrigger) {
+        audioEngine.playSfx(actionTrigger.id, actionTrigger.options);
+      }
+    }
+
+    if (prevState !== gameState) {
+      for (const trigger of detectStateTransitionAudio(prevState, gameState)) {
+        audioEngine.playSfx(trigger.id, trigger.options);
+      }
+    }
+  }, [authUser, gameState, isLoadingAuth, isPasswordRecovery]);
+
+  const handleUpdateAudioSettings = useCallback(
+    (patch: Partial<AudioSettings>) => {
+      audioEngine.unlock();
+      audioEngine.updateSettings(patch);
+    },
+    [],
+  );
+
+  const handlePlaySfx = useCallback((id: SoundEffectId) => {
+    audioEngine.unlock();
+    audioEngine.playSfx(id);
+  }, []);
+
+  const handleCycleViewLens = useCallback(() => {
+    setViewLens((prev) => cycleTacticalViewLens(prev));
+  }, []);
+
   const applyHydratedState = useCallback((next: GameState) => {
     latestStateRef.current = next;
+    prevAudioStateRef.current = next;
+    lastDispatchedActionRef.current = null;
     setGameState(next);
     setSelectedHardwareId(next.hardware[0]?.id ?? null);
     setSelectedRackId(next.racks[0]?.id ?? null);
@@ -473,21 +566,25 @@ export function App({
 
   const handleDispatch = useCallback((action: GameAction) => {
     if (!authUserRef.current || isPasswordRecoveryRef.current) return;
+    audioEngine.unlock();
+    lastDispatchedActionRef.current = action;
     setGameState((prev) => applyAction(prev, action));
   }, []);
 
   const handleSmartMaintain = useCallback((target: SmartTapTarget) => {
     if (!authUserRef.current || isPasswordRecoveryRef.current) return;
-    setGameState((prev) =>
-      applyAction(prev, { type: 'SMART_MAINTAIN', target }),
-    );
+    audioEngine.unlock();
+    const action: GameAction = { type: 'SMART_MAINTAIN', target };
+    lastDispatchedActionRef.current = action;
+    setGameState((prev) => applyAction(prev, action));
   }, []);
 
   const handleStartInstallDelivery = useCallback((deliveryId: string) => {
     if (!authUserRef.current || isPasswordRecoveryRef.current) return;
-    setGameState((prev) =>
-      applyAction(prev, { type: 'START_INSTALL_DELIVERY', deliveryId }),
-    );
+    audioEngine.unlock();
+    const action: GameAction = { type: 'START_INSTALL_DELIVERY', deliveryId };
+    lastDispatchedActionRef.current = action;
+    setGameState((prev) => applyAction(prev, action));
   }, []);
 
   const handleCanvasSelectRack = useCallback((rackId: string | null) => {
@@ -715,6 +812,9 @@ export function App({
         selectedRackId={selectedRackId}
         focusTarget={focusTarget}
         isDebugging={focusTarget?.kind === 'desk'}
+        viewLens={viewLens}
+        onCycleViewLens={handleCycleViewLens}
+        onSceneSound={handlePlaySfx}
         onSelectHardware={handleCanvasSelectHardware}
         onSelectRack={handleCanvasSelectRack}
         onSmartMaintain={handleSmartMaintain}
@@ -732,6 +832,11 @@ export function App({
         lastCloudSaveAt={lastCloudSaveAt}
         externalNotice={passwordRecoveryNotice}
         onDismissExternalNotice={() => setPasswordRecoveryNotice(null)}
+        viewLens={viewLens}
+        onSetViewLens={setViewLens}
+        audioSettings={audioSettings}
+        onUpdateAudioSettings={handleUpdateAudioSettings}
+        onPlaySfx={handlePlaySfx}
         onSelectHardware={handleHudSelectHardware}
         onSelectRack={setSelectedRackId}
         onFocusChange={setFocusTarget}
