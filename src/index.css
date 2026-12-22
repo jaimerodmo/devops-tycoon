@@ -1,6 +1,31 @@
 :root {
-  --bg: #0f172a;
-  --text: #f8fafc;
+  /* Option A — Tactile Neo-Industrial Diorama Design System Tokens */
+  --dt-bg: #131822;
+  --dt-bg-mid: #1b2538;
+  --dt-surface: #1a2230;
+  --dt-surface-elevated: #222c3d;
+  --dt-surface-inset: #0e131c;
+  --dt-border: #2e3b4e;
+  --dt-border-strong: #475569;
+  --dt-bevel-shadow: 0 2px 0 #090d14;
+  --dt-bevel-shadow-lg: 0 4px 0 #090d14;
+  --dt-cyan: #22d3ee;
+  --dt-cyan-dim: rgba(34, 211, 238, 0.16);
+  --dt-emerald: #10b981;
+  --dt-emerald-dim: rgba(16, 185, 129, 0.16);
+  --dt-amber: #f59e0b;
+  --dt-amber-dim: rgba(245, 158, 11, 0.16);
+  --dt-coral: #f43f5e;
+  --dt-coral-dim: rgba(244, 63, 94, 0.16);
+  --dt-ink: #f1f5f9;
+  --dt-ink-muted: #94a3b8;
+  --dt-radius-sm: 8px;
+  --dt-radius-md: 12px;
+  --dt-radius-lg: 16px;
+
+  /* Legacy aliases mapped to canonical v2.0 tokens */
+  --bg: var(--dt-bg);
+  --text: var(--dt-ink);
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -56,4 +81,15 @@ a,
 [role='button'] {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

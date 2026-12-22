@@ -243,7 +243,7 @@
   touch-action: pan-y;
   overscroll-behavior: contain;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.96);
+  background: rgba(26, 34, 48, 0.96);
   border: 2px solid #334155;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   padding: 12px;
@@ -446,7 +446,7 @@
   font-family: var(--mono);
   font-size: 10px;
   font-weight: 700;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(19, 24, 34, 0.92);
   border: 1px solid #475569;
   color: #e2e8f0;
 }
@@ -494,7 +494,7 @@
   width: 32px;
   height: 6px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(19, 24, 34, 0.92);
   border: 1px solid rgba(71, 85, 105, 0.8);
   overflow: hidden;
   flex-shrink: 0;
@@ -786,7 +786,7 @@
   overflow-y: auto;
   touch-action: pan-y;
   overscroll-behavior: contain;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border-top: 1px solid #334155;
   border-left: 1px solid #334155;
   border-right: 1px solid #334155;
@@ -904,7 +904,7 @@
     max(10px, env(safe-area-inset-left));
   padding: 6px 10px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.94);
+  background: rgba(26, 34, 48, 0.95);
   border: 2.5px solid #0f172a;
   box-shadow:
     0 4px 12px rgba(2, 6, 23, 0.55),
@@ -1037,7 +1037,7 @@
 .auth-gate-card {
   width: 100%;
   max-width: 440px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 1px solid #334155;
   border-radius: 16px;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
@@ -1478,7 +1478,7 @@
     max(10px, env(safe-area-inset-left));
   padding: 10px 12px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.96);
+  background: rgba(26, 34, 48, 0.96);
   border: 2.5px solid #38bdf8;
   box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65);
   display: flex;
@@ -1957,7 +1957,7 @@
   background: linear-gradient(
     135deg,
     rgba(120, 53, 15, 0.96),
-    rgba(15, 23, 42, 0.96)
+    rgba(26, 34, 48, 0.96)
   );
   color: #fef3c7;
   box-shadow: 0 8px 22px rgba(2, 6, 23, 0.72);
@@ -2047,7 +2047,7 @@
   margin-top: 6px;
   padding: 6px 12px;
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(19, 24, 34, 0.94);
   border: 1px solid rgba(56, 189, 248, 0.45);
   color: #bae6fd;
   font-size: 12px;
@@ -2131,5 +2131,141 @@
     transition: none !important;
   }
 }
+
+/* Phase 2 v2.0 — Tactile Neo-Industrial Diorama Design System Extensions */
+.dt-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.hud-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.hud-alert-cycle-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 800;
+  border-color: var(--dt-amber, #f59e0b);
+  background-color: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  flex-shrink: 0;
+}
+
+.hud-shop-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.hud-shop-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.hud-shop-tab-btn {
+  min-height: 44px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background-color: var(--dt-surface-elevated, #222c3d);
+  border-color: var(--dt-border, #2e3b4e);
+  box-shadow: var(--dt-bevel-shadow, 0 2px 0 #090d14);
+}
+
+.hud-log-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-log-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hud-log-filter-btn {
+  min-height: 44px;
+  min-width: 56px;
+  padding: 0 12px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background-color: var(--dt-surface-elevated, #222c3d);
+  border-color: var(--dt-border, #2e3b4e);
+}
+
+.hud-log-filter-info.hud-btn-active {
+  border-color: var(--dt-cyan, #22d3ee);
+}
+
+.hud-log-filter-warn.hud-btn-active {
+  border-color: var(--dt-amber, #f59e0b);
+}
+
+.hud-log-filter-err.hud-btn-active {
+  border-color: var(--dt-coral, #f43f5e);
+}
+
+.hud-log-item {
+  border-left: 3px solid var(--dt-border-strong, #475569);
+  padding: 6px 8px;
+  border-radius: 6px;
+  background-color: rgba(14, 19, 28, 0.72);
+}
+
+.hud-log-info {
+  border-left-color: var(--dt-cyan, #22d3ee);
+}
+
+.hud-log-warn {
+  border-left-color: var(--dt-amber, #f59e0b);
+  background-color: rgba(245, 158, 11, 0.09);
+}
+
+.hud-log-err {
+  border-left-color: var(--dt-coral, #f43f5e);
+  background-color: rgba(244, 63, 94, 0.12);
+}
+
+.hud-log-tick {
+  color: var(--dt-ink-muted, #94a3b8);
+}
+
+.hud-log-badge {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+}
+
+.hud-log-badge-info {
+  color: var(--dt-cyan, #22d3ee);
+}
+
+.hud-log-badge-warn {
+  color: var(--dt-amber, #f59e0b);
+}
+
+.hud-log-badge-err {
+  color: var(--dt-coral, #f43f5e);
+}
+
 
 

@@ -59,7 +59,7 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     expect(htmlNormal).toContain('1420W / 3500W');
     expect(htmlNormal).not.toContain('hud-tariff-');
     expect(htmlNormal).not.toContain('hud-ups-discharge-dot');
-    expect(htmlNormal).not.toContain('⚡ Rearmar Cuadro');
+    expect(htmlNormal).not.toContain('Rearmar Cuadro');
 
     const stateDischarging = makeState({
       room: {
@@ -117,7 +117,8 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     );
 
     expect(html).toContain('hud-breaker-alert');
-    expect(html).toContain('⚡ Rearmar Cuadro');
+    expect(html).toContain('data-icon="bolt"');
+    expect(html).toContain('Rearmar Cuadro');
   });
 
   it('renders PowerPanelSheet with load breakdown, Eco Mode, active economic news card, UPS state, and grid upgrade', () => {
@@ -167,7 +168,8 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     expect(html).toContain('+216W');
     expect(html).toContain('Aporte Baterías SAI');
     expect(html).toContain('-120W');
-    expect(html).toContain('🌿 Modo Eco');
+    expect(html).toContain('data-icon="leaf"');
+    expect(html).toContain('Modo Eco');
     expect(html).toContain('Recorte:');
     expect(html).toContain('hud-power-news-btn');
     expect(html).toContain(heatEvt.headline);

@@ -58,6 +58,26 @@ const BACK_ARM_BASE_Y = -34;
 const OUTLINE_CHAR = 2.2;
 const OUTLINE_HEAD = 2.4;
 
+export interface IsoFacingResult {
+  readonly facingX: 1 | -1;
+  readonly facingBack: boolean;
+}
+
+/**
+ * Resolves isometric 4-direction character orientation from movement/look vector.
+ * Moving or facing toward the back walls (dx + dy < -0.001) activates back-3/4 view.
+ */
+export function resolveIsoFacing(from: GridPoint, to: GridPoint): IsoFacingResult {
+  const dx = to.gx - from.gx;
+  const dy = to.gy - from.gy;
+  const fromScreen = isoToScreen(from.gx, from.gy);
+  const toScreen = isoToScreen(to.gx, to.gy);
+  const dScreenX = toScreen.x - fromScreen.x;
+  const facingX: 1 | -1 = dScreenX >= 0 ? 1 : -1;
+  const facingBack = dx + dy < -0.001;
+  return { facingX, facingBack };
+}
+
 /**
  * Modular, articulated Jetpack Joyride-style cartoon DevOps Engineer in PixiJS 8.
  * Features sharp #0f172a outlines, flat 2-tone shading, hierarchical limb/joint pivots,
@@ -89,12 +109,14 @@ export class DevOpsEngineerSprite {
   // Torso module (backpack, 2-tone hoodie with >_ logo, utility belt, swinging ID badge, neck headphones)
   private readonly torsoGroup = new Container();
   private readonly backpackGroup = new Container();
+  private readonly backBackpackOverlay = new Container();
   private readonly badgePivot = new Container();
   private readonly neckHeadphones = new Container();
 
   // Expressive head module (2-tone face, stylized hair, headphones, eyes/brows/mouths, sweat, dizzy stars)
   private readonly headGroup = new Container();
   private readonly faceGroup = new Container();
+  private readonly backHairCap = new Container();
   private readonly eyesNormal = new Container();
   private readonly pupilsGroup = new Container();
   private readonly eyesBlink = new Graphics();
@@ -128,6 +150,7 @@ export class DevOpsEngineerSprite {
   private gx: number = DESK_STAND_TILE.gx;
   private gy: number = DESK_STAND_TILE.gy;
   private facing: 1 | -1 = 1;
+  private facingBack = false;
   private clock = 0;
   private walkPhase = 0;
   private badgeAngle = 0;
@@ -178,6 +201,7 @@ export class DevOpsEngineerSprite {
 
   constructor() {
     this.buildCharacterRig();
+    this.applyFacingVisibility();
     this.container.addChild(this.shadow, this.rig, this.successBadge);
     this.syncScreenTransform();
   }
@@ -430,6 +454,44 @@ export class DevOpsEngineerSprite {
     this.neckHeadphones.visible = false;
     this.torsoGroup.addChild(this.neckHeadphones);
 
+    // --- Back-3/4 View Backpack & Hoodie Hood Overlay (toggled when facingBack === true) ---
+    const backPackG = new Graphics();
+    // Folded hoodie hood resting on upper shoulders
+    backPackG
+      .roundRect(-8.4, -20.6, 17.6, 7.2, 3.6)
+      .fill({ color: PALETTE.hoodie })
+      .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
+    backPackG
+      .roundRect(-5.6, -19.2, 11.2, 3.4, 1.7)
+      .fill({ color: PALETTE.hoodieLight, alpha: 0.5 });
+    // Full-back tactile backpack body
+    backPackG
+      .roundRect(-7.8, -16.8, 16.4, 16.2, 4.4)
+      .fill({ color: PALETTE.backpackShade })
+      .stroke({ color: PALETTE.outline, width: 2.3 });
+    backPackG
+      .roundRect(-6.2, -15.4, 12.6, 11.6, 2.8)
+      .fill({ color: PALETTE.backpackMain });
+    backPackG
+      .roundRect(-5.4, -14.8, 10.8, 3.8, 1.8)
+      .fill({ color: PALETTE.backpackHighlight });
+    // Front zipper pocket + amber buckle + emerald telemetry LED
+    backPackG
+      .roundRect(-5.8, -8.8, 12.0, 6.2, 2.0)
+      .fill({ color: PALETTE.backpackHighlight })
+      .stroke({ color: PALETTE.outline, width: 1.5 });
+    backPackG
+      .roundRect(-1.8, -9.8, 4.0, 2.6, 1.0)
+      .fill({ color: PALETTE.power })
+      .stroke({ color: PALETTE.outline, width: 1.1 });
+    backPackG
+      .circle(3.8, -4.6, 1.5)
+      .fill({ color: PALETTE.ledGreen })
+      .stroke({ color: PALETTE.outline, width: 0.9 });
+    this.backBackpackOverlay.addChild(backPackG);
+    this.backBackpackOverlay.visible = false;
+    this.torsoGroup.addChild(this.backBackpackOverlay);
+
     this.torsoGroup.position.set(0, TORSO_BASE_Y);
   }
 
@@ -605,6 +667,33 @@ export class DevOpsEngineerSprite {
       this.mouthLockout,
     );
     this.headGroup.addChild(this.faceGroup);
+
+    // --- Back-3/4 View Hair Cap & Headphone Band (toggled when facingBack === true) ---
+    const backHairG = new Graphics();
+    backHairG
+      .roundRect(-12.2, -21.8, 25.0, 20.6, 9.2)
+      .fill({ color: PALETTE.hair })
+      .stroke({ color: PALETTE.outline, width: OUTLINE_HEAD });
+    backHairG
+      .poly([-8.8, -17.6, -2.4, -20.2, 5.2, -19.6, 9.4, -16.8, 6.4, -14.8, -4.6, -15.2])
+      .fill({ color: PALETTE.hairHighlight, alpha: 0.72 });
+    // Tapered nape shadow band
+    backHairG
+      .roundRect(-9.2, -6.2, 18.8, 4.6, 2.2)
+      .fill({ color: PALETTE.outline, alpha: 0.24 });
+    // Subtle headphone arch visible across back of crown
+    backHairG
+      .arc(0.3, -12.6, 12.6, Math.PI * 1.12, Math.PI * 1.88)
+      .stroke({ color: PALETTE.outline, width: 3.8, cap: 'round' });
+    backHairG
+      .arc(0.3, -12.6, 12.6, Math.PI * 1.15, Math.PI * 1.85)
+      .stroke({ color: PALETTE.headphoneBand, width: 1.9, cap: 'round' });
+    backHairG
+      .arc(0.3, -12.6, 12.6, Math.PI * 1.38, Math.PI * 1.62)
+      .stroke({ color: PALETTE.computeBright, width: 1.5, cap: 'round' });
+    this.backHairCap.addChild(backHairG);
+    this.backHairCap.visible = false;
+    this.headGroup.addChild(this.backHairCap);
 
     // Pre-allocated cyan monitor screen reflection across the front face during Debug mode
     this.faceCyanGlow
@@ -1027,11 +1116,21 @@ export class DevOpsEngineerSprite {
     this.container.zIndex = this.gx + this.gy + 0.15;
   }
 
+  private applyFacingVisibility(): void {
+    this.faceGroup.visible = !this.facingBack;
+    this.backHairCap.visible = this.facingBack;
+    this.backpackGroup.visible = !this.facingBack;
+    this.backBackpackOverlay.visible = this.facingBack;
+  }
+
   private faceTowardsTile(target: GridPoint): void {
+    const res = resolveIsoFacing({ gx: this.gx, gy: this.gy }, target);
     const dScreenX = target.gx - this.gx - (target.gy - this.gy);
     if (Math.abs(dScreenX) > 0.05) {
-      this.facing = dScreenX >= 0 ? 1 : -1;
+      this.facing = res.facingX;
     }
+    this.facingBack = res.facingBack;
+    this.applyFacingVisibility();
   }
 
   private triggerCelebration(
@@ -1220,6 +1319,8 @@ export class DevOpsEngineerSprite {
         this.gx = DESK_SEAT_TILE.gx;
         this.gy = DESK_SEAT_TILE.gy;
         this.facing = -1;
+        this.facingBack = false;
+        this.applyFacingVisibility();
         this.applyDebugDeskPose(isStressed, animDt, onEmitFx);
       }
       this.syncScreenTransform();
@@ -1502,14 +1603,22 @@ export class DevOpsEngineerSprite {
     }
 
     const step = Math.min(dist, tilesPerSec * dt);
+    const prevGx = this.gx;
+    const prevGy = this.gy;
     this.gx += (dgx / dist) * step;
     this.gy += (dgy / dist) * step;
 
-    // Flip horizontally based on isometric screen velocity
+    // Flip horizontally and switch front/back 3/4 view based on isometric movement vector
+    const facingRes = resolveIsoFacing(
+      { gx: prevGx, gy: prevGy },
+      { gx: this.gx, gy: this.gy },
+    );
     const dScreenX = dgx - dgy;
     if (Math.abs(dScreenX) > 0.01) {
-      this.facing = dScreenX >= 0 ? 1 : -1;
+      this.facing = facingRes.facingX;
     }
+    this.facingBack = facingRes.facingBack;
+    this.applyFacingVisibility();
 
     // Advance stride phase strictly proportional to actual isometric distance traveled
     this.walkPhase += step * STRIDE_RAD_PER_TILE;

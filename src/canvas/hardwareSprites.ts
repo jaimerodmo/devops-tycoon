@@ -2433,6 +2433,8 @@ export function getShortDeliveryLabel(hardwareId: PendingDelivery['hardwareId'])
       return 'Srv 1U';
     case 'hw_rack_2u_ent':
       return 'Srv 2U';
+    case 'hw_blade_hypervisor':
+      return 'Blade 2U';
     case 'hw_tower_recycled':
       return 'Torre';
     case 'hw_switch_basic':
@@ -2922,7 +2924,7 @@ export function buildIsoRackCabinet5uSprite(params: {
     readonly fillColor: number;
     readonly accentColor: number;
     readonly alpha?: number;
-    readonly styleKind: 'tor' | 'ups2u' | 'ent2u' | 'srv1u' | 'pending';
+    readonly styleKind: 'tor' | 'ups2u' | 'ent2u' | 'blade2u' | 'srv1u' | 'pending';
     readonly unit?: HardwareInstance;
   }): void => {
     const {
@@ -3131,6 +3133,116 @@ export function buildIsoRackCabinet5uSprite(params: {
             alpha: isLit || (upsHasIncident && s === 0) ? 0.95 : 0.72,
           });
         }
+      }
+      return;
+    }
+
+    if (styleKind === 'blade2u') {
+      // Dedicated Era 2 Blade Hypervisor Chassis: brushed silver-anthracite 2U frame,
+      // 8 vertical hot-plug blade cartridges, dual brushed handles, cyan/emerald status LEDs, and OC strip
+      const running = unit ? isUnitRunning(unit) : false;
+      const poweredOffBlade =
+        unit != null && (!unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL');
+      const effectiveOcTier: OverclockTier =
+        unit && running ? getEffectiveOverclockTier(unit, rackEcoActive) : 0;
+      const bladeHasIncident =
+        unit != null &&
+        (unit.status === 'OFFLINE_BROKEN' ||
+          unit.status === 'OFFLINE_FAULT' ||
+          unit.status === 'DISK_FULL' ||
+          unit.status === 'NETWORK_ISOLATED' ||
+          unit.status === 'HUNG' ||
+          unit.status === 'THERMAL_SHUTDOWN');
+
+      // Top brushed-silver bezel edge
+      drawIsoQuad(serversLayer, 0.04, 0.05, 0.96, 0.12).fill({
+        color: poweredOffBlade ? 0x334155 : 0x94a3b8,
+        alpha: 0.92,
+      });
+
+      // Subtle OC glow bar along chassis lip
+      if (running && effectiveOcTier > 0) {
+        drawIsoQuad(serversLayer, 0.06, 0.06, 0.94, 0.11).fill({
+          color: effectiveOcTier === 2 ? PALETTE.ocTier2 : PALETTE.ocTier1Bright,
+          alpha: 0.95,
+        });
+      }
+
+      // 8 vertical blade cartridges with dark separators & individual status LEDs
+      const blades = 8;
+      const padU = 0.07;
+      const usableU = 0.86;
+      const gapU = 0.015;
+      const bW = (usableU - gapU * (blades - 1)) / blades;
+      for (let b = 0; b < blades; b++) {
+        const u0 = padU + b * (bW + gapU);
+        const u1 = u0 + bW;
+        drawIsoQuad(serversLayer, u0, 0.17, u1, 0.85)
+          .fill({
+            color: poweredOffBlade ? 0x1e293b : b % 2 === 0 ? 0x475569 : 0x3b495e,
+            alpha: 0.98,
+          })
+          .stroke({ color: PALETTE.outline, width: 0.75, alpha: 0.92 });
+
+        // Top eject latch tab
+        drawIsoQuad(serversLayer, u0 + bW * 0.18, 0.22, u1 - bW * 0.18, 0.3)
+          .fill({ color: poweredOffBlade ? 0x334155 : 0xcbd5e1, alpha: 0.85 });
+
+        // Individual blade cyan/emerald status LED
+        const [bx, by] = isoPt((u0 + u1) * 0.5, 0.42);
+        const ledColor = poweredOffBlade
+          ? PALETTE.ledExtinguished
+          : bladeHasIncident && b === 0
+            ? PALETTE.danger
+            : !running
+              ? PALETTE.ledOff
+              : effectiveOcTier === 2
+                ? b % 2 === 0
+                  ? PALETTE.ocTier2
+                  : PALETTE.ocTier2Glow
+                : b % 2 === 0
+                  ? PALETTE.computeBright
+                  : PALETTE.networkBright;
+        if (running && effectiveOcTier === 2 && b % 2 === 0) {
+          const glowLed = new Graphics();
+          glowLed.circle(bx, by, 1.35).fill({ color: ledColor });
+          visualRoot.addChild(glowLed);
+          ocPulseLeds.push({
+            graphic: glowLed,
+            tier: 2,
+            phaseOffset: b * 0.65 + startBay,
+          });
+        } else {
+          serversLayer.circle(bx, by, 1.05).fill({
+            color: ledColor,
+            alpha: poweredOffBlade ? 0.55 : running ? 0.98 : 0.35,
+          });
+        }
+
+        // Micro airflow perforation line at bottom of blade cartridge
+        drawIsoLine(serversLayer, u0 + bW * 0.3, 0.56, u0 + bW * 0.3, 0.78).stroke({
+          color: PALETTE.outline,
+          width: 0.8,
+          alpha: 0.72,
+        });
+      }
+
+      // Dual brushed silver-anthracite rack handles
+      drawIsoLine(serversLayer, 0.03, 0.2, 0.03, 0.8).stroke({
+        color: poweredOffBlade ? 0x475569 : 0xe2e8f0,
+        width: 1.6,
+        alpha: 0.92,
+      });
+      drawIsoLine(serversLayer, 0.97, 0.2, 0.97, 0.8).stroke({
+        color: poweredOffBlade ? 0x475569 : 0xe2e8f0,
+        width: 1.6,
+        alpha: 0.92,
+      });
+
+      if (poweredOffBlade) {
+        serversLayer
+          .poly([xL, yTopL, xR, yTopL + dy, xR, yBotL + dy, xL, yBotL])
+          .fill({ color: PALETTE.serverOffShade, alpha: 0.34 });
       }
       return;
     }
@@ -3493,10 +3605,11 @@ export function buildIsoRackCabinet5uSprite(params: {
     });
   }
 
-  // B. Render Lower 4U Payload Bays (bottom to top: 2U Rack UPS first at bottom, then 2U Ent, then 1U servers)
+  // B. Render Lower 4U Payload Bays (bottom to top: 2U Rack UPS first at bottom, then 2U Blade/Ent, then 1U servers)
   const orderedPayload = [...payloadMounted].sort((a, b) => {
     const rank = (u: HardwareInstance): number => {
       if (u.category === 'power') return 0; // Heavy 2U battery UPS always sits at rack bottom
+      if (u.hardwareId === 'hw_blade_hypervisor') return 1;
       if (u.hardwareId === 'hw_rack_2u_ent') return 1;
       return 2;
     };
@@ -3509,6 +3622,7 @@ export function buildIsoRackCabinet5uSprite(params: {
     const spanU = Math.max(1, spec.rackUnits);
     if (bayCursor + spanU > payloadBays) break;
     const isUps = unit.category === 'power';
+    const isBlade = unit.hardwareId === 'hw_blade_hypervisor';
     const is2uEnt = unit.hardwareId === 'hw_rack_2u_ent';
     const running = isUnitRunning(unit);
     const poweredOff = !unit.isPoweredOn || unit.status === 'OFFLINE_MANUAL';
@@ -3524,9 +3638,11 @@ export function buildIsoRackCabinet5uSprite(params: {
       ? PALETTE.serverOffFace
       : isUps
         ? 0x243244
-        : is2uEnt
-          ? 0x36475e
-          : 0x334155;
+        : isBlade
+          ? 0x2f3f52
+          : is2uEnt
+            ? 0x36475e
+            : 0x334155;
     const accentColor =
       unit.status === 'OFFLINE_BROKEN' || unit.status === 'DISK_FULL'
         ? PALETTE.danger
@@ -3547,7 +3663,13 @@ export function buildIsoRackCabinet5uSprite(params: {
       spanU,
       fillColor,
       accentColor,
-      styleKind: isUps ? 'ups2u' : is2uEnt ? 'ent2u' : 'srv1u',
+      styleKind: isUps
+        ? 'ups2u'
+        : isBlade
+          ? 'blade2u'
+          : is2uEnt
+            ? 'ent2u'
+            : 'srv1u',
       unit,
     });
     bayCursor += spanU;

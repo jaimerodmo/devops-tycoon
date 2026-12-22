@@ -66,8 +66,7 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
     expect(fallbackHtml).toContain('Reintentar');
     expect(fallbackHtml).toContain('Recargar app');
     expect(fallbackHtml).toContain('Borrar guardado local y reiniciar');
-    expect(fallbackHtml).toContain('min-height:100dvh');
-    expect(fallbackHtml).toContain('align-items:flex-start');
+    expect(fallbackHtml).toContain('eb-backdrop');
   });
 
   it('renders JSON save export & Procedural Audio settings inside ProfileSheet', () => {
@@ -116,6 +115,11 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
     const authGateSrc = await readTextRelative('./AuthGate.tsx');
     expect((authGateSrc.match(/}\s*catch\s*\{/g) ?? []).length).toBeGreaterThanOrEqual(4);
 
+    // 4b. ErrorBoundary external CSS preserves mobile 100dvh + safe scroll alignment
+    const ebCss = await readTextRelative('./errorBoundary.css');
+    expect(ebCss).toContain('min-height: 100dvh');
+    expect(ebCss).toContain('align-items: flex-start');
+
     // 5. ZERO :hover selectors across ALL stylesheets in src/
     const cssFiles = [
       '../index.css',
@@ -128,6 +132,10 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
       './telemetryCharts.css',
       './onboardingOverlay.css',
       './eraProgressSheet.css',
+      './errorBoundary.css',
+      './techTreePanel.css',
+      './financialCrisisModal.css',
+      '../canvas/pixiCanvas.css',
     ];
     for (const cssFile of cssFiles) {
       const content = await readTextRelative(cssFile);

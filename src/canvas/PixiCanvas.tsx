@@ -2,11 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import { Application } from 'pixi.js';
 import type { SoundEffectId } from '../audio/index.ts';
 import type { GameState, SmartTapTarget } from '../engine/index.ts';
+import {
+  IconBolt,
+  IconCenter,
+  IconEye,
+  IconFlame,
+  IconZoomIn,
+  IconZoomOut,
+} from '../ui/DevOpsIcons.tsx';
 import type { TacticalViewLens } from './isoMath.ts';
 import {
   ServerRoomScene,
   type CameraFocusTarget,
 } from './ServerRoomScene.ts';
+import './pixiCanvas.css';
 
 export type { CameraFocusTarget, TacticalViewLens };
 
@@ -153,7 +162,7 @@ export function PixiCanvas({
         );
 
         await app.init({
-          background: '#0f172a',
+          background: '#131822',
           width: initialWidth,
           height: initialHeight,
           antialias: true,
@@ -296,50 +305,16 @@ export function PixiCanvas({
 
   if (initError) {
     return (
-      <div
-        role="alert"
-        style={{
-          width: '100%',
-          height: '100dvh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '20px',
-          backgroundColor: '#0f172a',
-          color: '#f8fafc',
-        }}
-      >
-        <div
-          style={{
-            maxWidth: '420px',
-            backgroundColor: '#1e293b',
-            border: '1px solid #f59e0b',
-            borderRadius: '12px',
-            padding: '18px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-          }}
-        >
-          <strong style={{ fontSize: '16px' }}>
+      <div role="alert" className="pixi-error-backdrop">
+        <div className="pixi-error-card">
+          <strong className="pixi-error-title">
             No se pudo iniciar la escena 2D
           </strong>
-          <p style={{ margin: 0, fontSize: '13px', color: '#cbd5e1' }}>
-            {initError.message}
-          </p>
+          <p className="pixi-error-desc">{initError.message}</p>
           <button
             type="button"
+            className="pixi-error-btn"
             onClick={() => setRetryToken((prev) => prev + 1)}
-            style={{
-              minHeight: '44px',
-              padding: '10px 16px',
-              borderRadius: '8px',
-              border: '1px solid #38bdf8',
-              backgroundColor: '#0284c7',
-              color: '#f8fafc',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
           >
             Reintentar renderizado
           </button>
@@ -349,37 +324,46 @@ export function PixiCanvas({
   }
 
   return (
-    <div
-      style={{
-        position: 'relative',
-        width: '100%',
-        height: '100%',
-        overflow: 'hidden',
-        touchAction: 'none',
-      }}
-    >
-      <div
-        ref={containerRef}
-        style={{
-          width: '100%',
-          height: '100%',
-          overflow: 'hidden',
-          touchAction: 'none',
-        }}
-      />
+    <div className="pixi-shell">
+      <div ref={containerRef} className="pixi-mount" />
+
+      {viewLens !== 'normal' ? (
+        <div
+          className={`pixi-lens-legend ${
+            viewLens === 'thermal'
+              ? 'pixi-lens-legend-thermal'
+              : 'pixi-lens-legend-electrical'
+          }`}
+          role="status"
+          aria-live="polite"
+          data-testid="pixi-lens-legend"
+        >
+          {viewLens === 'thermal' ? (
+            <>
+              <span className="pixi-lens-swatch pixi-swatch-cool" />
+              <span>22°C</span>
+              <span className="pixi-lens-swatch pixi-swatch-warn" />
+              <span>30°C</span>
+              <span className="pixi-lens-swatch pixi-swatch-hot" />
+              <span>38°C+</span>
+            </>
+          ) : (
+            <>
+              <span className="pixi-lens-swatch pixi-swatch-ok" />
+              <span>&lt;75%</span>
+              <span className="pixi-lens-swatch pixi-swatch-warn" />
+              <span>75–95%</span>
+              <span className="pixi-lens-swatch pixi-swatch-hot" />
+              <span>&gt;95%</span>
+            </>
+          )}
+        </div>
+      ) : null}
+
       <div
         role="group"
         aria-label="Controles de cámara y capa táctica"
-        style={{
-          position: 'absolute',
-          right: 'max(10px, env(safe-area-inset-right))',
-          bottom: 'calc(84px + env(safe-area-inset-bottom))',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '6px',
-          zIndex: 15,
-          pointerEvents: 'auto',
-        }}
+        className="pixi-camera-dock"
       >
         {onCycleViewLens ? (
           <button
@@ -392,152 +376,71 @@ export function PixiCanvas({
                   : 'Capa táctica: Vista Normal (toca para abrir Mapa Térmico)'
             }
             aria-pressed={viewLens !== 'normal'}
+            className={`pixi-cam-btn ${
+              viewLens === 'thermal'
+                ? 'pixi-cam-btn-thermal'
+                : viewLens === 'electrical'
+                  ? 'pixi-cam-btn-electrical'
+                  : 'pixi-cam-btn-lens'
+            }`}
             onClick={() => {
               onSceneSoundRef.current?.('ui_click');
               onCycleViewLens();
             }}
-            style={{
-              minWidth: '44px',
-              minHeight: '44px',
-              borderRadius: '10px',
-              border: `2px solid ${
-                viewLens === 'thermal'
-                  ? '#f97316'
-                  : viewLens === 'electrical'
-                    ? '#f59e0b'
-                    : '#0f172a'
-              }`,
-              backgroundColor:
-                viewLens === 'thermal'
-                  ? 'rgba(154, 52, 18, 0.94)'
-                  : viewLens === 'electrical'
-                    ? 'rgba(120, 53, 15, 0.94)'
-                    : 'rgba(15, 23, 42, 0.92)',
-              color:
-                viewLens === 'thermal'
-                  ? '#fed7aa'
-                  : viewLens === 'electrical'
-                    ? '#fde68a'
-                    : '#38bdf8',
-              fontWeight: 800,
-              fontSize: '16px',
-              lineHeight: 1,
-              cursor: 'pointer',
-              boxShadow: '0 3px 0 #0f172a',
-            }}
           >
-            {viewLens === 'thermal'
-              ? '🔥'
-              : viewLens === 'electrical'
-                ? '⚡'
-                : '👁'}
+            {viewLens === 'thermal' ? (
+              <IconFlame size={18} />
+            ) : viewLens === 'electrical' ? (
+              <IconBolt size={18} />
+            ) : (
+              <IconEye size={18} />
+            )}
           </button>
         ) : null}
         <button
           type="button"
           aria-label="Acercar cámara"
+          className="pixi-cam-btn"
           onClick={() => {
             onSceneSoundRef.current?.('ui_click');
             sceneRef.current?.zoomIn();
           }}
-          style={{
-            minWidth: '44px',
-            minHeight: '44px',
-            borderRadius: '10px',
-            border: '2px solid #0f172a',
-            backgroundColor: 'rgba(30, 41, 59, 0.92)',
-            color: '#f8fafc',
-            fontWeight: 800,
-            fontSize: '18px',
-            lineHeight: 1,
-            cursor: 'pointer',
-            boxShadow: '0 3px 0 #0f172a',
-          }}
         >
-          +
+          <IconZoomIn size={18} />
         </button>
         <button
           type="button"
           aria-label="Alejar cámara"
+          className="pixi-cam-btn"
           onClick={() => {
             onSceneSoundRef.current?.('ui_click');
             sceneRef.current?.zoomOut();
           }}
-          style={{
-            minWidth: '44px',
-            minHeight: '44px',
-            borderRadius: '10px',
-            border: '2px solid #0f172a',
-            backgroundColor: 'rgba(30, 41, 59, 0.92)',
-            color: '#f8fafc',
-            fontWeight: 800,
-            fontSize: '18px',
-            lineHeight: 1,
-            cursor: 'pointer',
-            boxShadow: '0 3px 0 #0f172a',
-          }}
         >
-          −
+          <IconZoomOut size={18} />
         </button>
         <button
           type="button"
           aria-label="Centrar vista CPD"
+          className="pixi-cam-btn pixi-cam-btn-lens"
           onClick={() => {
             onSceneSoundRef.current?.('ui_click');
             sceneRef.current?.resetCamera();
           }}
-          style={{
-            minWidth: '44px',
-            minHeight: '44px',
-            borderRadius: '10px',
-            border: '2px solid #0f172a',
-            backgroundColor: 'rgba(15, 23, 42, 0.92)',
-            color: '#38bdf8',
-            fontWeight: 800,
-            fontSize: '15px',
-            lineHeight: 1,
-            cursor: 'pointer',
-            boxShadow: '0 3px 0 #0f172a',
-          }}
         >
-          ⌖
+          <IconCenter size={18} />
         </button>
       </div>
       {contextLost ? (
-        <div
-          role="status"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(15, 23, 42, 0.85)',
-            color: '#f8fafc',
-            padding: '20px',
-            textAlign: 'center',
-          }}
-        >
-          <div>
-            <p style={{ margin: '0 0 12px', fontWeight: 600 }}>
-              Contexto WebGL interrumpido. Recuperando escena...
-            </p>
-            <button
-              type="button"
-              onClick={() => setRetryToken((prev) => prev + 1)}
-              style={{
-                minHeight: '44px',
-                padding: '10px 16px',
-                borderRadius: '8px',
-                border: '1px solid #38bdf8',
-                backgroundColor: '#0284c7',
-                color: '#f8fafc',
-                fontWeight: 600,
-              }}
-            >
-              Reiniciar vista 2D
-            </button>
-          </div>
+        <div role="status" className="pixi-context-lost-banner">
+          <span>Contexto WebGL interrumpido. Recuperando escena...</span>
+          <button
+            type="button"
+            className="pixi-context-lost-btn"
+            onClick={() => setRetryToken((prev) => prev + 1)}
+          >
+            Reiniciar vista 2D
+          </button>
         </div>
       ) : null}
     </div>

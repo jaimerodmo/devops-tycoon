@@ -225,4 +225,38 @@
 - **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
 - **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase1-solvency-antistress` en `main`, iniciar **Fase 2 — Rediseño Visual "Tactile Neo-Industrial Diorama" & UX Mobile-First (`Opción A`)** con `07-art-director-pixi` y `05-ux-ui-designer`.
 
+---
+
+## CICLO 2 (v2.0) · GATE 2 — Rediseño Visual Integral (*Opción A*) & Sistema de Diseño Mobile-First 2.0 (Fase 2)
+
+- **Fecha:** 2026-12-22
+- **Rama:** `feat/phase2-neo-industrial-visual-ux` (desde `main` @ `abcff63`)
+- **Agentes Participantes:** `07-art-director-pixi` (Biblia Opción A *Tactile Neo-Industrial Diorama* en `04-ART-AUDIO-BIBLE.md`, `materialTextures.ts`, `palette.ts` `#131822` y dioramas Eras 1–4, sprite `blade2u` en `hardwareSprites.ts`, rig 4-direcciones en `DevOpsEngineerSprite.ts`, AO pared-suelo + narrativa arquitectónica Eras 1–4 + FX vectoriales diferenciados + `updateWallEraPlaque` + `computeStructuralSpritesSignature` + guardas `prefersReducedMotion` en `ServerRoomScene.ts`), `05-ux-ui-designer` (tokens `--dt-*` en `src/index.css`, 27 iconos SVG propietarios en `DevOpsIcons.tsx`, extracción CSS sin inline styles en `ErrorBoundary`/`PixiCanvas`, dock cámara top-right safe-zone + leyenda táctil térmica/eléctrica, Barra Inteligente Única de Alertas con ciclo `+N`, Tienda por pestañas, Árbol Visual I+D 4 ramas con conectores SVG, Syslog filtrable por severidad, Terminal SSH multi-Era 1–4 y armonización cromática `#131822` en paneles oscuros), `09-qa-playtest-lead` (suites `Phase2VisualUx.test.tsx`, `canvasPhase2Redesign.test.ts`, barrido `0` `:hover` ampliado a 14 CSS y firma Gate 2), `01-game-director` (ratificación Gate 2).
+- **Límite de Fase Verificado:** `git diff --stat src/engine/ src/data/` vacío (**0 modificaciones** en simulación, economía o esquema de guardados `v10`).
+
+### 1. Matriz de Validación Técnica (Ciclo 2 · Gate 2)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript (`app` + `node strict`)** | `npm run typecheck` | **PASS** | `0` errores en todo el workspace |
+| **Lint (`oxlint`)** | `npm run lint` | **PASS** | `0` errores en `97` archivos (`12` warnings advisories preexistentes; `0` nuevos warnings) |
+| **Vitest Suite Completa** | `npm test` (`vitest run`) | **PASS** | `31` archivos / **`226/226` tests en verde** (`14.59s`), incl. `Phase2VisualUx.test.tsx` (`6/6` DOM interactivo real) y `canvasPhase2Redesign.test.ts` (`5/5`) |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `1.04s` (`878` módulos, `0` warnings de chunk): `index.js` `211.90 kB` (`51.91 kB` gzip), `game-canvas.js` `410.98 kB` (`112.85 kB` gzip), `vendor-pixi.js` `561.75 kB` (`161.21 kB` gzip) |
+| **Dirty-Flag Estructural (0 Rebuilds en Telemetría)** | `computeStructuralSpritesSignature()` en `canvasPhase2Redesign.test.ts` | **PASS** | Firma `100%` invariante ante cambios de `temperatureC` (`+1°C`/`+5°C`), `cpuLoadRatio` (`+0.25`/`+0.50`), `dropped503Rps`, `networkDroppedRps` y `rateLimitRemainingTicks` (**0 rebuilds** de `sortableLayer`); invalida correctamente ante selección, apagón, encendido/apagado o incidente |
+| **Unificación Opción A & Rig 4-Direcciones** | `canvasPhase2Redesign.test.ts` + `canvasPhase3.test.tsx` | **PASS** | `#131822` unificado en `PALETTE.bgDeep`, `src/index.css` y `PixiCanvas.tsx` (eliminado `#111827`); 4 `scenarioName` y `floorZoneA` distintos; `resolveIsoFacing()` validado en 4 cuadrantes (vista trasera 3/4 con `backHairCap` + `backBackpackOverlay` pre-alocados); sprite dedicado `blade2u` sin `new TextStyle(`; `createMaterialTextureAtlas()` headless-safe con `.destroy()`; pool estricto `<= 40` partículas |
+| **UX Móvil, Cero `:hover` & `prefers-reduced-motion`** | `GoldMaster.test.tsx` (`4/4`) + `Phase2VisualUx.test.tsx` (`6/6`) | **PASS** | **`0` selectores `:hover`** en los **14 archivos CSS** de `src/`; `ErrorBoundary` migrado a `errorBoundary.css` (`100dvh`, `align-items: flex-start`); `.pixi-camera-dock` reubicado a zona segura superior derecha (`calc(116px + env(safe-area-inset-top))`); `prefers-reduced-motion` aplicado en CSS y guardas estroboscópicas de sobrecarga/apagón en `ServerRoomScene.ts` |
+| **Flujos Interactivos DOM Reales (`happy-dom`)** | `Phase2VisualUx.test.tsx` (`6/6`) | **PASS** | Barra Inteligente Única de Alertas (`RESET_BREAKER` + ciclo `+N`), Tienda por pestañas (`Servidores`, `Red`, `Clima`, `Energía`, `Racks`), Árbol I+D de 4 ramas con conectores SVG (`START_RESEARCH`), Syslog filtrable (`ALL`/`INFO`/`WARN`/`ERR`), Terminal SSH multi-Era 1–4 y leyenda `pixi-lens-legend` |
+
+### 2. Mejoras Visuales y de Experiencia Entregadas (Ciclo 2 · Fase 2)
+- **Cohesión Artística *Opción A* (*Tactile Neo-Industrial Diorama*):** Unificación cromática `#131822` / `#1a2230` / `#22d3ee` / `#10b981` / `#f59e0b` / `#f43f5e` entre canvas PixiJS y paneles React (conservando el papel impreso en *El Diario del Silicio*).
+- **Evolución Espacial Eras 1–4:** Ventana de garaje + haz de sol + estantería de madera (Era 1), mampara acristalada NOC con perfilería de aluminio (Era 2), bandeja aérea de fibra + marcas viales (Era 3) y lucernario + incrustaciones latón champán + barra holográfica SLO (Era 4), además de *Ambient Occlusion* pared-suelo y placa diegética de Era sin duplicar métricas del HUD (`headerPill` eliminado).
+- **Legibilidad y Ergonomía Móvil:** 27 iconos SVG propietarios, cero inline styles en `ErrorBoundary`/`PixiCanvas`, reducción de ruido visual mediante Barra Inteligente Única de Alertas, descubrimiento progresivo en Tienda y Árbol Visual I+D, y filtros por severidad en Syslog.
+- **Bloqueantes `P0`/`P1` abiertos para Gate 2:** **`0`**.
+
+### 3. Veredicto Gate 2 (Ciclo 2)
+- **Estado:** **`APPROVED`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase2-neo-industrial-visual-ux` en `main`, iniciar **Fase 3 — Automatización, Runbooks, Equipo Técnico & Paisaje Sonoro Lo-Fi Adaptativo**.
+
+
 

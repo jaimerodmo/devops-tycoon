@@ -3,6 +3,7 @@ import {
   POWER_CONFIG,
   TECH_BY_ID,
 } from '../data/index.ts';
+import { IconBolt, IconLeaf, IconResearch, IconShield } from './DevOpsIcons.tsx';
 import {
   getGridTierDefinition,
   getNextGridTierDefinition,
@@ -189,7 +190,9 @@ export function PowerPanelSheet({
     >
       <div className="hud-sheet-handle" aria-hidden="true" />
       <div className="hud-drawer-header">
-        <h2 className="hud-drawer-title">⚡ Cuadro Eléctrico y Energía</h2>
+        <h2 className="hud-drawer-title">
+          <IconBolt size={16} /> Cuadro Eléctrico y Energía
+        </h2>
         <button
           type="button"
           className="hud-btn"
@@ -357,7 +360,9 @@ export function PowerPanelSheet({
           onClick={() => onDispatch({ type: 'TOGGLE_ECO_MODE' })}
         >
           <div className="hud-eco-toggle-top">
-            <span className="hud-eco-toggle-title">🌿 Modo Eco</span>
+            <span className="hud-eco-toggle-title">
+              <IconLeaf size={14} /> Modo Eco
+            </span>
             <span
               className={`hud-eco-switch-pill ${
                 room.ecoModeActive ? 'hud-eco-switch-on' : ''
@@ -387,7 +392,8 @@ export function PowerPanelSheet({
             aria-pressed={room.autoLoadSheddingEnabled}
             onClick={() => onDispatch({ type: 'TOGGLE_AUTO_LOAD_SHEDDING' })}
           >
-            🛡 Auto Load-Shedding: {room.autoLoadSheddingEnabled ? 'ON' : 'OFF'}
+            <IconShield size={13} /> Auto Load-Shedding:{' '}
+            {room.autoLoadSheddingEnabled ? 'ON' : 'OFF'}
           </button>
           {gameState.hardware.some(
             (u) => u.category === 'compute' && u.overclockTier > 0,
@@ -397,7 +403,7 @@ export function PowerPanelSheet({
               className="hud-btn hud-power-bulk-btn"
               onClick={() => onDispatch({ type: 'RESET_ALL_OVERCLOCK' })}
             >
-              ⚡ OC 1.0x Global
+              <IconBolt size={13} /> OC 1.0x Global
             </button>
           ) : null}
         </div>
@@ -546,7 +552,7 @@ export function PowerPanelSheet({
                     onOpenTech();
                   }}
                 >
-                  🔬 Ir a I+D
+                  <IconResearch size={13} /> Ir a I+D
                 </button>
               ) : null}
               <button

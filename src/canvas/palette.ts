@@ -7,28 +7,28 @@ import type { HardwareInstance } from '../engine/index.ts';
  * #0f172a-outlined machines with top-face lighting and soft ground shadows pop on mobile.
  */
 export const PALETTE = {
-  // Crisp dark outlines & deep exterior canvas framing the lit CPD diorama
+  // Crisp dark outlines & warm slate exterior canvas framing the lit Option A diorama
   outline: 0x0f172a,
-  bgDeep: 0x0f172a,
-  bgMid: 0x16243b,
+  bgDeep: 0x131822,
+  bgMid: 0x1b2538,
 
-  // Illuminated industrial walls (medium-light metallic grey-blue + top LED wash)
-  wallLeft: 0x94a3b8,
-  wallLeftSeam: 0x7689a3,
-  wallRight: 0xaec0d4,
-  wallRightSeam: 0x8ca1b8,
-  wallLedCore: 0xe0f2fe,
-  wallLedGlow: 0x38bdf8,
-  wallShadow: 0x64748b,
+  // Illuminated neo-industrial walls (Era 1 Garaje Startup warm concrete + soft daylight wash)
+  wallLeft: 0x9aa6b4,
+  wallLeftSeam: 0x7b8899,
+  wallRight: 0xb2bcc8,
+  wallRightSeam: 0x8f9dad,
+  wallLedCore: 0xfef3c7,
+  wallLedGlow: 0x22d3ee,
+  wallShadow: 0x5c6878,
 
-  // Illuminated raised technical floor (high-luminosity steel-blue checkerboard)
-  floorAisleA: 0xdce6f2,
-  floorAisleB: 0xcbd8e8,
-  floorZoneA: 0xc2d1e2,
-  floorZoneB: 0xb5c6da,
-  floorGridLine: 0x8ea3bc,
-  floorSlabLeft: 0x64748b,
-  floorSlabRight: 0x475569,
+  // Illuminated raised technical floor (warm concrete / neo-industrial slate)
+  floorAisleA: 0xe3e6ea,
+  floorAisleB: 0xd3d8df,
+  floorZoneA: 0xc5ccd6,
+  floorZoneB: 0xb6beca,
+  floorGridLine: 0x8c96a6,
+  floorSlabLeft: 0x5c6878,
+  floorSlabRight: 0x3f4959,
 
   // Hazard safety trim
   hazardYellow: 0xf59e0b,
@@ -54,25 +54,25 @@ export const PALETTE = {
   crateLight: 0xea8b1a,
   crateWood: 0xb45309,
 
-  // Vibrant category accents
-  compute: 0x38bdf8,
-  computeBright: 0x7dd3fc,
+  // Option A semantic accents (restrained, legible on mobile)
+  compute: 0x22d3ee,
+  computeBright: 0x67e8f9,
   network: 0x10b981,
-  networkBright: 0x22d3ee,
-  cooling: 0x38bdf8,
+  networkBright: 0x34d399,
+  cooling: 0x22d3ee,
   coolingCold: 0xe0f2fe,
   power: 0xf59e0b,
   powerBright: 0xfbbf24,
-  danger: 0xef4444,
-  dangerSoft: 0xfecaca,
+  danger: 0xf43f5e,
+  dangerSoft: 0xfecdd3,
   gold: 0xfbbf24,
-  selected: 0x38bdf8,
+  selected: 0x22d3ee,
   selectedGlow: 0xe0f2fe,
 
   // Pill badge styling for crisp mobile readability
-  pillBg: 0x0f172a,
+  pillBg: 0x131822,
   pillBorder: 0x475569,
-  pillText: 0xf8fafc,
+  pillText: 0xf1f5f9,
 
   // Status LEDs
   ledGreen: 0x22c55e,
@@ -278,6 +278,7 @@ export function getThermalVisual(tempC: number): {
 export interface EraVisualTheme {
   readonly era: EraId;
   readonly signPrefix: string;
+  readonly scenarioName: string;
   readonly floorAisleA: number;
   readonly floorAisleB: number;
   readonly floorZoneA: number;
@@ -291,6 +292,8 @@ export interface EraVisualTheme {
   readonly wallRightSeam: number;
   readonly wallLedCore: number;
   readonly wallLedGlow: number;
+  readonly trimColor: number;
+  readonly windowLightColor: number;
   readonly baseboardColor: number;
   readonly accentColor: number;
   readonly hasWallMoldings: boolean;
@@ -301,7 +304,8 @@ export interface EraVisualTheme {
 export const ERA_THEMES: Readonly<Record<EraId, EraVisualTheme>> = {
   1: {
     era: 1,
-    signPrefix: 'CPD ERA 1 · BARE METAL',
+    signPrefix: 'CPD ERA 1 · GARAJE STARTUP',
+    scenarioName: 'Garaje Startup',
     floorAisleA: PALETTE.floorAisleA,
     floorAisleB: PALETTE.floorAisleB,
     floorZoneA: PALETTE.floorZoneA,
@@ -313,8 +317,10 @@ export const ERA_THEMES: Readonly<Record<EraId, EraVisualTheme>> = {
     wallLeftSeam: PALETTE.wallLeftSeam,
     wallRight: PALETTE.wallRight,
     wallRightSeam: PALETTE.wallRightSeam,
-    wallLedCore: PALETTE.wallLedCore,
-    wallLedGlow: PALETTE.wallLedGlow,
+    wallLedCore: 0xfef3c7,
+    wallLedGlow: PALETTE.compute,
+    trimColor: 0xb45309, // Warm timber shelf accent
+    windowLightColor: 0xfde68a, // Daylight garage window beam
     baseboardColor: PALETTE.hazardYellow,
     accentColor: PALETTE.compute,
     hasWallMoldings: false,
@@ -323,21 +329,24 @@ export const ERA_THEMES: Readonly<Record<EraId, EraVisualTheme>> = {
   },
   2: {
     era: 2,
-    signPrefix: 'CPD ERA 2 · VIRTUALIZACIÓN',
-    floorAisleA: 0xc8dcf0,
-    floorAisleB: 0xbfd3e8,
-    floorZoneA: 0xb0c7e0,
-    floorZoneB: 0xa2bcd8,
-    floorGridLine: 0x7b98b8,
-    floorSlabLeft: 0x526a87,
-    floorSlabRight: 0x3b506b,
-    wallLeft: 0x7f97b5,
-    wallLeftSeam: 0x627c9c,
-    wallRight: 0x99b1ce,
-    wallRightSeam: 0x7a93b3,
+    signPrefix: 'CPD ERA 2 · OFICINA NOC',
+    scenarioName: 'Oficina Tech + NOC',
+    floorAisleA: 0xd0ddec,
+    floorAisleB: 0xc2d2e4,
+    floorZoneA: 0xb3c5da,
+    floorZoneB: 0xa4b8cf,
+    floorGridLine: 0x7b93ad,
+    floorSlabLeft: 0x52647a,
+    floorSlabRight: 0x39495c,
+    wallLeft: 0x8798ad,
+    wallLeftSeam: 0x6a7d94,
+    wallRight: 0x9fb0c4,
+    wallRightSeam: 0x8093aa,
     wallLedCore: 0xe0f2fe,
     wallLedGlow: 0x22d3ee,
-    baseboardColor: 0x38bdf8,
+    trimColor: 0x94a3b8, // Brushed aluminum NOC mullion
+    windowLightColor: 0xbae6fd, // Glass NOC partition reflection
+    baseboardColor: 0x22d3ee,
     accentColor: 0x22d3ee,
     hasWallMoldings: true,
     hasFloorChannels: false,
@@ -345,20 +354,23 @@ export const ERA_THEMES: Readonly<Record<EraId, EraVisualTheme>> = {
   },
   3: {
     era: 3,
-    signPrefix: 'CPD ERA 3 · KUBERNETES',
-    floorAisleA: 0xafc3d9,
-    floorAisleB: 0x9fb4cc,
-    floorZoneA: 0x90a7c2,
-    floorZoneB: 0x8299b5,
-    floorGridLine: 0x627d9e,
-    floorSlabLeft: 0x3f5570,
-    floorSlabRight: 0x2c3f57,
-    wallLeft: 0x647d99,
-    wallLeftSeam: 0x4b637d,
-    wallRight: 0x7d97b5,
-    wallRightSeam: 0x617a96,
+    signPrefix: 'CPD ERA 3 · NAVE DATACENTER',
+    scenarioName: 'Nave Datacenter Modular',
+    floorAisleA: 0x98a6b8,
+    floorAisleB: 0x8897aa,
+    floorZoneA: 0x748499,
+    floorZoneB: 0x64748b,
+    floorGridLine: 0x4b5c72,
+    floorSlabLeft: 0x334155,
+    floorSlabRight: 0x1e293b,
+    wallLeft: 0x526074,
+    wallLeftSeam: 0x3d4b5e,
+    wallRight: 0x64748b,
+    wallRightSeam: 0x4b5c72,
     wallLedCore: 0xd1fae5,
     wallLedGlow: 0x10b981,
+    trimColor: 0xf59e0b, // Industrial safety stripe trim
+    windowLightColor: 0x6ee7b7, // Overhead emerald/cyan fiber wash
     baseboardColor: 0x10b981,
     accentColor: 0x10b981,
     hasWallMoldings: true,
@@ -367,20 +379,23 @@ export const ERA_THEMES: Readonly<Record<EraId, EraVisualTheme>> = {
   },
   4: {
     era: 4,
-    signPrefix: 'CPD ERA 4 · IAC & GITOPS',
-    floorAisleA: 0x3b4d66,
-    floorAisleB: 0x314259,
-    floorZoneA: 0x27364a,
-    floorZoneB: 0x1f2d3f,
+    signPrefix: 'CPD ERA 4 · CAMPUS HYPERSCALER',
+    scenarioName: 'Campus Hyperscaler',
+    floorAisleA: 0xe6eaf0,
+    floorAisleB: 0xd8dee6,
+    floorZoneA: 0x334155,
+    floorZoneB: 0x243044,
     floorGridLine: 0x475569,
     floorSlabLeft: 0x1e293b,
     floorSlabRight: 0x0f172a,
-    wallLeft: 0x243449,
-    wallLeftSeam: 0x334155,
-    wallRight: 0x2f4159,
-    wallRightSeam: 0x475569,
+    wallLeft: 0x293548,
+    wallLeftSeam: 0x3a485e,
+    wallRight: 0x35445c,
+    wallRightSeam: 0x4a5b75,
     wallLedCore: 0xfef3c7,
-    wallLedGlow: 0xfbbf24,
+    wallLedGlow: 0x10b981,
+    trimColor: 0xd4af37, // Brushed brass architectural accent
+    windowLightColor: 0xe0f2fe, // Skylight beam
     baseboardColor: 0xfbbf24,
     accentColor: 0xfbbf24,
     hasWallMoldings: true,

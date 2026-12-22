@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { clearLocalSave } from '../services/persistence.ts';
+import './errorBoundary.css';
 
 interface ErrorBoundaryProps {
   readonly children: ReactNode;
@@ -69,7 +70,10 @@ export class ErrorBoundary extends Component<
     } catch {
       // Best-effort clear in restricted storage contexts
     }
-    if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.location?.reload === 'function'
+    ) {
       window.location.reload();
     }
   };
@@ -84,168 +88,48 @@ export class ErrorBoundary extends Component<
     const stack = this.state.error?.stack ?? this.state.componentStack;
 
     return (
-      <div
-        role="alert"
-        style={{
-          position: 'relative',
-          zIndex: 100,
-          width: '100%',
-          minHeight: '100dvh',
-          maxHeight: '100dvh',
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'center',
-          padding:
-            'max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left))',
-          backgroundColor: '#0f172a',
-          color: '#f8fafc',
-          overflowY: 'auto',
-          touchAction: 'pan-y',
-          overscrollBehavior: 'contain',
-          boxSizing: 'border-box',
-        }}
-      >
-        <section
-          style={{
-            width: '100%',
-            maxWidth: '520px',
-            margin: 'auto 0',
-            backgroundColor: '#1e293b',
-            border: '2px solid #ef4444',
-            borderRadius: '12px',
-            padding: '20px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '14px',
-            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span
-              aria-hidden="true"
-              style={{
-                width: '12px',
-                height: '12px',
-                borderRadius: '999px',
-                backgroundColor: '#ef4444',
-                flexShrink: 0,
-              }}
-            />
-            <h1 style={{ margin: 0, fontSize: '18px', lineHeight: 1.3 }}>
-              Error en DevOps Tycoon
-            </h1>
+      <div role="alert" className="eb-backdrop">
+        <section className="eb-card">
+          <div className="eb-header">
+            <span aria-hidden="true" className="eb-dot" />
+            <h1 className="eb-title">Error en DevOps Tycoon</h1>
           </div>
 
-          <p
-            style={{
-              margin: 0,
-              fontSize: '14px',
-              lineHeight: 1.5,
-              color: '#cbd5e1',
-            }}
-          >
+          <p className="eb-desc">
             La interfaz ha detectado un fallo en tiempo de ejecución y se ha
             detenido de forma segura para evitar una pantalla en blanco.
           </p>
 
-          <div
-            style={{
-              backgroundColor: '#0f172a',
-              border: '1px solid #334155',
-              borderRadius: '8px',
-              padding: '12px',
-              fontFamily: 'var(--mono)',
-              fontSize: '13px',
-              color: '#fca5a5',
-              wordBreak: 'break-word',
-              userSelect: 'text',
-              WebkitUserSelect: 'text',
-            }}
-          >
+          <div className="eb-msg">
             <strong>{this.state.error?.name ?? 'Error'}:</strong> {message}
           </div>
 
-          {stack ? (
-            <pre
-              style={{
-                margin: 0,
-                maxHeight: '180px',
-                overflow: 'auto',
-                backgroundColor: '#020617',
-                border: '1px solid #334155',
-                borderRadius: '8px',
-                padding: '10px',
-                fontFamily: 'var(--mono)',
-                fontSize: '11px',
-                lineHeight: 1.45,
-                color: '#94a3b8',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                userSelect: 'text',
-                WebkitUserSelect: 'text',
-              }}
-            >
-              {stack}
-            </pre>
-          ) : null}
+          {stack ? <pre className="eb-stack">{stack}</pre> : null}
 
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <div className="eb-actions">
             <button
               type="button"
               onClick={this.handleRetry}
-              style={{
-                flex: '1 1 140px',
-                minHeight: '44px',
-                padding: '10px 16px',
-                borderRadius: '8px',
-                border: '1px solid #38bdf8',
-                backgroundColor: '#0284c7',
-                color: '#f8fafc',
-                fontSize: '14px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
+              className="eb-btn eb-btn-primary"
             >
               Reintentar
             </button>
             <button
               type="button"
               onClick={this.handleReload}
-              style={{
-                flex: '1 1 140px',
-                minHeight: '44px',
-                padding: '10px 16px',
-                borderRadius: '8px',
-                border: '1px solid #475569',
-                backgroundColor: '#334155',
-                color: '#f8fafc',
-                fontSize: '14px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
+              className="eb-btn eb-btn-secondary"
             >
               Recargar app
             </button>
             <button
               type="button"
               onClick={this.handleClearLocalSave}
-              style={{
-                flex: '1 1 100%',
-                minHeight: '44px',
-                padding: '10px 16px',
-                borderRadius: '8px',
-                border: '1px solid #ef4444',
-                backgroundColor: this.state.confirmResetLocal
-                  ? '#b91c1c'
-                  : 'rgba(127, 29, 29, 0.5)',
-                color: '#fecaca',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
+              className={`eb-btn eb-btn-danger ${
+                this.state.confirmResetLocal ? 'eb-btn-danger-confirm' : ''
+              }`}
             >
               {this.state.confirmResetLocal
-                ? '¿Confirmar borrado de guardado local? (Toca otra vez)'
+                ? '¿Confirmar? Se borrará el progreso local'
                 : 'Borrar guardado local y reiniciar'}
             </button>
           </div>

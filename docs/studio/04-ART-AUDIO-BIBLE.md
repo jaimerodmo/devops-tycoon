@@ -1,8 +1,47 @@
 # 04 — Biblia de Arte 2.5D, Grabados de Prensa y Audio Procedural (`07`, `08`)
 
-> **Propietarios:** `07-art-director-pixi` (Dirección de Arte Isométrica, Iluminación, Mapas Tácticos y Grabados SVG) · `08-audio-juice` (Motor Web Audio Procedural y Game Juice)  
-> **Estado:** Aprobado para Fases 2–3  
-> **Objetivo:** Acabado visual y sonoro indie-AA / AAA a 60 FPS estables en GPU móvil (`resolution <= 2`, `0 KB` de assets de audio externos).
+> **Propietarios:** `07-art-director-pixi` (Dirección de Arte Isométrica, Iluminación, Mapas Tácticos y Grabados SVG) · `08-audio-juice` (Motor Web Audio Procedural y Game Juice) · `05-ux-ui-designer` (Design System Mobile-First v2.0)  
+> **Estado:** **Ciclo 2 / Fase 2 ACTIVO — Opción A ("Tactile Neo-Industrial Diorama") aprobada por el CEO**  
+> **Objetivo:** Acabado visual y sonoro AA/AAA a 60 FPS estables en GPU móvil (`resolution <= 2`, `0 KB` de assets de audio externos, `0` colisiones en `375x812`/`390x844`).
+
+---
+
+## 0. Dirección Artística Oficial v2.0 — Opción A: "Tactile Neo-Industrial Diorama"
+
+> *Referentes:* *Two Point Campus*, *Mini Motorways*, *Teenage Engineering* (Field System).
+
+### 0.1 Tabla Maestra de Design Tokens Compartidos (Canvas PixiJS 8 ↔ UI React 19)
+
+| Token CSS | Valor Hex | Uso en UI / Canvas |
+| :--- | :---: | :--- |
+| `--dt-bg` / `PALETTE.bgDeep` | `#131822` | Pizarra cálida exterior y fondo WebGL |
+| `--dt-bg-mid` / `PALETTE.bgMid` | `#1b2538` | Halo de estudio detrás del diorama |
+| `--dt-surface` | `#1a2230` | Superficie de paneles, drawers y barra HUD |
+| `--dt-surface-elevated` | `#222c3d` | Tarjetas táctiles elevadas y botones |
+| `--dt-surface-inset` | `#0e131c` | Pozos de barras, inputs, visor syslog |
+| `--dt-border` | `#2e3b4e` | Borde industrial sutil |
+| `--dt-border-strong` | `#475569` | Borde activo y controles primarios |
+| `--dt-cyan` | `#22d3ee` | Cian operativo, selección, info |
+| `--dt-emerald` | `#10b981` | Esmeralda saludable, SLA OK, ahorro |
+| `--dt-amber` | `#f59e0b` | Ámbar preventivo, energía, OC1 |
+| `--dt-coral` | `#f43f5e` | Coral crítico, error, OC2 |
+| `--dt-ink` | `#f1f5f9` | Texto primario de alto contraste |
+| `--dt-ink-muted` | `#94a3b8` | Texto secundario y etiquetas técnicas |
+
+### 0.2 Evolución Arquitectónica Física (4 Dioramas por Era)
+
+| Era | Escenario Físico | Materialidad Pre-Horneada (`MaterialTextureAtlas`) | Iluminación y Storytelling |
+| :-: | :--- | :--- | :--- |
+| **1** | **Garaje Startup** | Hormigón pulido moteado + estante de madera cálida | Ventana de garaje con haz diurno + flexo cálido en escritorio |
+| **2** | **Oficina Tech + NOC** | Baldosa técnica microperforada + aluminio cepillado | Tabique acristalado NOC + tubos LED limpios |
+| **3** | **Nave Datacenter Modular** | Acero antracita cepillado + franjas de seguridad | Bandejas aéreas de fibra iluminada + luz cenital fría |
+| **4** | **Campus Hyperscaler** | Cerámica mate blanca/grafito + remates latón/esmeralda | Claraboya arquitectónica + barra holográfica SLO `99.999%` |
+
+### 0.3 Mapa de Zonas Seguras Mobile-First (`375×812` / `390×844`)
+
+1. **Zona Superior (`top: env(safe-area-inset-top)`):** HUD de 2 filas compactas + **Barra de Alerta Única Inteligente** (con pill `+N avisos` ciclable, sin apilar banners).
+2. **Zona Superior-Derecha (`top: calc(116px + env(safe-area-inset-top))`):** Dock vertical de cámara y lente táctico (`>= 44×44px`) con **leyenda visual de lente** cuando `viewLens !== 'normal'`. Cero colisiones con `OnboardingOverlay`, `hud-toast-slot` ni `hud-dock`.
+3. **Zona Inferior (`bottom: env(safe-area-inset-bottom)`):** Cola única de toasts, `OnboardingOverlay`, drawers con scroll táctil (`pan-y`) y dock de 5 acciones con iconos SVG propietarios (`DevOpsIcons.tsx`).
 
 ---
 

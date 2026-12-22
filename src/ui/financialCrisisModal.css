@@ -83,7 +83,7 @@
 }
 
 .fcm-option {
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 1px solid #334155;
   border-radius: 12px;
   padding: 12px;
@@ -145,7 +145,7 @@
 }
 
 .fcm-stat {
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 1px solid #334155;
   border-radius: 10px;
   padding: 10px;

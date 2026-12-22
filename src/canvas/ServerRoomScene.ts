@@ -71,6 +71,8 @@ import {
   STROKE_CHUNKY,
   STROKE_HEAVY,
 } from './palette.ts';
+import { createMaterialTextureAtlas } from './materialTextures.ts';
+import type { MaterialTextureAtlas } from './materialTextures.ts';
 import {
   computeElectricalBuses,
   computeThermalField,
@@ -166,6 +168,49 @@ export type CameraFocusTarget =
   | { readonly kind: 'desk'; readonly id: 'devops_desk' };
 
 /**
+ * Pure structural signature driving PixiJS `sortableLayer` dirty-flag rebuilds.
+ * Strictly EXCLUDES volatile telemetry (`temperatureC`, `cpuLoadRatio`, `dropped503Rps`,
+ * `networkDroppedRps`, `rateLimitRemainingTicks`) so routine thermal/load ticks produce
+ * 0 structural rebuilds.
+ */
+export function computeStructuralSpritesSignature(
+  state: GameState,
+  selectedHardwareId: string | null,
+  selectedRackId: string | null,
+): string {
+  const rackSig = state.racks
+    .map(
+      (r) =>
+        `${r.id}:${r.ecoModeActive ? 1 : 0}:${r.hasOperationalTor ? 1 : 0}:${r.usedU}`,
+    )
+    .join(',');
+  const hwSig = state.hardware
+    .map(
+      (u) =>
+        `${u.id}:${u.rackId ?? ''}:${u.status}:${u.isPoweredOn ? 1 : 0}:${u.overclockTier}:${u.turboMode ? 1 : 0}`,
+    )
+    .join(',');
+  const delSig = state.pendingDeliveries
+    .map((d) => `${d.id}:${d.status}:${d.targetRackId ?? ''}`)
+    .join(',');
+  const incSig = state.activeIncidents
+    .map((inc) => `${inc.id}:${inc.incidentId}:${inc.targetHardwareId ?? ''}`)
+    .join(',');
+  return [
+    selectedHardwareId ?? '',
+    selectedRackId ?? '',
+    state.room.roomTier,
+    state.room.ecoModeActive ? 1 : 0,
+    state.room.powerZoneUnlocked ? 1 : 0,
+    state.room.isBreakerTripped ? 1 : 0,
+    rackSig,
+    hwSig,
+    delSig,
+    incSig,
+  ].join('|');
+}
+
+/**
  * 2.5D Isometric (2:1) CPD Server Room Scene in PixiJS 8.
  * Features dirty-flag incremental updates (zero full rebuild per tick), Era 1–4 architectural
  * evolution, 4 reactive atmospheric lighting states, Thermal/Electrical tactical overlay lenses,
@@ -180,6 +225,7 @@ export class ServerRoomScene {
   private readonly onStartInstallDelivery: (deliveryId: string) => void;
   private readonly onOpenPowerPanel: () => void;
   private readonly onSceneSound: (sfx: SoundEffectId) => void;
+  private readonly materialAtlas: MaterialTextureAtlas;
 
   private readonly root = new Container();
   private readonly bgFill = new Graphics();
@@ -374,6 +420,7 @@ export class ServerRoomScene {
     this.onStartInstallDelivery = onStartInstallDelivery;
     this.onOpenPowerPanel = onOpenPowerPanel;
     this.onSceneSound = onSceneSound;
+    this.materialAtlas = createMaterialTextureAtlas();
 
     this.prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -1123,9 +1170,29 @@ export class ServerRoomScene {
     readonly maxLife: number;
     readonly startScale: number;
     readonly endScale: number;
+    readonly shape?: 'dot' | 'spark' | 'puff' | 'star';
   }): void {
     const slot = this.fxParticles.find((p) => !p.active);
     if (!slot) return;
+    const shape = config.shape ?? 'dot';
+    slot.graphic.clear();
+    if (shape === 'spark') {
+      slot.graphic
+        .poly([0, -5.2, 1.9, -1.2, 5.2, 0, 1.9, 1.2, 0, 5.2, -1.9, 1.2, -5.2, 0, -1.9, -1.2])
+        .fill({ color: 0xffffff });
+    } else if (shape === 'puff') {
+      slot.graphic
+        .circle(-2.2, 0.8, 3.6)
+        .fill({ color: 0xffffff, alpha: 0.72 })
+        .circle(2.4, -0.8, 4.1)
+        .fill({ color: 0xffffff, alpha: 0.62 });
+    } else if (shape === 'star') {
+      slot.graphic
+        .poly([0, -6.2, 1.8, -1.8, 6.2, 0, 1.8, 1.8, 0, 6.2, -1.8, 1.8, -6.2, 0, -1.8, -1.8])
+        .fill({ color: 0xffffff });
+    } else {
+      slot.graphic.circle(0, 0, 3.2).fill({ color: 0xffffff });
+    }
     slot.active = true;
     slot.x = config.x;
     slot.y = config.y;
@@ -1174,6 +1241,7 @@ export class ServerRoomScene {
         maxLife: 0.42,
         startScale: 0.75,
         endScale: 0.15,
+        shape: 'puff',
       });
     } else if (kind === 'spark') {
       this.spawnFxParticle({
@@ -1185,6 +1253,7 @@ export class ServerRoomScene {
         maxLife: 0.34,
         startScale: 0.65,
         endScale: 0.1,
+        shape: 'spark',
       });
       this.spawnFxParticle({
         x: x + (this.nextPseudoRand() - 0.5) * 6,
@@ -1195,6 +1264,7 @@ export class ServerRoomScene {
         maxLife: 0.28,
         startScale: 0.48,
         endScale: 0.08,
+        shape: 'spark',
       });
     } else if (kind === 'code') {
       this.spawnCodeParticle(x, y);
@@ -1208,6 +1278,7 @@ export class ServerRoomScene {
         maxLife: 0.48,
         startScale: 0.72,
         endScale: 0.12,
+        shape: 'star',
       });
       this.spawnFxParticle({
         x: x + 8,
@@ -1218,6 +1289,7 @@ export class ServerRoomScene {
         maxLife: 0.48,
         startScale: 0.72,
         endScale: 0.12,
+        shape: 'star',
       });
     } else {
       this.spawnFxParticle({
@@ -1229,6 +1301,7 @@ export class ServerRoomScene {
         maxLife: 0.85,
         startScale: 0.55,
         endScale: 1.15,
+        shape: 'puff',
       });
     }
   };
@@ -1698,6 +1771,14 @@ export class ServerRoomScene {
     };
   }
 
+  public getRoomRebuildCount(): number {
+    return this.roomRebuildCount;
+  }
+
+  public getSpritesRebuildCount(): number {
+    return this.spritesRebuildCount;
+  }
+
   /**
    * Convenience wrapper focusing a 5U rack cabinet by id.
    */
@@ -2104,43 +2185,11 @@ export class ServerRoomScene {
   }
 
   private buildSpritesSignature(state: GameState): string {
-    const rackSig = state.racks
-      .map(
-        (r) =>
-          `${r.id}:${r.ecoModeActive ? 1 : 0}:${r.hasOperationalTor ? 1 : 0}:${r.usedU}`,
-      )
-      .join(',');
-    const hwSig = state.hardware
-      .map((u) => {
-        const loadBucket = Math.round(u.cpuLoadRatio * 4);
-        const dropFlag = u.dropped503Rps > 0.1 ? 1 : 0;
-        return `${u.id}:${u.rackId ?? ''}:${u.status}:${u.isPoweredOn ? 1 : 0}:${u.overclockTier}:${u.turboMode ? 1 : 0}:${loadBucket}:${dropFlag}`;
-      })
-      .join(',');
-    const delSig = state.pendingDeliveries
-      .map((d) => `${d.id}:${d.status}:${d.targetRackId ?? ''}`)
-      .join(',');
-    const incSig = state.activeIncidents
-      .map((inc) => `${inc.id}:${inc.incidentId}:${inc.targetHardwareId ?? ''}`)
-      .join(',');
-    const rateLimitFlag = state.traffic.rateLimitRemainingTicks > 0 ? 1 : 0;
-    const netDropFlag = state.traffic.networkDroppedRps > 0.1 ? 1 : 0;
-    const tempBucket = Math.round(state.room.temperatureC);
-    return [
-      this.selectedHardwareId ?? '',
-      this.selectedRackId ?? '',
-      state.room.roomTier,
-      state.room.ecoModeActive ? 1 : 0,
-      state.room.powerZoneUnlocked ? 1 : 0,
-      state.room.isBreakerTripped ? 1 : 0,
-      rateLimitFlag,
-      netDropFlag,
-      tempBucket,
-      rackSig,
-      hwSig,
-      delSig,
-      incSig,
-    ].join('|');
+    return computeStructuralSpritesSignature(
+      state,
+      this.selectedHardwareId,
+      this.selectedRackId,
+    );
   }
 
   private syncSceneIncremental(force: boolean): void {
@@ -2160,6 +2209,7 @@ export class ServerRoomScene {
       this.roomRebuildCount += 1;
       this.drawIsometricRoomShell();
       this.drawColdAisleContainment();
+      this.updateWallEraPlaque();
     }
 
     const spritesSig = this.buildSpritesSignature(state);
@@ -2168,8 +2218,6 @@ export class ServerRoomScene {
       this.spritesRebuildCount += 1;
       this.drawMachinesAndCables();
     }
-
-    this.updateHeaderPill();
 
     if (this.viewLens !== 'normal' || force) {
       this.redrawTacticalOverlay();
@@ -2276,60 +2324,33 @@ export class ServerRoomScene {
     }
   }
 
-  private updateHeaderPill(): void {
+  private updateWallEraPlaque(): void {
     const state = this.state;
-    const tempC = state?.room.temperatureC ?? 22;
-    const thermal = getThermalVisual(tempC);
-    const usedU = state?.room.usedRackUnits ?? 0;
-    const maxU = state?.room.maxRackUnits ?? 12;
-    const powerW = Math.round(state?.room.totalPowerWatts ?? 0);
-    const contractedW = Math.round(state?.room.contractedGridWatts ?? 0);
     const isBreakerTripped = Boolean(state?.room.isBreakerTripped);
-    const isElectricalOverload =
-      !isBreakerTripped &&
-      state !== null &&
-      state.room.totalPowerWatts > state.room.contractedGridWatts + 1e-6;
     const theme = getEraVisualTheme(state?.currentEra ?? 1);
-    const lensSuffix =
-      this.viewLens === 'thermal'
-        ? ' · 🔥 TÉRMICO'
-        : this.viewLens === 'electrical'
-          ? ' · ⚡ ELÉCTRICO'
-          : '';
+    const plaqueText = isBreakerTripped
+      ? `${theme.signPrefix} · OFFLINE`
+      : `${theme.signPrefix} · ${theme.scenarioName}`;
 
-    const headerText = isBreakerTripped
-      ? `⚡ APAGÓN · PLOMOS SALTADOS · ${tempC.toFixed(1)}°C`
-      : isElectricalOverload
-        ? `⚠ SOBRECARGA ${powerW}W / ${contractedW}W · ${tempC.toFixed(1)}°C`
-        : `${theme.signPrefix} · ${usedU}/${maxU}U · ${powerW}W · ${tempC.toFixed(1)}°C ${thermal.label}${lensSuffix}`;
-
-    const headerSig = `${headerText}|${isBreakerTripped ? 1 : 0}|${isElectricalOverload ? 1 : 0}|${thermal.badgeColor}|${theme.accentColor}`;
-    if (headerSig === this.lastHeaderSignature) return;
-    this.lastHeaderSignature = headerSig;
+    const plaqueSig = `${plaqueText}|${isBreakerTripped ? 1 : 0}|${theme.accentColor}`;
+    if (plaqueSig === this.lastHeaderSignature) return;
+    this.lastHeaderSignature = plaqueSig;
 
     for (const child of this.roomLabelLayer.removeChildren()) {
       child.destroy({ children: true });
     }
 
     const wallTitlePos = isoToScreen(0.1, -0.5, WALL_HEIGHT + 22);
-    const headerPill = createPillBadge({
-      text: headerText,
-      style:
-        isBreakerTripped || isElectricalOverload || thermal.isHot
-          ? this.spriteStyles.pillDangerMono
-          : this.titleStyle,
-      borderColor: isBreakerTripped
-        ? PALETTE.danger
-        : isElectricalOverload
-          ? PALETTE.powerBright
-          : thermal.isHot
-            ? thermal.badgeColor
-            : theme.accentColor,
+    const plaque = createPillBadge({
+      text: plaqueText,
+      style: isBreakerTripped ? this.spriteStyles.pillDangerMono : this.titleStyle,
+      borderColor: isBreakerTripped ? PALETTE.danger : theme.trimColor,
       padX: 10,
       padY: 4,
     });
-    headerPill.position.set(wallTitlePos.x, wallTitlePos.y);
-    this.roomLabelLayer.addChild(headerPill);
+    plaque.alpha = 0.88;
+    plaque.position.set(wallTitlePos.x, wallTitlePos.y);
+    this.roomLabelLayer.addChild(plaque);
   }
 
   private redrawTacticalOverlay(): void {
@@ -2348,7 +2369,6 @@ export class ServerRoomScene {
     if (!state || this.viewLens === 'normal') {
       this.tacticalFloorLayer.visible = false;
       this.tacticalTopLayer.visible = false;
-      this.updateHeaderPill();
       return;
     }
 
@@ -2497,8 +2517,6 @@ export class ServerRoomScene {
         }
       }
     }
-
-    this.updateHeaderPill();
   }
 
   private trackDeliveryTransitions(state: GameState): void {
@@ -2917,6 +2935,67 @@ export class ServerRoomScene {
       g.moveTo(barL.x, barL.y)
         .lineTo(barR.x, barR.y)
         .stroke({ color: 0xfef3c7, width: 1.4, alpha: 0.92 });
+    }
+
+    // Option A — Era 1–4 architectural storytelling mounted flush to back walls (0 per-frame allocations)
+    const era = this.state?.currentEra ?? 1;
+    if (era === 1) {
+      // Era 1 Garaje Startup: horizontal clerestory window on Back-Left wall + timber utility shelf
+      const wBL = isoToScreen(-0.48, 2.3, 68);
+      const wBR = isoToScreen(-0.48, 0.9, 68);
+      const wTR = isoToScreen(-0.48, 0.9, 92);
+      const wTL = isoToScreen(-0.48, 2.3, 92);
+      g.poly([wBL.x, wBL.y, wBR.x, wBR.y, wTR.x, wTR.y, wTL.x, wTL.y])
+        .fill({ color: isBreakerTripped ? 0x1e293b : theme.windowLightColor, alpha: isBreakerTripped ? 0.65 : 0.72 })
+        .stroke({ color: PALETTE.outline, width: 2.2 });
+      const wMidB = isoToScreen(-0.48, 1.6, 68);
+      const wMidT = isoToScreen(-0.48, 1.6, 92);
+      g.moveTo(wMidB.x, wMidB.y)
+        .lineTo(wMidT.x, wMidT.y)
+        .stroke({ color: theme.trimColor, width: 1.8 });
+      // Wall-mounted timber utility shelf on Back-Right wall
+      const shL = isoToScreen(0.9, -0.45, 58);
+      const shR = isoToScreen(2.6, -0.45, 58);
+      const shRB = isoToScreen(2.6, -0.45, 53);
+      const shLB = isoToScreen(0.9, -0.45, 53);
+      g.poly([shL.x, shL.y, shR.x, shR.y, shRB.x, shRB.y, shLB.x, shLB.y])
+        .fill({ color: theme.trimColor, alpha: 0.9 })
+        .stroke({ color: PALETTE.outline, width: 1.6 });
+    } else if (era === 2) {
+      // Era 2 Oficina Tech NOC: glazed acoustic partition with brushed aluminum mullions
+      const pBL = isoToScreen(-0.48, 3.0, 26);
+      const pBR = isoToScreen(-0.48, 0.6, 26);
+      const pTR = isoToScreen(-0.48, 0.6, 92);
+      const pTL = isoToScreen(-0.48, 3.0, 92);
+      g.poly([pBL.x, pBL.y, pBR.x, pBR.y, pTR.x, pTR.y, pTL.x, pTL.y])
+        .fill({ color: isBreakerTripped ? 0x1e293b : theme.windowLightColor, alpha: isBreakerTripped ? 0.25 : 0.22 })
+        .stroke({ color: theme.trimColor, width: 2.0 });
+      for (const mGy of [1.4, 2.2]) {
+        const mB = isoToScreen(-0.48, mGy, 26);
+        const mT = isoToScreen(-0.48, mGy, 92);
+        g.moveTo(mB.x, mB.y)
+          .lineTo(mT.x, mT.y)
+          .stroke({ color: theme.trimColor, width: 1.5, alpha: 0.85 });
+      }
+    } else if (era === 3) {
+      // Era 3 Nave Datacenter: overhead suspended fiber raceway tray with cyan conduit highlight
+      const r0 = isoToScreen(0.2, 0.35, WALL_HEIGHT - 12);
+      const r1 = isoToScreen(GRID_SIZE - 0.8, 0.35, WALL_HEIGHT - 12);
+      g.moveTo(r0.x, r0.y)
+        .lineTo(r1.x, r1.y)
+        .stroke({ color: PALETTE.outline, width: 8.5, alpha: 0.65 });
+      g.moveTo(r0.x, r0.y)
+        .lineTo(r1.x, r1.y)
+        .stroke({ color: isBreakerTripped ? 0x334155 : theme.trimColor, width: 3.0, alpha: 0.9 });
+    } else {
+      // Era 4 Campus Hyperscaler: brushed brass vertical wall inlays
+      for (const gxInlay of [1.5, 6.0]) {
+        const bBot = isoToScreen(gxInlay, -0.47, 12);
+        const bTop = isoToScreen(gxInlay, -0.47, WALL_HEIGHT - 14);
+        g.moveTo(bBot.x, bBot.y)
+          .lineTo(bTop.x, bTop.y)
+          .stroke({ color: theme.trimColor, width: 2.0, alpha: isBreakerTripped ? 0.35 : 0.72 });
+      }
     }
 
     // Glowing Overhead LED Lighting Strips crowning both back walls (dimmed when breaker tripped)
@@ -3407,6 +3486,54 @@ export class ServerRoomScene {
           .lineTo(b.x, b.y)
           .stroke({ color: chColor, width: 1.6, alpha: 0.78 });
       }
+    }
+
+    // Subtle wall-floor Ambient Occlusion (AO) strips anchoring back walls to technical floor
+    const aoDepth = 0.36;
+    const aoLOuter = isoToScreen(-0.5, -0.5);
+    const aoLLeft = isoToScreen(-0.5, GRID_SIZE - 0.5);
+    const aoLInnerLeft = isoToScreen(-0.5 + aoDepth, GRID_SIZE - 0.5);
+    const aoLInnerTop = isoToScreen(-0.5 + aoDepth, -0.5 + aoDepth);
+    g.poly([
+      aoLOuter.x, aoLOuter.y,
+      aoLLeft.x, aoLLeft.y,
+      aoLInnerLeft.x, aoLInnerLeft.y,
+      aoLInnerTop.x, aoLInnerTop.y,
+    ]).fill({ color: 0x090d14, alpha: 0.22 });
+
+    const aoRRight = isoToScreen(GRID_SIZE - 0.5, -0.5);
+    const aoRInnerRight = isoToScreen(GRID_SIZE - 0.5, -0.5 + aoDepth);
+    g.poly([
+      aoLOuter.x, aoLOuter.y,
+      aoRRight.x, aoRRight.y,
+      aoRInnerRight.x, aoRInnerRight.y,
+      aoLInnerTop.x, aoLInnerTop.y,
+    ]).fill({ color: 0x090d14, alpha: 0.2 });
+
+    // Era floor storytelling lighting washes (disabled during blackout)
+    if (!isBreakerTripped && era === 1) {
+      const s0 = isoToScreen(-0.45, 0.9);
+      const s1 = isoToScreen(-0.45, 2.3);
+      const s2 = isoToScreen(2.2, 2.5);
+      const s3 = isoToScreen(2.2, 1.0);
+      g.poly([s0.x, s0.y, s1.x, s1.y, s2.x, s2.y, s3.x, s3.y])
+        .fill({ color: theme.windowLightColor, alpha: 0.08 });
+    } else if (!isBreakerTripped && era === 3) {
+      // Industrial safety lane markers along reception boundary
+      for (let sy = 3.2; sy < 5.2; sy += 0.55) {
+        const d0 = isoToScreen(1.56, sy);
+        const d1 = isoToScreen(1.56, sy + 0.3);
+        g.moveTo(d0.x, d0.y)
+          .lineTo(d1.x, d1.y)
+          .stroke({ color: PALETTE.power, width: 2.0, alpha: 0.55 });
+      }
+    } else if (!isBreakerTripped && era === 4) {
+      const sky0 = isoToScreen(2.0, 1.4);
+      const sky1 = isoToScreen(5.6, 1.4);
+      const sky2 = isoToScreen(5.6, 4.8);
+      const sky3 = isoToScreen(2.0, 4.8);
+      g.poly([sky0.x, sky0.y, sky1.x, sky1.y, sky2.x, sky2.y, sky3.x, sky3.y])
+        .fill({ color: theme.windowLightColor, alpha: 0.07 });
     }
 
     // Delivery Reception Zone pad beside the CPD Blast Door (gx = 0..1, gy = 3.2..5.2)
@@ -4834,11 +4961,19 @@ export class ServerRoomScene {
     }
 
     if (isBreakerTripped) {
-      const blinkOn = Math.sin(this.visualClock * 10.5) > -0.15;
+      const blinkOn = this.prefersReducedMotion
+        ? true
+        : Math.sin(this.visualClock * 10.5) > -0.15;
       this.electricalPanelLed.tint = blinkOn ? PALETTE.ledRed : 0x450a0a;
-      this.electricalPanelLed.alpha = blinkOn ? 1 : 0.45;
+      this.electricalPanelLed.alpha = this.prefersReducedMotion
+        ? 0.9
+        : blinkOn
+          ? 1
+          : 0.45;
     } else if (isElectricalOverload) {
-      const amberPulse = 0.68 + 0.32 * (0.5 + 0.5 * Math.sin(this.visualClock * 8));
+      const amberPulse = this.prefersReducedMotion
+        ? 0.85
+        : 0.68 + 0.32 * (0.5 + 0.5 * Math.sin(this.visualClock * 8));
       this.electricalPanelLed.tint = PALETTE.ledAmber;
       this.electricalPanelLed.alpha = amberPulse;
     } else {
@@ -4847,9 +4982,13 @@ export class ServerRoomScene {
     }
 
     const alertGlowAlpha = isBreakerTripped
-      ? 0.34 + 0.42 * (0.5 + 0.5 * Math.sin(this.visualClock * 6.8))
+      ? this.prefersReducedMotion
+        ? 0.55
+        : 0.34 + 0.42 * (0.5 + 0.5 * Math.sin(this.visualClock * 6.8))
       : isElectricalOverload
-        ? 0.24 + 0.28 * (0.5 + 0.5 * Math.sin(this.visualClock * 7.5))
+        ? this.prefersReducedMotion
+          ? 0.4
+          : 0.24 + 0.28 * (0.5 + 0.5 * Math.sin(this.visualClock * 7.5))
         : 0;
     const hoverGlowAlpha = this.isHoveringElectricalPanel ? 0.72 : 0;
     const tapGlowAlpha = this.electricalPanelTapFlash * 0.92;
@@ -4860,60 +4999,69 @@ export class ServerRoomScene {
 
     if (isElectricalOverload) {
       this.overloadFlickerOverlay.visible = true;
-      const dipWave =
-        Math.sin(this.visualClock * 21) * Math.sin(this.visualClock * 9.7);
-      this.overloadFlickerOverlay.alpha = 0.35 + Math.max(0, dipWave) * 0.65;
-
-      const panelFlicker =
-        Math.sin(this.visualClock * 26) * Math.sin(this.visualClock * 11.3);
-      const showPanelFlash = panelFlicker > 0.12;
-      this.electricalPanelFlash.visible = showPanelFlash;
-      if (showPanelFlash) {
-        this.electricalPanelFlash.position.set(
-          this.electricalPanelPoint.x + Math.sin(this.visualClock * 31) * 2.5,
-          this.electricalPanelPoint.y + Math.cos(this.visualClock * 23) * 2.5,
-        );
-        const sc = 0.68 + Math.abs(panelFlicker) * 0.52;
-        this.electricalPanelFlash.scale.set(sc);
-        this.electricalPanelFlash.rotation = this.visualClock * 9;
-        this.electricalPanelFlash.alpha = 0.55 + Math.abs(panelFlicker) * 0.45;
-      }
-
-      let flashIdx = 0;
-      for (
-        let idx = 0;
-        idx < this.machineHandles.length &&
-        flashIdx < this.rackOverloadFlashes.length;
-        idx++
-      ) {
-        const m = this.machineHandles[idx];
-        if (
-          m.kind !== 'rackCabinet5u' &&
-          m.kind !== 'rack1u' &&
-          m.kind !== 'rack2u' &&
-          m.kind !== 'tower'
-        ) {
-          continue;
+      if (this.prefersReducedMotion) {
+        // Calm static tint under prefers-reduced-motion (zero strobe/flicker)
+        this.overloadFlickerOverlay.alpha = 0.22;
+        this.electricalPanelFlash.visible = false;
+        for (let i = 0; i < this.rackOverloadFlashes.length; i++) {
+          this.rackOverloadFlashes[i].visible = false;
         }
-        const flash = this.rackOverloadFlashes[flashIdx];
-        const phase = this.visualClock * (21 + flashIdx * 3.7) + flashIdx * 1.9;
-        const rackFlicker = Math.sin(phase) * Math.sin(phase * 0.43);
-        const showRackFlash = rackFlicker > 0.24;
-        flash.visible = showRackFlash;
-        if (showRackFlash) {
-          flash.position.set(
-            m.fxOrigin.x + Math.sin(phase * 1.3) * 7,
-            m.fxOrigin.y - 8 + Math.cos(phase * 1.1) * 5,
+      } else {
+        const dipWave =
+          Math.sin(this.visualClock * 21) * Math.sin(this.visualClock * 9.7);
+        this.overloadFlickerOverlay.alpha = 0.35 + Math.max(0, dipWave) * 0.65;
+
+        const panelFlicker =
+          Math.sin(this.visualClock * 26) * Math.sin(this.visualClock * 11.3);
+        const showPanelFlash = panelFlicker > 0.12;
+        this.electricalPanelFlash.visible = showPanelFlash;
+        if (showPanelFlash) {
+          this.electricalPanelFlash.position.set(
+            this.electricalPanelPoint.x + Math.sin(this.visualClock * 31) * 2.5,
+            this.electricalPanelPoint.y + Math.cos(this.visualClock * 23) * 2.5,
           );
-          const sc = 0.68 + Math.abs(rackFlicker) * 0.6;
-          flash.scale.set(sc);
-          flash.rotation = -phase * 0.4;
-          flash.alpha = 0.5 + Math.abs(rackFlicker) * 0.5;
+          const sc = 0.68 + Math.abs(panelFlicker) * 0.52;
+          this.electricalPanelFlash.scale.set(sc);
+          this.electricalPanelFlash.rotation = this.visualClock * 9;
+          this.electricalPanelFlash.alpha = 0.55 + Math.abs(panelFlicker) * 0.45;
         }
-        flashIdx++;
-      }
-      for (let i = flashIdx; i < this.rackOverloadFlashes.length; i++) {
-        this.rackOverloadFlashes[i].visible = false;
+
+        let flashIdx = 0;
+        for (
+          let idx = 0;
+          idx < this.machineHandles.length &&
+          flashIdx < this.rackOverloadFlashes.length;
+          idx++
+        ) {
+          const m = this.machineHandles[idx];
+          if (
+            m.kind !== 'rackCabinet5u' &&
+            m.kind !== 'rack1u' &&
+            m.kind !== 'rack2u' &&
+            m.kind !== 'tower'
+          ) {
+            continue;
+          }
+          const flash = this.rackOverloadFlashes[flashIdx];
+          const phase = this.visualClock * (21 + flashIdx * 3.7) + flashIdx * 1.9;
+          const rackFlicker = Math.sin(phase) * Math.sin(phase * 0.43);
+          const showRackFlash = rackFlicker > 0.24;
+          flash.visible = showRackFlash;
+          if (showRackFlash) {
+            flash.position.set(
+              m.fxOrigin.x + Math.sin(phase * 1.3) * 7,
+              m.fxOrigin.y - 8 + Math.cos(phase * 1.1) * 5,
+            );
+            const sc = 0.68 + Math.abs(rackFlicker) * 0.6;
+            flash.scale.set(sc);
+            flash.rotation = -phase * 0.4;
+            flash.alpha = 0.5 + Math.abs(rackFlicker) * 0.5;
+          }
+          flashIdx++;
+        }
+        for (let i = flashIdx; i < this.rackOverloadFlashes.length; i++) {
+          this.rackOverloadFlashes[i].visible = false;
+        }
       }
     } else {
       this.overloadFlickerOverlay.visible = false;
@@ -4927,18 +5075,27 @@ export class ServerRoomScene {
       this.blackoutOverlay.visible = true;
       this.emergencyLightOverlay.visible = true;
       this.emergencyBeaconGlow.visible = true;
-      const strobeWave = 0.5 + 0.5 * Math.sin(this.visualClock * 6.8);
-      const sharpPulse = strobeWave * strobeWave;
-      this.emergencyLightOverlay.alpha = 0.22 + sharpPulse * 0.78;
       this.emergencyBeaconGlow.position.set(
         this.emergencyBeaconPoint.x,
         this.emergencyBeaconPoint.y,
       );
-      this.emergencyBeaconGlow.alpha = 0.32 + sharpPulse * 0.68;
-      this.emergencyBeaconGlow.scale.set(0.86 + sharpPulse * 0.36);
+      if (this.prefersReducedMotion) {
+        // Steady dim emergency wash under prefers-reduced-motion (zero strobe)
+        this.emergencyLightOverlay.alpha = 0.32;
+        this.emergencyBeaconGlow.alpha = 0.55;
+        this.emergencyBeaconGlow.scale.set(1.0);
+      } else {
+        const strobeWave = 0.5 + 0.5 * Math.sin(this.visualClock * 6.8);
+        const sharpPulse = strobeWave * strobeWave;
+        this.emergencyLightOverlay.alpha = 0.22 + sharpPulse * 0.78;
+        this.emergencyBeaconGlow.alpha = 0.32 + sharpPulse * 0.68;
+        this.emergencyBeaconGlow.scale.set(0.86 + sharpPulse * 0.36);
+      }
 
       // Project amber SAI backup beacons above the blackout wash so surviving UPS units shine clearly
-      const upsPulse = 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(this.visualClock * 4.2));
+      const upsPulse = this.prefersReducedMotion
+        ? 0.86
+        : 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(this.visualClock * 4.2));
       for (let i = 0; i < this.blackoutUpsBeacons.length; i++) {
         const beacon = this.blackoutUpsBeacons[i];
         const pt = this.upsWorldPoints[i];
@@ -5158,6 +5315,7 @@ export class ServerRoomScene {
     this.destroyed = true;
     this.app.ticker.remove(this.handleTick);
     this.unbindCameraEvents();
+    this.materialAtlas.destroy();
     this.root.destroy({ children: true });
   }
 }

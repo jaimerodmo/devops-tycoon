@@ -27,6 +27,23 @@ import {
   DebugTerminalModal,
   isServerHostDown,
 } from './DebugTerminalModal.tsx';
+import {
+  IconAlert,
+  IconBolt,
+  IconCoffee,
+  IconContracts,
+  IconCooling,
+  IconLogs,
+  IconNetwork,
+  IconPackage,
+  IconProfile,
+  IconRack,
+  IconResearch,
+  IconServer,
+  IconShop,
+  IconSoundOff,
+  IconSoundOn,
+} from './DevOpsIcons.tsx';
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
 import { EraProgressSheet, type EraSheetTab } from './EraProgressSheet.tsx';
 import { FinancialCrisisModal } from './FinancialCrisisModal.tsx';
@@ -38,6 +55,7 @@ import {
   type CloudSyncStatus,
 } from './ProfileSheet.tsx';
 import { RackFrontView } from './RackFrontView.tsx';
+import { TechTreePanel } from './TechTreePanel.tsx';
 import { TelemetryCharts } from './TelemetryCharts.tsx';
 import type { UxPreferences } from './uxPreferences.ts';
 import { WorldNewsModal } from './WorldNewsModal.tsx';
@@ -139,6 +157,13 @@ export function HudOverlay({
   const [openTab, setOpenTab] = useState<DrawerTab>(initialOpenTab);
   const [opsSubTab, setOpsSubTab] = useState<OpsSubTab>(initialOpsSubTab);
   const [eraSheetTab, setEraSheetTab] = useState<EraSheetTab>('era');
+  const [shopCategory, setShopCategory] = useState<
+    'all' | 'compute' | 'network' | 'cooling' | 'power' | 'racks'
+  >('all');
+  const [logFilter, setLogFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'ERR'>(
+    'ALL',
+  );
+  const [alertCycleIndex, setAlertCycleIndex] = useState(0);
   const [seenAchievementCount, setSeenAchievementCount] = useState<number>(
     () => gameState.achievements.unlocked.length,
   );
@@ -1002,9 +1027,11 @@ export function HudOverlay({
                     onUpdateAudioSettings({ muted: !audioSettings.muted })
                   }
                 >
-                  <span aria-hidden="true">
-                    {audioSettings.muted ? '🔇' : '🔊'}
-                  </span>
+                  {audioSettings.muted ? (
+                    <IconSoundOff size={16} />
+                  ) : (
+                    <IconSoundOn size={16} />
+                  )}
                 </button>
               ) : null}
 
@@ -1032,7 +1059,7 @@ export function HudOverlay({
                 }}
               >
                 <span className="hud-profile-gear" aria-hidden="true">
-                  ⚙
+                  <IconProfile size={16} />
                 </span>
                 <span
                   className={`hud-sync-dot hud-sync-dot-${syncStatus}`}
@@ -1288,124 +1315,216 @@ export function HudOverlay({
           );
         })() : null}
 
-        {isAutoPaused &&
-        gameState.status === 'running' &&
-        !gameState.financialCrisis.active ? (
-          <div className="hud-autopause-banner" role="status" aria-live="polite">
-            <span>⏸ Auto-pausa activa mientras revisas este panel</span>
-          </div>
-        ) : null}
+        {(() => {
+          type SmartAlertId =
+            | 'game_over'
+            | 'breaker'
+            | 'incident'
+            | 'door'
+            | 'autopause';
+          const queuedAlerts: SmartAlertId[] = [];
+          if (gameState.status === 'game_over') {
+            queuedAlerts.push('game_over');
+          } else {
+            if (isBreakerTripped) {
+              queuedAlerts.push('breaker');
+            }
+            if (activeIncident) {
+              queuedAlerts.push('incident');
+            }
+            if (doorDeliveries.length > 0) {
+              queuedAlerts.push('door');
+            }
+            if (
+              isAutoPaused &&
+              gameState.status === 'running' &&
+              !gameState.financialCrisis.active
+            ) {
+              queuedAlerts.push('autopause');
+            }
+          }
+          if (queuedAlerts.length === 0) return null;
+          const safeIdx = alertCycleIndex % queuedAlerts.length;
+          const currentAlert = queuedAlerts[safeIdx];
+          const extraCount = queuedAlerts.length - 1;
 
-        {gameState.status === 'game_over' ? (
-          <div className="hud-alert-banner" role="alert">
-            <span>
-              Partida terminada ({gameState.gameOverReason ?? 'incidente crítico'}).
-            </span>
-            <button
-              type="button"
-              className="hud-btn hud-btn-active"
-              onClick={onReset}
-            >
-              Reiniciar
-            </button>
-          </div>
-        ) : isBreakerTripped ? (
-          <div
-            className="hud-alert-banner hud-breaker-alert"
-            role="alert"
-            aria-live="assertive"
-          >
-            <span className="hud-breaker-alert-text">
-              <strong>🚨 ¡APAGÓN! Plomos saltados</strong>
-              {gameState.room.gridOutageRemainingTicks > 0
-                ? ` · Micro-corte (${gameState.room.gridOutageRemainingTicks}t)`
-                : ''}
-            </span>
-            <button
-              type="button"
-              className="hud-btn hud-btn-breaker"
-              onClick={() => onDispatch({ type: 'RESET_BREAKER' })}
-            >
-              ⚡ Rearmar Cuadro
-            </button>
-          </div>
-        ) : activeIncident ? (
-          <div className="hud-alert-banner" role="alert">
-            <span className="hud-alert-text">
-              <strong>{blindAlertLabel}</strong>
-              {gameState.activeIncidents.length > 1
-                ? ` (+${gameState.activeIncidents.length - 1})`
-                : ''}
-            </span>
-            {activeIncidentTarget !== null ? (
+          const cycleBtn =
+            extraCount > 0 ? (
               <button
                 type="button"
-                className="hud-btn hud-btn-danger hud-alert-action"
-                onClick={() => handleGoToIncidentNode(activeIncidentTarget)}
-              >
-                Ir al nodo
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="hud-btn hud-btn-danger hud-alert-action"
+                className="hud-btn hud-alert-cycle-btn"
+                data-testid="hud-alert-cycle-btn"
+                aria-label={`Ver siguiente aviso (${extraCount} más)`}
                 onClick={() =>
-                  onDispatch({
-                    type: 'RESOLVE_INCIDENT',
-                    incidentInstanceId: activeIncident.id,
-                  })
+                  setAlertCycleIndex((prev) => (prev + 1) % queuedAlerts.length)
                 }
               >
-                Resolver
+                +{extraCount}
               </button>
-            )}
-          </div>
-        ) : null}
+            ) : null;
 
-        {gameState.status !== 'game_over' && doorDeliveries.length > 0 ? (
-          <div className="hud-door-alert" role="status" aria-live="polite">
-            <span className="hud-door-alert-text">
-              <span aria-hidden="true">📦</span>
-              <span>
-                {doorDeliveries.length === 1
-                  ? `1 caja en puerta (${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name})`
-                  : `${doorDeliveries.length} cajas esperando en puerta`}
-              </span>
-            </span>
-            <div className="hud-door-actions">
-              {doorDeliveries.length > 1 ? (
+          if (currentAlert === 'game_over') {
+            return (
+              <div
+                className="hud-alert-banner"
+                role="alert"
+                data-testid="hud-smart-alert-bar"
+              >
+                <span className="hud-alert-text">
+                  <IconAlert size={14} />{' '}
+                  <span>
+                    Partida terminada (
+                    {gameState.gameOverReason ?? 'incidente crítico'}).
+                  </span>
+                </span>
                 <button
                   type="button"
-                  className="hud-btn hud-btn-door"
-                  disabled={gameState.engineer.lockoutRemainingTicks > 0}
-                  aria-label={`Instalar todas las ${doorDeliveries.length} cajas en puerta automáticamente`}
-                  onClick={() =>
-                    onDispatch({ type: 'INSTALL_ALL_DELIVERIES' })
-                  }
+                  className="hud-btn hud-btn-active"
+                  onClick={onReset}
                 >
-                  {gameState.autoInstallQueueActive
-                    ? 'Cola activa…'
-                    : `Instalar todas (${doorDeliveries.length})`}
+                  Reiniciar
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  className="hud-btn hud-btn-door"
-                  disabled={engineerBusy}
-                  aria-label={`Enviar DevOps a instalar ${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name}`}
-                  onClick={() =>
-                    onDispatch({
-                      type: 'START_INSTALL_DELIVERY',
-                      deliveryId: doorDeliveries[0].id,
-                    })
-                  }
-                >
-                  {engineerBusy ? engineerBusyLabel : 'Instalar 🔧'}
-                </button>
-              )}
+              </div>
+            );
+          }
+
+          if (currentAlert === 'breaker') {
+            return (
+              <div
+                className="hud-alert-banner hud-breaker-alert"
+                role="alert"
+                aria-live="assertive"
+                data-testid="hud-smart-alert-bar"
+              >
+                <span className="hud-breaker-alert-text">
+                  <IconBolt size={14} />{' '}
+                  <strong>¡APAGÓN! Plomos saltados</strong>
+                  {gameState.room.gridOutageRemainingTicks > 0
+                    ? ` · Micro-corte (${gameState.room.gridOutageRemainingTicks}t)`
+                    : ''}
+                </span>
+                <div className="hud-door-actions">
+                  {cycleBtn}
+                  <button
+                    type="button"
+                    className="hud-btn hud-btn-breaker"
+                    onClick={() => onDispatch({ type: 'RESET_BREAKER' })}
+                  >
+                    <IconBolt size={14} /> Rearmar Cuadro
+                  </button>
+                </div>
+              </div>
+            );
+          }
+
+          if (currentAlert === 'incident' && activeIncident) {
+            return (
+              <div
+                className="hud-alert-banner"
+                role="alert"
+                data-testid="hud-smart-alert-bar"
+              >
+                <span className="hud-alert-text">
+                  <IconAlert size={14} />{' '}
+                  <strong>{blindAlertLabel}</strong>
+                  {gameState.activeIncidents.length > 1
+                    ? ` (+${gameState.activeIncidents.length - 1})`
+                    : ''}
+                </span>
+                <div className="hud-door-actions">
+                  {cycleBtn}
+                  {activeIncidentTarget !== null ? (
+                    <button
+                      type="button"
+                      className="hud-btn hud-btn-danger hud-alert-action"
+                      onClick={() => handleGoToIncidentNode(activeIncidentTarget)}
+                    >
+                      Ir al nodo
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="hud-btn hud-btn-danger hud-alert-action"
+                      onClick={() =>
+                        onDispatch({
+                          type: 'RESOLVE_INCIDENT',
+                          incidentInstanceId: activeIncident.id,
+                        })
+                      }
+                    >
+                      Resolver
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          if (currentAlert === 'door') {
+            return (
+              <div
+                className="hud-door-alert"
+                role="status"
+                aria-live="polite"
+                data-testid="hud-smart-alert-bar"
+              >
+                <span className="hud-door-alert-text">
+                  <IconPackage size={14} />
+                  <span>
+                    {doorDeliveries.length === 1
+                      ? `1 caja (${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name})`
+                      : `${doorDeliveries.length} cajas en puerta`}
+                  </span>
+                </span>
+                <div className="hud-door-actions">
+                  {cycleBtn}
+                  {doorDeliveries.length > 1 ? (
+                    <button
+                      type="button"
+                      className="hud-btn hud-btn-door"
+                      disabled={gameState.engineer.lockoutRemainingTicks > 0}
+                      aria-label={`Instalar todas las ${doorDeliveries.length} cajas en puerta automáticamente`}
+                      onClick={() =>
+                        onDispatch({ type: 'INSTALL_ALL_DELIVERIES' })
+                      }
+                    >
+                      {gameState.autoInstallQueueActive
+                        ? 'Cola activa…'
+                        : `Instalar (${doorDeliveries.length})`}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="hud-btn hud-btn-door"
+                      disabled={engineerBusy}
+                      aria-label={`Enviar DevOps a instalar ${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name}`}
+                      onClick={() =>
+                        onDispatch({
+                          type: 'START_INSTALL_DELIVERY',
+                          deliveryId: doorDeliveries[0].id,
+                        })
+                      }
+                    >
+                      {engineerBusy ? engineerBusyLabel : 'Instalar'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div
+              className="hud-autopause-banner"
+              role="status"
+              aria-live="polite"
+              data-testid="hud-smart-alert-bar"
+            >
+              <span>⏸ Auto-pausa activa mientras revisas este panel</span>
+              {cycleBtn}
             </div>
-          </div>
-        ) : null}
+          );
+        })()}
       </div>
 
       <div className="hud-bottom-stack">
@@ -1772,8 +1891,64 @@ export function HudOverlay({
                 );
               };
 
+              const showShopCat = (
+                cat: 'compute' | 'network' | 'cooling' | 'power' | 'racks',
+              ) => shopCategory === 'all' || shopCategory === cat;
+
+              const shopTabs: readonly {
+                readonly id:
+                  | 'all'
+                  | 'compute'
+                  | 'network'
+                  | 'cooling'
+                  | 'power'
+                  | 'racks';
+                readonly label: string;
+                readonly icon: React.ReactNode;
+              }[] = [
+                { id: 'all', label: 'Todos', icon: <IconShop size={13} /> },
+                {
+                  id: 'compute',
+                  label: 'Servidores',
+                  icon: <IconServer size={13} />,
+                },
+                { id: 'network', label: 'Red', icon: <IconNetwork size={13} /> },
+                {
+                  id: 'cooling',
+                  label: 'Clima',
+                  icon: <IconCooling size={13} />,
+                },
+                { id: 'power', label: 'Energía', icon: <IconBolt size={13} /> },
+                { id: 'racks', label: 'Racks', icon: <IconRack size={13} /> },
+              ];
+
               return (
                 <div className="hud-list">
+                  <div
+                    className="hud-shop-tabs"
+                    role="tablist"
+                    aria-label="Categorías de la tienda"
+                  >
+                    {shopTabs.map((tab) => {
+                      const active = shopCategory === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`hud-btn hud-shop-tab-btn ${
+                            active ? 'hud-btn-active' : ''
+                          }`}
+                          onClick={() => setShopCategory(tab.id)}
+                        >
+                          {tab.icon}
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {hasHwPriceShift ? (
                     <button
                       type="button"
@@ -1795,7 +1970,8 @@ export function HudOverlay({
                     </button>
                   ) : null}
 
-                  {gameState.pendingDeliveries.length > 0 ? (
+                  {showShopCat('racks') &&
+                  gameState.pendingDeliveries.length > 0 ? (
                     <>
                       <h3 className="hud-section-title">
                         Pedidos y Puerta ({gameState.pendingDeliveries.length})
@@ -1861,6 +2037,8 @@ export function HudOverlay({
                     </>
                   ) : null}
 
+                  {showShopCat('racks') ? (
+                    <>
                   <h3 className="hud-section-title">
                     Armarios (5U · 1U ToR + 4U Equipos)
                   </h3>
@@ -1928,6 +2106,11 @@ export function HudOverlay({
                     );
                   })}
 
+                    </>
+                  ) : null}
+
+                  {showShopCat('network') ? (
+                    <>
                   <h3 className="hud-section-title">
                     Red (Firewall Perimetral · Switch ToR 1U)
                   </h3>
@@ -2037,6 +2220,11 @@ export function HudOverlay({
                     );
                   })}
 
+                    </>
+                  ) : null}
+
+                  {showShopCat('compute') ? (
+                    <>
                   <h3 className="hud-section-title">
                     Servidores (1U / 2U · Bahías Inferiores y Torres)
                   </h3>
@@ -2181,6 +2369,11 @@ export function HudOverlay({
                     );
                   })}
 
+                    </>
+                  ) : null}
+
+                  {showShopCat('power') ? (
+                    <>
                   <h3 className="hud-section-title">
                     Energía (SAI de Rack 2U · Zona de Energía / SAI de Suelo)
                   </h3>
@@ -2334,6 +2527,11 @@ export function HudOverlay({
                     );
                   })}
 
+                    </>
+                  ) : null}
+
+                  {showShopCat('cooling') ? (
+                    <>
                   <h3 className="hud-section-title">Climatización (Pared 0U)</h3>
                   {coolingShopItems.map((item) => {
                     const effectiveCost = getEffectiveHardwarePrice(
@@ -2421,6 +2619,9 @@ export function HudOverlay({
                     );
                   })}
 
+                    </>
+                  ) : null}
+
                   <div className="hud-card-sub">
                     Ciclo de facturación: {SIMULATION_CONFIG.billingCycleTicks}{' '}
                     ticks · Rep: {Math.round(gameState.sla.reputation)}/100
@@ -2430,99 +2631,57 @@ export function HudOverlay({
             })() : null}
 
             {openTab === 'tech' ? (
-              <div className="hud-list">
-                {gameState.research.activeResearch ? (
-                  <div className="hud-card">
-                    <div className="hud-card-meta">
-                      <span className="hud-card-title">
-                        Investigando:{' '}
-                        {
-                          TECH_BY_ID[gameState.research.activeResearch.techId]
-                            .name
-                        }
-                      </span>
-                      <span className="hud-card-sub">
-                        Restan {gameState.research.activeResearch.remainingTicks}{' '}
-                        / {gameState.research.activeResearch.totalTicks} ticks
-                      </span>
-                    </div>
-                  </div>
-                ) : null}
-
-                {visibleTechTree.map((tech) => {
-                  const completed =
-                    gameState.research.completedTechIds.includes(tech.id);
-                  const isResearching =
-                    gameState.research.activeResearch?.techId === tech.id;
-                  const prereqsMet = tech.prerequisites.every((req) =>
-                    gameState.research.completedTechIds.includes(req),
-                  );
-                  const canStart =
-                    !completed &&
-                    !isResearching &&
-                    gameState.research.activeResearch === null &&
-                    prereqsMet &&
-                    gameState.money >= tech.moneyCost;
-
-                  return (
-                    <div key={tech.id} className="hud-card">
-                      <div className="hud-card-meta">
-                        <span className="hud-card-title">{tech.name}</span>
-                        <div className="hud-badge-row">
-                          <span className="hud-badge">
-                            Era {tech.era} · Tier {String(tech.tier)}
-                          </span>
-                          <span className="hud-badge">${tech.moneyCost}</span>
-                          <span className="hud-badge">
-                            {tech.researchTicks}t
-                          </span>
-                          {completed ? (
-                            <span className="hud-badge hud-badge-eff">
-                              Completado
-                            </span>
-                          ) : null}
-                        </div>
-                        <span className="hud-card-sub">{tech.description}</span>
-                        {!completed && !prereqsMet ? (
-                          <span className="hud-badge hud-badge-warn">
-                            Requiere:{' '}
-                            {tech.prerequisites
-                              .map((id) => TECH_BY_ID[id].name)
-                              .join(' + ')}
-                          </span>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        className={`hud-btn ${canStart ? 'hud-btn-active' : ''}`}
-                        disabled={!canStart}
-                        onClick={() =>
-                          onDispatch({
-                            type: 'START_RESEARCH',
-                            techId: tech.id,
-                          })
-                        }
-                      >
-                        {completed
-                          ? 'Listo'
-                          : isResearching
-                            ? `${gameState.research.activeResearch?.remainingTicks ?? 0}t`
-                            : `Investigar $${tech.moneyCost}`}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+              <TechTreePanel
+                gameState={gameState}
+                visibleTechTree={visibleTechTree}
+                onDispatch={onDispatch}
+              />
             ) : null}
 
             {openTab === 'logs' ? (
-              <div className="hud-log-list">
-                {recentLogs.map((entry) => (
-                  <div key={entry.id} className="hud-log-item">
-                    [T:{String(entry.tick).padStart(4, '0')}] [{entry.level}]{' '}
-                    {entry.source}: {entry.message}
-                  </div>
-                ))}
+              <div className="hud-log-panel">
+                <div
+                  className="hud-log-filters"
+                  role="group"
+                  aria-label="Filtrar eventos de syslog por severidad"
+                >
+                  {(['ALL', 'INFO', 'WARN', 'ERR'] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      className={`hud-btn hud-log-filter-btn hud-log-filter-${lvl.toLowerCase()} ${
+                        logFilter === lvl ? 'hud-btn-active' : ''
+                      }`}
+                      aria-pressed={logFilter === lvl}
+                      onClick={() => setLogFilter(lvl)}
+                    >
+                      {lvl === 'ALL' ? 'Todos' : lvl}
+                    </button>
+                  ))}
+                </div>
+                <div className="hud-log-list">
+                  {recentLogs
+                    .filter(
+                      (entry) =>
+                        logFilter === 'ALL' || entry.level === logFilter,
+                    )
+                    .map((entry) => (
+                      <div
+                        key={entry.id}
+                        className={`hud-log-item hud-log-${entry.level.toLowerCase()}`}
+                      >
+                        <span className="hud-log-tick">
+                          [T:{String(entry.tick).padStart(4, '0')}]
+                        </span>{' '}
+                        <span
+                          className={`hud-log-badge hud-log-badge-${entry.level.toLowerCase()}`}
+                        >
+                          {entry.level}
+                        </span>{' '}
+                        <strong>{entry.source}:</strong> {entry.message}
+                      </div>
+                    ))}
+                </div>
               </div>
             ) : null}
           </section>
@@ -2536,16 +2695,20 @@ export function HudOverlay({
               className={`hud-btn hud-dock-btn ${openTab === 'shop' ? 'hud-btn-active' : ''}`}
               onClick={() => toggleTab('shop')}
             >
-              🛒 Tienda
+              <IconShop size={15} />
+              <span>Tienda</span>
             </button>
             <button
               type="button"
               className={`hud-btn hud-dock-btn ${openTab === 'tech' ? 'hud-btn-active' : ''}`}
               onClick={() => toggleTab('tech')}
             >
-              {gameState.research.activeResearch
-                ? `🔬 ${gameState.research.activeResearch.remainingTicks}t`
-                : '🔬 I+D'}
+              <IconResearch size={15} />
+              <span>
+                {gameState.research.activeResearch
+                  ? `${gameState.research.activeResearch.remainingTicks}t`
+                  : 'I+D'}
+              </span>
             </button>
             <button
               type="button"
@@ -2554,14 +2717,18 @@ export function HudOverlay({
               }`}
               onClick={() => openOpsDrawer('contracts')}
             >
-              📑 {activeCommercialCount}/{roomTierConfig.maxActiveContracts}
+              <IconContracts size={15} />
+              <span>
+                {activeCommercialCount}/{roomTierConfig.maxActiveContracts}
+              </span>
             </button>
             <button
               type="button"
               className={`hud-btn hud-dock-btn ${openTab === 'logs' ? 'hud-btn-active' : ''}`}
               onClick={() => toggleTab('logs')}
             >
-              📜 Logs
+              <IconLogs size={15} />
+              <span>Logs</span>
             </button>
             <button
               type="button"
@@ -2570,15 +2737,13 @@ export function HudOverlay({
               aria-label={`Descanso Café · Estrés ${Math.round(gameState.engineer.burnout)}%`}
               onClick={() => onDispatch({ type: 'TAKE_MICRO_BREAK' })}
             >
+              <IconCoffee size={15} />
               {gameState.engineer.microBreakCooldownRemaining > 0 ? (
-                `☕ ${gameState.engineer.microBreakCooldownRemaining}t`
+                <span>{gameState.engineer.microBreakCooldownRemaining}t</span>
               ) : (
-                <>
-                  <span>☕</span>
-                  <span className={burnoutClass}>
-                    {Math.round(gameState.engineer.burnout)}%
-                  </span>
-                </>
+                <span className={burnoutClass}>
+                  {Math.round(gameState.engineer.burnout)}%
+                </span>
               )}
             </button>
           </nav>
