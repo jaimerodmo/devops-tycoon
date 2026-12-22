@@ -831,7 +831,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     );
     expect(installedAc?.status).toBe('ONLINE');
     expect(state.room.currentPowerWatts).toBeCloseTo(
-      control.room.currentPowerWatts + acSpec.powerDrawWatts * state.room.pue,
+      control.room.currentPowerWatts + acSpec.idlePowerDrawWatts * state.room.pue,
       6,
     );
 

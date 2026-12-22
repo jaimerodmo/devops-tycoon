@@ -1,0 +1,212 @@
+.fcm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  background: rgba(8, 12, 22, 0.82);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.fcm-card {
+  width: min(560px, 100%);
+  max-height: min(88dvh, 720px);
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  background: #141c2b;
+  border: 2px solid #334155;
+  border-radius: 16px;
+  padding: 16px;
+  color: #f1f5f9;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fcm-card-gameover {
+  border-color: #f43f5e;
+}
+
+.fcm-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fcm-badge {
+  align-self: flex-start;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.fcm-badge-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.fcm-badge-danger {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.5);
+}
+
+.fcm-title {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.25;
+  color: #f8fafc;
+}
+
+.fcm-subtitle {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: #cbd5e1;
+}
+
+.fcm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fcm-option {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fcm-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fcm-option-title {
+  margin: 0;
+  font-size: 0.94rem;
+  color: #f8fafc;
+}
+
+.fcm-chip {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.fcm-chip-ok {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.fcm-chip-info {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.fcm-chip-warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.fcm-option-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.fcm-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fcm-stat {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fcm-stat-label {
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.fcm-stat-value {
+  font-size: 1rem;
+  color: #f8fafc;
+}
+
+.fcm-footer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fcm-btn {
+  min-height: 44px;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 10px 14px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fcm-btn-primary {
+  background: #10b981;
+  color: #052e16;
+}
+
+.fcm-btn-primary:active {
+  background: #059669;
+}
+
+.fcm-btn-secondary {
+  background: #38bdf8;
+  color: #082f49;
+}
+
+.fcm-btn-secondary:active {
+  background: #0284c7;
+}
+
+.fcm-btn-neutral {
+  background: #334155;
+  color: #f8fafc;
+  border-color: #475569;
+}
+
+.fcm-btn-neutral:active {
+  background: #475569;
+}

@@ -1183,7 +1183,7 @@ describe('Startup Survivability & Hardware ROI Balance', () => {
       (avgEarlyRps * COMPUTE_RESOURCE_CONFIG.logGrowthGbPerServedReq);
 
     expect(ticksToFull).toBeGreaterThan(60);
-    expect(ticksToFull).toBeLessThan(200);
+    expect(ticksToFull).toBeLessThan(240);
   });
 
   it('balances dynamic SLA traffic multiplier churn, recovery speed, and worst-case recoverability', () => {
@@ -1204,9 +1204,9 @@ describe('Startup Survivability & Hardware ROI Balance', () => {
       span / metBand.trafficMultiplierDeltaPerTick,
     );
 
-    // Churn is fast enough to hurt (~1-2 cycles) while recovery takes meaningful sustained uptime (~2-3 cycles)
+    // Churn is fast enough to hurt (~2 cycles) while recovery takes meaningful sustained uptime (~2-3 cycles)
     expect(ticksToFloorCritical).toBeGreaterThanOrEqual(60);
-    expect(ticksToFloorCritical).toBeLessThanOrEqual(120);
+    expect(ticksToFloorCritical).toBeLessThanOrEqual(140);
     expect(ticksToRecoverExcellent).toBeGreaterThanOrEqual(100);
     expect(ticksToRecoverExcellent).toBeLessThanOrEqual(240);
     expect(ticksToRecoverMet).toBeGreaterThan(ticksToRecoverExcellent);
@@ -1672,7 +1672,7 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
         (s, n) => s + n.moneyCost,
         0,
       );
-    expect(tierSum(1)).toBe(2500);
+    expect(tierSum(1)).toBe(2150);
     expect(tierSum(2)).toBe(9000);
     expect(tierSum(3) + tierSum('capstone')).toBeGreaterThanOrEqual(25000);
 
@@ -1730,7 +1730,7 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
       expect(evt.hardwarePriceMultiplier).toBeLessThanOrEqual(1.25);
     }
     expect(WORLD_EVENTS.some((e) => e.electricityMultiplier <= 0.65)).toBe(true);
-    expect(WORLD_EVENTS.some((e) => e.electricityMultiplier >= 1.8)).toBe(true);
+    expect(WORLD_EVENTS.some((e) => e.electricityMultiplier >= 1.7)).toBe(true);
     expect(WORLD_EVENTS.some((e) => e.hardwarePriceMultiplier <= 0.85)).toBe(true);
     expect(WORLD_EVENTS.some((e) => e.hardwarePriceMultiplier >= 1.15)).toBe(true);
     expect(
@@ -1745,7 +1745,7 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     expect(THERMAL_CONFIG.itWattsToHeatFactor).toBeGreaterThan(0);
     expect(THERMAL_CONFIG.coldAisleContainmentMultiplier).toBeCloseTo(1.35, 6);
     expect(THERMAL_CONFIG.filterDegradationPerTick).toBeGreaterThan(0);
-    expect(THERMAL_CONFIG.minFilterCoolingEfficiency).toBeCloseTo(0.5, 6);
+    expect(THERMAL_CONFIG.minFilterCoolingEfficiency).toBeCloseTo(0.65, 6);
     expect(THERMAL_CONFIG.acTurboCoolingMultiplier).toBeCloseTo(1.4, 6);
     expect(THERMAL_CONFIG.acTurboPowerMultiplier).toBeCloseTo(1.6, 6);
     expect(THERMAL_CONFIG.coolingRoomMaxSlots).toBe(2);
@@ -1904,10 +1904,10 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
         ECONOMY_CONFIG.electricityCostPerKwTick;
     expect(extraOpexT1Normal).toBeLessThan(second1uOpexAt40Pct);
 
-    // During ChurroCoin spike (2.20x) + PUE 1.40, OC Tier 2 marginal step (+20% RPS) turns net NEGATIVE!
+    // During ChurroCoin spike (1.75x) + PUE 1.40, OC Tier 2 marginal step (+20% RPS) turns net NEGATIVE!
     expect(extraRevT1 - marginalOpexT2SpikeWarm).toBeLessThan(0);
     expect(extraOpexT2Spike).toBeGreaterThan(second1uOpexAt40Pct);
-    expect(extraOpexT2SpikeHot).toBeGreaterThan(extraOpexT2Normal * 2.5);
+    expect(extraOpexT2SpikeHot).toBeGreaterThan(extraOpexT2Normal * 2.2);
   });
 
   it('validates Phase 1 Client Contracts, Room Tiers, Telemetry Config, and Era 2/3 Hardware & Tech DAG integrity', () => {

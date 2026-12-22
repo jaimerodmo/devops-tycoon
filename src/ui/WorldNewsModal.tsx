@@ -52,7 +52,13 @@ function historyEntryToDisplayEvent(
 }
 
 export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
-  const { activeWorldEvent, worldEventHistory, tick, currentEra } = gameState;
+  const {
+    activeWorldEvent,
+    upcomingWorldEvent,
+    worldEventHistory,
+    tick,
+    currentEra,
+  } = gameState;
   const [selectedArchiveOffset, setSelectedArchiveOffset] = useState<
     number | null
   >(null);
@@ -281,6 +287,40 @@ export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
                   className="news-duration-fill"
                   style={{ width: `${remainingPct}%` }}
                 />
+              </div>
+            ) : null}
+
+            {!isViewingArchive && upcomingWorldEvent ? (
+              <div
+                className="news-forecast-banner"
+                role="status"
+                aria-label={`Avance de próxima edición en ${activeWorldEvent.remainingTicks} ticks`}
+              >
+                <div className="news-forecast-head">
+                  <span>🔮 AVANCE PRÓXIMA EDICIÓN</span>
+                  <span>En {activeWorldEvent.remainingTicks}t</span>
+                </div>
+                <strong className="news-forecast-headline">
+                  {upcomingWorldEvent.headline}
+                </strong>
+                <div className="news-forecast-meta">
+                  <span>
+                    ⚡ Luz:{' '}
+                    {
+                      formatMarketMultiplier(
+                        upcomingWorldEvent.electricityMultiplier,
+                      ).percentText
+                    }
+                  </span>
+                  <span>
+                    🛒 Tienda:{' '}
+                    {
+                      formatMarketMultiplier(
+                        upcomingWorldEvent.hardwarePriceMultiplier,
+                      ).percentText
+                    }
+                  </span>
+                </div>
               </div>
             ) : null}
           </section>

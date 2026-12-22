@@ -21,6 +21,7 @@ import type { GameAction, GameState, SmartTapTarget } from './engine/index.ts';
 import {
   AUTOSAVE_TIME_INTERVAL_MS,
   clearLocalSave,
+  createCloudSaveThrottler,
   loadBestSave,
   saveToCloud,
   saveToLocal,
@@ -43,6 +44,11 @@ import type {
   AuthUserSummary,
   CloudSyncStatus,
 } from './ui/ProfileSheet.tsx';
+import {
+  loadUxPreferences,
+  saveUxPreferences,
+  type UxPreferences,
+} from './ui/uxPreferences.ts';
 
 export interface AppProps {
   readonly initialAuthUser?: AuthUserSummary | null;
@@ -225,17 +231,34 @@ export function App({
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
   const focusTargetRef = useRef<CameraFocusTarget | null>(null);
   const [viewLens, setViewLens] = useState<TacticalViewLens>('normal');
+  const [uxPrefs, setUxPrefs] = useState<UxPreferences>(() =>
+    loadUxPreferences(gameState.difficulty),
+  );
+  const [isOverlayBlockingSim, setIsOverlayBlockingSim] = useState(false);
+  const [isTabHidden, setIsTabHidden] = useState(false);
+  const isAutoPaused =
+    (uxPrefs.autoPauseOnTabHide && isTabHidden) ||
+    (uxPrefs.autoPauseOnModals && isOverlayBlockingSim);
+  const cloudThrottlerRef = useRef(createCloudSaveThrottler());
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
     audioEngine.getSettings(),
   );
   const prevAudioStateRef = useRef<GameState>(gameState);
   const lastDispatchedActionRef = useRef<GameAction | null>(null);
 
+  const handleUpdateUxPrefs = useCallback((patch: Partial<UxPreferences>) => {
+    setUxPrefs((prev) => {
+      const next: UxPreferences = { ...prev, ...patch };
+      saveUxPreferences(next);
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     focusTargetRef.current = focusTarget;
   }, [focusTarget]);
 
-  // Procedural Web Audio API lifecycle: unlock strictly on first user gesture + suspend on hidden tab
+  // Procedural Web Audio API lifecycle: unlock strictly on first user gesture + suspend & auto-pause on hidden tab
   useEffect(() => {
     const unsubscribe = audioEngine.subscribeSettings(setAudioSettings);
 
@@ -247,19 +270,21 @@ export function App({
       }
     };
 
-    const handleAudioVisibility = () => {
-      audioEngine.setPageVisible(document.visibilityState !== 'hidden');
+    const handleVisibility = () => {
+      const hidden = document.visibilityState === 'hidden';
+      setIsTabHidden(hidden);
+      audioEngine.setPageVisible(!hidden);
     };
 
     window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
     window.addEventListener('keydown', handleFirstGesture, { passive: true });
-    document.addEventListener('visibilitychange', handleAudioVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       unsubscribe();
       window.removeEventListener('pointerdown', handleFirstGesture);
       window.removeEventListener('keydown', handleFirstGesture);
-      document.removeEventListener('visibilitychange', handleAudioVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -274,7 +299,9 @@ export function App({
       return;
     }
 
-    audioEngine.updateAmbience(extractAudioAmbienceTelemetry(gameState));
+    audioEngine.updateAmbience(
+      extractAudioAmbienceTelemetry(gameState, isAutoPaused),
+    );
 
     if (dispatchedAction !== null) {
       const actionTrigger = detectActionAudio(
@@ -288,11 +315,31 @@ export function App({
     }
 
     if (prevState !== gameState) {
-      for (const trigger of detectStateTransitionAudio(prevState, gameState)) {
+      const triggers = detectStateTransitionAudio(prevState, gameState);
+      for (const trigger of triggers) {
         audioEngine.playSfx(trigger.id, trigger.options);
       }
+      // Optional Tactical Auto-Pause when a new critical incident or breaker trip happens
+      if (
+        uxPrefs.tacticalPauseOnCritical &&
+        gameState.status === 'running' &&
+        triggers.some(
+          (t) => t.id === 'breaker_trip' || t.id === 'alarm_incident',
+        )
+      ) {
+        setGameState((curr) =>
+          curr.status === 'running' ? applyAction(curr, { type: 'PAUSE' }) : curr,
+        );
+      }
     }
-  }, [authUser, gameState, isLoadingAuth, isPasswordRecovery]);
+  }, [
+    authUser,
+    gameState,
+    isAutoPaused,
+    isLoadingAuth,
+    isPasswordRecovery,
+    uxPrefs.tacticalPauseOnCritical,
+  ]);
 
   const handleUpdateAudioSettings = useCallback(
     (patch: Partial<AudioSettings>) => {
@@ -320,32 +367,39 @@ export function App({
     setSelectedRackId(next.racks[0]?.id ?? null);
   }, []);
 
-  const persistSnapshot = useCallback(async (state: GameState) => {
-    const currentUser = authUserRef.current;
-    if (!currentUser) {
-      setSyncStatus('local');
-      return;
-    }
-
-    saveToLocal(state, { userId: currentUser.id });
-    if (!isSupabaseConfigured()) {
-      setSyncStatus('local');
-      return;
-    }
-
-    setSyncStatus('syncing');
-    const result = await saveToCloud(state);
-    if (result.ok) {
-      setSyncStatus('synced');
-      if (result.updatedAt) {
-        setLastCloudSaveAt(result.updatedAt);
+  const persistSnapshot = useCallback(
+    async (state: GameState, options?: { readonly forceCloud?: boolean }) => {
+      const currentUser = authUserRef.current;
+      if (!currentUser) {
+        setSyncStatus('local');
+        return;
       }
-    } else if (result.skipped) {
-      setSyncStatus('local');
-    } else {
-      setSyncStatus('error');
-    }
-  }, []);
+
+      saveToLocal(state, { userId: currentUser.id });
+      if (!isSupabaseConfigured()) {
+        setSyncStatus('local');
+        return;
+      }
+
+      const force = options?.forceCloud ?? false;
+      if (force) {
+        setSyncStatus('syncing');
+      }
+      const result = await cloudThrottlerRef.current.save(state, { force });
+      if (result.skipped) {
+        return;
+      }
+      if (result.ok) {
+        setSyncStatus('synced');
+        if (result.updatedAt) {
+          setLastCloudSaveAt(result.updatedAt);
+        }
+      } else {
+        setSyncStatus('error');
+      }
+    },
+    [],
+  );
 
   const hydrateUserSave = useCallback(
     async (userId: string) => {
@@ -508,21 +562,21 @@ export function App({
       return;
     }
 
-    const flush = () => {
-      void persistSnapshot(latestStateRef.current);
+    const flush = (forceCloud = false) => {
+      void persistSnapshot(latestStateRef.current, { forceCloud });
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        flush();
+        flush(true);
       }
     };
 
     const handlePageHide = () => {
-      flush();
+      flush(true);
     };
 
-    const timerId = window.setInterval(flush, AUTOSAVE_TIME_INTERVAL_MS);
+    const timerId = window.setInterval(() => flush(false), AUTOSAVE_TIME_INTERVAL_MS);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
 
@@ -533,7 +587,7 @@ export function App({
     };
   }, [authUser, isLoadingAuth, isPasswordRecovery, persistSnapshot]);
 
-  // Periodic tick-based autosave every 15 ticks (deduplicated per tick, only when authenticated)
+  // Periodic tick-based autosave every 15 ticks (local immediate, cloud throttled)
   useEffect(() => {
     if (isLoadingAuth || isPasswordRecovery || !authUser) {
       return;
@@ -545,15 +599,17 @@ export function App({
       return;
     }
     lastAutosavedTickRef.current = gameState.tick;
-    void persistSnapshot(gameState);
+    void persistSnapshot(gameState, { forceCloud: false });
   }, [authUser, gameState, isLoadingAuth, isPasswordRecovery, persistSnapshot]);
 
-  // Simulation loop: strictly blocked while auth is loading, unauthenticated, or in password recovery
+  // Simulation loop: blocked while auth loading, unauthenticated, recovery, paused, crisis, or Smart Auto-Pause
   useEffect(() => {
     if (
       isLoadingAuth ||
       isPasswordRecovery ||
       !authUser ||
+      isAutoPaused ||
+      gameState.financialCrisis.active ||
       gameState.status !== 'running' ||
       gameState.speed <= 0
     ) {
@@ -572,7 +628,15 @@ export function App({
     return () => {
       window.clearInterval(timerId);
     };
-  }, [authUser, gameState.speed, gameState.status, isLoadingAuth, isPasswordRecovery]);
+  }, [
+    authUser,
+    gameState.financialCrisis.active,
+    gameState.speed,
+    gameState.status,
+    isAutoPaused,
+    isLoadingAuth,
+    isPasswordRecovery,
+  ]);
 
   const handleDispatch = useCallback((action: GameAction) => {
     if (!authUserRef.current || isPasswordRecoveryRef.current) return;
@@ -641,15 +705,19 @@ export function App({
 
   const handleReset = useCallback(() => {
     const currentUser = authUserRef.current;
+    const prevState = latestStateRef.current;
     if (currentUser) {
       clearLocalSave({ userId: currentUser.id });
     }
-    const fresh = createInitialState();
+    const fresh = createInitialState({
+      difficulty: prevState.difficulty,
+      saveEpoch: prevState.saveEpoch + 1,
+    });
     applyHydratedState(fresh);
     setFocusTarget(null);
     lastAutosavedTickRef.current = -1;
     if (currentUser) {
-      void persistSnapshot(fresh);
+      void persistSnapshot(fresh, { forceCloud: true });
     }
   }, [applyHydratedState, persistSnapshot]);
 
@@ -788,7 +856,7 @@ export function App({
   }, [applyHydratedState]);
 
   const handleManualSave = useCallback(async () => {
-    await persistSnapshot(latestStateRef.current);
+    await persistSnapshot(latestStateRef.current, { forceCloud: true });
   }, [persistSnapshot]);
 
   const handleExportSave = useCallback(() => {
@@ -862,6 +930,10 @@ export function App({
         onDismissExternalNotice={() => setPasswordRecoveryNotice(null)}
         viewLens={viewLens}
         onSetViewLens={setViewLens}
+        isAutoPaused={isAutoPaused}
+        uxPrefs={uxPrefs}
+        onUpdateUxPrefs={handleUpdateUxPrefs}
+        onOverlayBlockingChange={setIsOverlayBlockingSim}
         audioSettings={audioSettings}
         onUpdateAudioSettings={handleUpdateAudioSettings}
         onPlaySfx={handlePlaySfx}

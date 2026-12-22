@@ -29,6 +29,7 @@ import {
 } from './DebugTerminalModal.tsx';
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
 import { EraProgressSheet, type EraSheetTab } from './EraProgressSheet.tsx';
+import { FinancialCrisisModal } from './FinancialCrisisModal.tsx';
 import { OnboardingOverlay } from './OnboardingOverlay.tsx';
 import { PowerPanelSheet } from './PowerPanelSheet.tsx';
 import {
@@ -38,6 +39,7 @@ import {
 } from './ProfileSheet.tsx';
 import { RackFrontView } from './RackFrontView.tsx';
 import { TelemetryCharts } from './TelemetryCharts.tsx';
+import type { UxPreferences } from './uxPreferences.ts';
 import { WorldNewsModal } from './WorldNewsModal.tsx';
 import {
   formatMarketMultiplier,
@@ -72,6 +74,10 @@ export interface HudOverlayProps {
   readonly onDismissExternalNotice?: () => void;
   readonly viewLens?: TacticalViewLens;
   readonly onSetViewLens?: (lens: TacticalViewLens) => void;
+  readonly isAutoPaused?: boolean;
+  readonly uxPrefs?: UxPreferences;
+  readonly onUpdateUxPrefs?: (patch: Partial<UxPreferences>) => void;
+  readonly onOverlayBlockingChange?: (blocking: boolean) => void;
   readonly audioSettings?: AudioSettings;
   readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   readonly onPlaySfx?: (id: SoundEffectId) => void;
@@ -112,6 +118,10 @@ export function HudOverlay({
   onDismissExternalNotice,
   viewLens = 'normal',
   onSetViewLens,
+  isAutoPaused = false,
+  uxPrefs,
+  onUpdateUxPrefs,
+  onOverlayBlockingChange,
   audioSettings,
   onUpdateAudioSettings,
   onPlaySfx,
@@ -243,6 +253,21 @@ export function HudOverlay({
       setOpenTab('power');
     }
   }, [debugSession, powerPanelNonce]);
+
+  // Notify App.tsx when a reading/decision overlay is open so Smart Auto-Pause can pause simulation cleanly
+  useEffect(() => {
+    if (!onOverlayBlockingChange) return;
+    const isReadingOrDecisionOverlay =
+      newsOpen ||
+      profileOpen ||
+      debugSession !== null ||
+      openTab === 'shop' ||
+      openTab === 'tech' ||
+      openTab === 'ops' ||
+      openTab === 'traffic' ||
+      openTab === 'era';
+    onOverlayBlockingChange(isReadingOrDecisionOverlay);
+  }, [debugSession, newsOpen, onOverlayBlockingChange, openTab, profileOpen]);
 
   const selectedUnit =
     gameState.hardware.find((h) => h.id === selectedHardwareId) ??
@@ -963,6 +988,26 @@ export function HudOverlay({
                 })}
               </div>
 
+              {audioSettings && onUpdateAudioSettings ? (
+                <button
+                  type="button"
+                  className={`hud-btn hud-btn-mute ${audioSettings.muted ? 'hud-btn-danger' : ''}`}
+                  aria-pressed={audioSettings.muted}
+                  aria-label={
+                    audioSettings.muted
+                      ? 'Activar sonido'
+                      : 'Silenciar sonido rápidamente'
+                  }
+                  onClick={() =>
+                    onUpdateAudioSettings({ muted: !audioSettings.muted })
+                  }
+                >
+                  <span aria-hidden="true">
+                    {audioSettings.muted ? '🔇' : '🔊'}
+                  </span>
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 className={`hud-btn hud-btn-profile ${profileOpen ? 'hud-btn-active' : ''}`}
@@ -1243,6 +1288,14 @@ export function HudOverlay({
           );
         })() : null}
 
+        {isAutoPaused &&
+        gameState.status === 'running' &&
+        !gameState.financialCrisis.active ? (
+          <div className="hud-autopause-banner" role="status" aria-live="polite">
+            <span>⏸ Auto-pausa activa mientras revisas este panel</span>
+          </div>
+        ) : null}
+
         {gameState.status === 'game_over' ? (
           <div className="hud-alert-banner" role="alert">
             <span>
@@ -1319,20 +1372,38 @@ export function HudOverlay({
                   : `${doorDeliveries.length} cajas esperando en puerta`}
               </span>
             </span>
-            <button
-              type="button"
-              className="hud-btn hud-btn-door"
-              disabled={engineerBusy}
-              aria-label={`Enviar DevOps a instalar ${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name}`}
-              onClick={() =>
-                onDispatch({
-                  type: 'START_INSTALL_DELIVERY',
-                  deliveryId: doorDeliveries[0].id,
-                })
-              }
-            >
-              {engineerBusy ? engineerBusyLabel : 'Instalar 🔧'}
-            </button>
+            <div className="hud-door-actions">
+              {doorDeliveries.length > 1 ? (
+                <button
+                  type="button"
+                  className="hud-btn hud-btn-door"
+                  disabled={gameState.engineer.lockoutRemainingTicks > 0}
+                  aria-label={`Instalar todas las ${doorDeliveries.length} cajas en puerta automáticamente`}
+                  onClick={() =>
+                    onDispatch({ type: 'INSTALL_ALL_DELIVERIES' })
+                  }
+                >
+                  {gameState.autoInstallQueueActive
+                    ? 'Cola activa…'
+                    : `Instalar todas (${doorDeliveries.length})`}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="hud-btn hud-btn-door"
+                  disabled={engineerBusy}
+                  aria-label={`Enviar DevOps a instalar ${HARDWARE_BY_ID[doorDeliveries[0].hardwareId].name}`}
+                  onClick={() =>
+                    onDispatch({
+                      type: 'START_INSTALL_DELIVERY',
+                      deliveryId: doorDeliveries[0].id,
+                    })
+                  }
+                >
+                  {engineerBusy ? engineerBusyLabel : 'Instalar 🔧'}
+                </button>
+              )}
+            </div>
           </div>
         ) : null}
       </div>
@@ -2520,6 +2591,12 @@ export function HudOverlay({
         syncStatus={syncStatus}
         lastCloudSaveAt={lastCloudSaveAt}
         currentTick={gameState.tick}
+        difficulty={gameState.difficulty}
+        onChangeDifficulty={(difficulty) =>
+          onDispatch({ type: 'SET_DIFFICULTY', difficulty })
+        }
+        uxPrefs={uxPrefs}
+        onUpdateUxPrefs={onUpdateUxPrefs}
         audioSettings={audioSettings}
         onUpdateAudioSettings={onUpdateAudioSettings}
         onTestAudio={
@@ -2551,6 +2628,22 @@ export function HudOverlay({
           }}
         />
       ) : null}
+
+      <FinancialCrisisModal
+        gameState={gameState}
+        onDispatch={onDispatch}
+        onReset={() => {
+          setDebugSession(null);
+          setNewsOpen(false);
+          setNewsToast(null);
+          setTempBreakdownOpen(false);
+          setOpenTab(null);
+          setEraSheetTab('era');
+          setSeenAchievementCount(0);
+          setLastReadNewsKey('');
+          onReset();
+        }}
+      />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { getSupabaseClient } from './supabase.ts';
 export const LOCAL_SAVE_STORAGE_KEY = 'devops_tycoon_save_v1';
 export const AUTOSAVE_TICK_INTERVAL = 15;
 export const AUTOSAVE_TIME_INTERVAL_MS = 15_000;
+export const CLOUD_AUTOSAVE_MIN_INTERVAL_MS = 35_000;
 export const CLOUD_SAVES_TABLE = 'game_saves';
 
 /**
@@ -43,6 +44,7 @@ export interface StorageLike {
 
 export interface SaveEnvelope {
   readonly saveVersion: number;
+  readonly saveEpoch?: number;
   readonly tick: number;
   readonly updatedAt: string;
   readonly state: GameState;
@@ -128,6 +130,7 @@ export function saveToLocal(
   };
   const envelope: SaveEnvelope = {
     saveVersion: CURRENT_SAVE_VERSION,
+    saveEpoch: normalizedState.saveEpoch,
     tick: normalizedState.tick,
     updatedAt,
     state: normalizedState,
@@ -187,12 +190,19 @@ export function loadFromLocal(options?: {
     typeof parsed.updatedAt === 'string' && parsed.updatedAt.length > 0
       ? parsed.updatedAt
       : new Date(0).toISOString();
+  const saveEpoch =
+    typeof parsed.saveEpoch === 'number' &&
+    Number.isFinite(parsed.saveEpoch) &&
+    parsed.saveEpoch >= 1
+      ? Math.floor(parsed.saveEpoch)
+      : hydrated.saveEpoch;
 
   return {
     saveVersion: CURRENT_SAVE_VERSION,
+    saveEpoch,
     tick: hydrated.tick,
     updatedAt,
-    state: hydrated,
+    state: { ...hydrated, saveEpoch },
   };
 }
 
@@ -217,11 +227,19 @@ export function clearLocalSave(options?: {
   }
 }
 
+function readEnvelopeEpoch(env: SaveEnvelope): number {
+  const candidate = env.saveEpoch ?? env.state.saveEpoch;
+  return typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 1
+    ? Math.floor(candidate)
+    : 1;
+}
+
 /**
  * Resolves conflicts between a local save and a cloud save.
  * Priority:
- * 1. Higher simulation tick always wins (prevents rolling back player progress).
- * 2. When ticks match, the most recent `updatedAt` timestamp wins.
+ * 1. Higher saveEpoch always wins (prevents an explicit New Game reset from being resurrected by an old high-tick cloud save).
+ * 2. Within the same saveEpoch, higher simulation tick wins (prevents rolling back player progress).
+ * 3. When both saveEpoch and ticks match, the most recent `updatedAt` timestamp wins.
  */
 export function resolveSaveConflict(
   local: SaveEnvelope | null,
@@ -239,6 +257,15 @@ export function resolveSaveConflict(
 
   const localEnv = local as SaveEnvelope;
   const cloudEnv = cloud as SaveEnvelope;
+
+  const localEpoch = readEnvelopeEpoch(localEnv);
+  const cloudEpoch = readEnvelopeEpoch(cloudEnv);
+  if (cloudEpoch > localEpoch) {
+    return { source: 'cloud', envelope: cloudEnv };
+  }
+  if (localEpoch > cloudEpoch) {
+    return { source: 'local', envelope: localEnv };
+  }
 
   if (cloudEnv.tick > localEnv.tick) {
     return { source: 'cloud', envelope: cloudEnv };
@@ -315,6 +342,59 @@ export async function saveToCloud(
   }
 }
 
+export interface CloudSaveThrottler {
+  save(
+    state: GameState,
+    options?: { readonly force?: boolean },
+  ): Promise<CloudSaveResult>;
+  reset(): void;
+}
+
+/**
+ * Creates a throttled + in-flight guarded cloud save coordinator preventing Supabase
+ * write storms at 4x speed while allowing forced flushes on milestones, manual saves, resets,
+ * and tab hide/pagehide events.
+ */
+export function createCloudSaveThrottler(config?: {
+  readonly minIntervalMs?: number;
+  readonly nowMs?: () => number;
+  readonly saveFn?: (state: GameState) => Promise<CloudSaveResult>;
+}): CloudSaveThrottler {
+  const minIntervalMs = config?.minIntervalMs ?? CLOUD_AUTOSAVE_MIN_INTERVAL_MS;
+  const nowMs = config?.nowMs ?? (() => Date.now());
+  const saveFn = config?.saveFn ?? ((s: GameState) => saveToCloud(s));
+
+  let inFlight = false;
+  let lastSavedAtMs = -Infinity;
+
+  return {
+    async save(state, options) {
+      const force = options?.force ?? false;
+      const now = nowMs();
+      if (inFlight && !force) {
+        return { ok: true, skipped: true };
+      }
+      if (!force && now - lastSavedAtMs < minIntervalMs) {
+        return { ok: true, skipped: true };
+      }
+      inFlight = true;
+      try {
+        const res = await saveFn(state);
+        if (res.ok && !res.skipped) {
+          lastSavedAtMs = nowMs();
+        }
+        return res;
+      } finally {
+        inFlight = false;
+      }
+    },
+    reset() {
+      inFlight = false;
+      lastSavedAtMs = -Infinity;
+    },
+  };
+}
+
 /**
  * Loads the authenticated user's GameState snapshot from Supabase (`game_saves` table)
  * and hydrates it through deserializeGameState().
@@ -370,6 +450,7 @@ export async function loadFromCloud(options?: {
       ok: true,
       envelope: {
         saveVersion: CURRENT_SAVE_VERSION,
+        saveEpoch: hydrated.saveEpoch,
         tick: hydrated.tick,
         updatedAt,
         state: hydrated,
@@ -385,7 +466,7 @@ export async function loadFromCloud(options?: {
 }
 
 /**
- * Loads both local and cloud saves and resolves conflicts by highest tick / latest updatedAt.
+ * Loads both local and cloud saves and resolves conflicts by highest saveEpoch / tick / updatedAt.
  */
 export async function loadBestSave(options?: {
   readonly storage?: StorageLike | null;
@@ -414,7 +495,7 @@ export async function loadBestSave(options?: {
 }
 
 /**
- * Attaches periodic (15s) and browser lifecycle (`visibilitychange`, `pagehide`) autosave hooks.
+ * Attaches periodic (15s local, throttled cloud) and browser lifecycle (`visibilitychange`, `pagehide`) autosave hooks.
  * Returns a cleanup callback safe for React.StrictMode double mount/unmount.
  */
 export function attachAutosaveLifecycle(
@@ -434,8 +515,11 @@ export function attachAutosaveLifecycle(
 
   const intervalMs = options?.intervalMs ?? AUTOSAVE_TIME_INTERVAL_MS;
   const syncCloud = options?.syncCloud ?? true;
+  const throttler = createCloudSaveThrottler({
+    saveFn: (s) => saveToCloud(s, { client: options?.client }),
+  });
 
-  const flush = () => {
+  const flush = (forceCloud = false) => {
     const latest = getLatestState();
     saveToLocal(latest, {
       storage: options?.storage,
@@ -443,21 +527,21 @@ export function attachAutosaveLifecycle(
       userId: options?.userId,
     });
     if (syncCloud) {
-      void saveToCloud(latest, { client: options?.client });
+      void throttler.save(latest, { force: forceCloud });
     }
   };
 
   const handleVisibilityChange = () => {
     if (document.visibilityState === 'hidden') {
-      flush();
+      flush(true);
     }
   };
 
   const handlePageHide = () => {
-    flush();
+    flush(true);
   };
 
-  const timerId = window.setInterval(flush, intervalMs);
+  const timerId = window.setInterval(() => flush(false), intervalMs);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   window.addEventListener('pagehide', handlePageHide);
 

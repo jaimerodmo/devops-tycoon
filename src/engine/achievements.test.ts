@@ -265,23 +265,23 @@ describe('Phase 4 Gold Master — 12 DevOps Achievements, Multi-Incident Edge Ca
     }
   });
 
-  it('migrates v8 saves cleanly to v9 and round-trips unlocked achievements & counters losslessly', () => {
+  it('migrates v8 saves cleanly to v10 and round-trips unlocked achievements & counters losslessly', () => {
     let state = createInitialState({ seed: 2026, initialBudget: 10_000 });
     expect(state.saveVersion).toBe(CURRENT_SAVE_VERSION);
-    expect(CURRENT_SAVE_VERSION).toBe(9);
+    expect(CURRENT_SAVE_VERSION).toBe(10);
 
     state = applyAction(state, { type: 'BUY_RACK_CABINET' });
     for (let i = 0; i < 10; i++) {
       state = stepTick(state);
     }
 
-    // Exact v9 round-trip
-    const hydratedV9 = deserializeGameState(serializeGameState(state));
-    expect(hydratedV9).toEqual(state);
-    expect(unlockedIds(hydratedV9)).toContain('ach_first_rack_server');
-    expect(hydratedV9.achievements.totalPoints).toBeGreaterThan(0);
+    // Exact v10 round-trip
+    const hydratedV10 = deserializeGameState(serializeGameState(state));
+    expect(hydratedV10).toEqual(state);
+    expect(unlockedIds(hydratedV10)).toContain('ach_first_rack_server');
+    expect(hydratedV10.achievements.totalPoints).toBeGreaterThan(0);
 
-    // Legacy v8 save (missing `achievements` entirely) migrates cleanly to v9
+    // Legacy v8 save (missing `achievements` entirely) migrates cleanly to v10
     const v8Legacy = JSON.parse(serializeGameState(state)) as Record<
       string,
       unknown
@@ -290,7 +290,7 @@ describe('Phase 4 Gold Master — 12 DevOps Achievements, Multi-Incident Edge Ca
     delete v8Legacy.achievements;
 
     const migrated = deserializeGameState(v8Legacy);
-    expect(migrated.saveVersion).toBe(9);
+    expect(migrated.saveVersion).toBe(10);
     expect(migrated.achievements.unlocked).toEqual([]);
     expect(migrated.achievements.counters.peakServedRps).toBeGreaterThanOrEqual(
       0,

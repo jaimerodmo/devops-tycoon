@@ -149,7 +149,7 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
       withAc.room.currentPowerWatts,
     );
     expect(withAc.room.currentPowerWatts - withHotCold.room.currentPowerWatts).toBeCloseTo(
-      HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts * 0.15 * withAc.room.pue,
+      HARDWARE_BY_ID.hw_cooling_ac_basic.idlePowerDrawWatts * 0.15 * withAc.room.pue,
       6,
     );
 
@@ -442,7 +442,7 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
       6,
     );
 
-    // At 0% filterHealth, active cooling drops to 50% of nominal capacity
+    // At 0% filterHealth, active cooling drops to minFilterCoolingEfficiency (65%) of nominal capacity
     const dirtyAc = { ...cleanAc, filterHealth: 0 };
     const dirtyStep = stepTick(
       { ...base, hardware: [...base.hardware, dirtyAc] },
@@ -450,7 +450,8 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
     );
     const expectedDirtyCooling =
       THERMAL_CONFIG.passiveCoolingUnits +
-      HARDWARE_BY_ID.hw_cooling_ac_basic.coolingCapacityUnits * 0.5;
+      HARDWARE_BY_ID.hw_cooling_ac_basic.coolingCapacityUnits *
+        THERMAL_CONFIG.minFilterCoolingEfficiency;
     expect(dirtyStep.room.coolingCapacityUnits).toBeCloseTo(
       expectedDirtyCooling,
       6,
@@ -467,7 +468,7 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
     ).toBe(100);
   });
 
-  it('toggles TOGGLE_AC_TURBO per unit (+40% cooling capacity, +60% electrical power draw)', () => {
+  it('toggles TOGGLE_AC_TURBO per unit (+40% cooling capacity, +60% peak electrical power draw)', () => {
     const base = createInitialState({ initialBudget: 10000 });
     const tor = base.hardware.find((h) => h.hardwareId === 'hw_switch_basic')!;
     const ac = {
@@ -509,9 +510,11 @@ describe('Room thermodynamics, A/C cooling, and thermal shutdown hysteresis', ()
       6,
     );
 
-    // +60% electrical consumption on the A/C unit
+    // Turbo overrides 22°C inverter idle (180W) to full compressor peak * 1.6 (720W) -> +540W delta
     const expectedPowerDelta =
-      HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts * 0.6;
+      HARDWARE_BY_ID.hw_cooling_ac_basic.powerDrawWatts *
+        THERMAL_CONFIG.acTurboPowerMultiplier -
+      HARDWARE_BY_ID.hw_cooling_ac_basic.idlePowerDrawWatts;
     expect(turboStep.room.itAndCoolingWatts - normalStep.room.itAndCoolingWatts).toBeCloseTo(
       expectedPowerDelta,
       4,

@@ -40,8 +40,8 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     description:
       'Purga automáticamente /var/log al superar el 80% de disco sin intervención ni burnout, a cambio de un 2% de overhead de CPU.',
     prerequisites: [],
-    moneyCost: 850,
-    researchTicks: 25,
+    moneyCost: 500,
+    researchTicks: 15,
     unlocksHardwareIds: [],
     unlocksEraId: null,
     modifiers: [
@@ -161,15 +161,20 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     era: 1,
     tier: 2,
     branch: 'ops',
-    name: 'Daemon Watchdog (Mitigación OOM)',
+    name: 'Daemon Watchdog (Auto-Reinicio OOM)',
     description:
-      'Recicla workers secundarios ante fugas de memoria: reduce un 40% la probabilidad de OOM, eleva el suelo de rendimiento bajo OOM al 70% y pre-captura la traza `top` en consola SSH.',
+      'Auto-reinicia procesos colgados por OOM tras 10 ticks sin intervención manual, reduce 40% la probabilidad de OOM, eleva el suelo al 70% y pre-captura `top`.',
     prerequisites: ['tech_bash_logrotate', 'tech_basic_monitoring'],
     moneyCost: 2000,
     researchTicks: 45,
     unlocksHardwareIds: [],
     unlocksEraId: null,
     modifiers: [
+      {
+        target: 'automation.autoWatchdogDelayTicks',
+        operation: 'set',
+        value: 10,
+      },
       {
         target: 'incident.inc_memory_leak_hang.probMultiplier',
         operation: 'multiply',

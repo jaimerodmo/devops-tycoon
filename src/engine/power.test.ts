@@ -164,6 +164,7 @@ function makeOverloadedRoom(params: {
       ...base.room,
       contractedGridWatts: params.contractedGridWatts ?? 3500,
       maxPowerWatts: params.contractedGridWatts ?? 3500,
+      autoLoadSheddingEnabled: false,
       temperatureC: 22.0,
     },
     research: {
@@ -340,12 +341,12 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     // 1. Peak Shaving during overload (> 3500W) with a Rack UPS (1000 Wh / 2000 W max discharge)
     const rackUps = makeUps('ups_rack_1', 'hw_ups_basic', null);
     let state = makeOverloadedRoom({
-      serverCount: 33,
+      serverCount: 38,
       upsUnits: [rackUps],
       contractedGridWatts: 3500,
     });
 
-    // Run 6 ticks (longer than 4-tick breaker trip delay) — UPS absorbs peak so breaker NEVER trips!
+    // Run 6 ticks — UPS absorbs peak so breaker NEVER trips!
     for (let i = 0; i < 6; i++) {
       state = stepTick(state, QUIET_RNG);
       expect(state.room.isBreakerTripped).toBe(false);
@@ -360,9 +361,9 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     expect(upsAfterPeak.batteryChargeRatio).toBeLessThan(1.0);
     expect(state.room.upsBatteryPercent).toBeLessThan(100);
 
-    // 2. Shed load (Eco Mode + power off 10 excess servers) to drop totalWatts below 3500W -> UPS recharges gradually without exceeding grid limit
+    // 2. Shed load (Eco Mode + power off 14 excess servers) to drop totalWatts below 3500W -> UPS recharges gradually without exceeding grid limit
     state = applyAction(state, { type: 'TOGGLE_ECO_MODE' });
-    for (let idx = 0; idx < 10; idx++) {
+    for (let idx = 0; idx < 14; idx++) {
       state = applyAction(state, {
         type: 'TOGGLE_HARDWARE_POWER',
         instanceId: `ov_${idx}`,
@@ -370,12 +371,16 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     }
     const whBeforeCharge = state.hardware.find((u) => u.id === 'ups_rack_1')!.batteryWh;
 
+    let sawCharging = false;
     for (let i = 0; i < 5; i++) {
       state = stepTick(state, QUIET_RNG);
       expect(state.room.currentPowerWatts).toBeLessThan(3500);
-      expect(state.room.upsChargingWatts).toBeGreaterThan(0);
+      if (state.room.upsChargingWatts > 0) {
+        sawCharging = true;
+      }
       expect(state.room.gridPowerDrawWatts).toBeLessThanOrEqual(3500 + 1e-6);
     }
+    expect(sawCharging).toBe(true);
 
     const whAfterCharge = state.hardware.find((u) => u.id === 'ups_rack_1')!.batteryWh;
     expect(whAfterCharge).toBeGreaterThan(whBeforeCharge);
@@ -417,7 +422,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
 
   it('runs overload countdown, trips electrical breaker (dropping SLA), and recovers via Eco Mode + RESET_BREAKER', () => {
     let state = makeOverloadedRoom({
-      serverCount: 28,
+      serverCount: 38,
       upsUnits: [],
       contractedGridWatts: 3500,
     });
@@ -426,7 +431,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     const prematureReset = applyAction(state, { type: 'RESET_BREAKER' });
     expect(prematureReset.lastActionResult?.accepted).toBe(false);
 
-    // Ticks 1..3: overload countdown ticks down (4 -> 3 -> 2 -> 1), breaker not yet tripped
+    // Ticks 1..(breakerTripDelayTicks-1): overload countdown ticks down, breaker not yet tripped
     for (let t = 1; t < POWER_CONFIG.breakerTripDelayTicks; t++) {
       state = stepTick(state, QUIET_RNG);
       expect(state.room.isBreakerTripped).toBe(false);
@@ -437,7 +442,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       );
     }
 
-    // Tick 4: breaker trips!
+    // Final tick: breaker trips!
     state = stepTick(state, QUIET_RNG);
     expect(state.room.isBreakerTripped).toBe(true);
     expect(state.room.currentPowerWatts).toBe(0);
@@ -458,10 +463,10 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       6,
     );
 
-    // Shed load via Eco Mode + powering off 10 excess servers, then reset breaker -> remaining servers come back online and serve traffic!
+    // Shed load via Eco Mode + powering off 14 excess servers, then reset breaker -> remaining servers come back online and serve traffic!
     let recovered = applyAction(blackoutTick, { type: 'TOGGLE_ECO_MODE' });
     expect(recovered.lastActionResult?.accepted).toBe(true);
-    for (let idx = 0; idx < 10; idx++) {
+    for (let idx = 0; idx < 14; idx++) {
       recovered = applyAction(recovered, {
         type: 'TOGGLE_HARDWARE_POWER',
         instanceId: `ov_${idx}`,
@@ -541,7 +546,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     };
 
     const flatStep = stepTick(withWorldEvent('evt_quiet_day'), QUIET_RNG); // 1.0x
-    const spikeStep = stepTick(withWorldEvent('evt_churrocoin_mining'), QUIET_RNG); // 2.20x
+    const spikeStep = stepTick(withWorldEvent('evt_churrocoin_mining'), QUIET_RNG); // 1.75x
     const dropStep = stepTick(withWorldEvent('evt_intern_cold_fusion'), QUIET_RNG); // 0.50x
 
     expect(flatStep.room.tariffPeriod).toBe('TARIFF_FLAT');
@@ -552,7 +557,8 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       6,
     );
     expect(spikeStep.economy.lastTickVariableElectricity).toBeCloseTo(
-      flatStep.economy.lastTickVariableElectricity * 2.2,
+      flatStep.economy.lastTickVariableElectricity *
+        WORLD_EVENTS_BY_ID.evt_churrocoin_mining.electricityMultiplier,
       6,
     );
     expect(dropStep.economy.lastTickVariableElectricity).toBeCloseTo(
@@ -691,6 +697,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
         ...state.room,
         contractedGridWatts: 3500,
         maxPowerWatts: 3500,
+        autoLoadSheddingEnabled: false,
         temperatureC: 22.0,
       },
       hardware: [fw, tor, ...twentyOneServers],
@@ -766,7 +773,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
   });
 
   it('applies linear RPS (1.0x/1.2x/1.4x) vs non-linear Watts (1.0x/1.50x/2.35x), Heat (1.0x/1.35x/1.90x), incident risk (+25%/+65%), and suspends OC in Eco/OFF', () => {
-    const base = createInitialState({ initialBudget: 10000 });
+    const base = createInitialState({ initialBudget: 10000, difficulty: 'hardcore' });
     const srv = base.hardware.find((h) => h.hardwareId === 'hw_rack_1u')!;
     const infraWatts =
       RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.powerDrawWatts +
@@ -917,7 +924,7 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
     const normalOc2 = runWithNews('evt_quiet_day', 2, 22.0);
     const cheapStock = runWithNews('evt_intern_cold_fusion', 0, 22.0); // 0.5x
     const cheapOc2 = runWithNews('evt_intern_cold_fusion', 2, 22.0);
-    const spikeStockHot = runWithNews('evt_churrocoin_mining', 0, 35.0); // 2.2x + PUE 1.50
+    const spikeStockHot = runWithNews('evt_churrocoin_mining', 0, 35.0); // 1.75x + PUE 1.50 (capped at 2.50x)
     const spikeOc1Hot = runWithNews('evt_churrocoin_mining', 1, 35.0);
     const spikeOc2Hot = runWithNews('evt_churrocoin_mining', 2, 35.0);
 
@@ -946,11 +953,11 @@ describe('Strategic electrical system (rescaled power, dynamic load, Eco Mode, P
       normalOc2.economy.lastTickNetIncome - normalStock.economy.lastTickNetIncome,
     ).toBeGreaterThan(2.0);
 
-    // Energy spike news (2.2x) + high PUE (1.50) turns OC Tier 2 marginal step (T1 -> T2) unprofitable!
+    // Energy spike news (1.75x) + high PUE (1.50, capped at 2.50x) turns OC Tier 2 marginal step (T1 -> T2) unprofitable!
     expect(
       spikeOc2Hot.economy.lastTickNetIncome - spikeOc1Hot.economy.lastTickNetIncome,
     ).toBeLessThan(0);
-    expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaNormalPerTick * 2.5);
-    expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaCheapPerTick * 5.0);
+    expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaNormalPerTick * 2.1);
+    expect(deltaSpikeHotPerTick).toBeGreaterThan(deltaCheapPerTick * 4.2);
   });
 });

@@ -240,7 +240,7 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     )!;
     expect(target.status).toBe('NETWORK_ISOLATED');
 
-    // Resolving with tech_cable_management costs 8 - 2 = 6 burnout and $10
+    // Resolving with tech_cable_management costs 8 - 2 = 6 burnout and $0 (anti-softlock)
     const moneyBefore = state.money;
     state = applyAction(state, {
       type: 'RESOLVE_INCIDENT',
@@ -248,7 +248,7 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.engineer.burnout).toBe(6);
-    expect(state.money).toBeCloseTo(moneyBefore - 10, 6);
+    expect(state.money).toBeCloseTo(moneyBefore, 6);
 
     for (let i = 0; i < 5; i++) {
       state = stepTick(state, NEVER_RNG);
@@ -258,22 +258,19 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     );
   });
 
-  it('triggers inc_memory_leak_hang (OOM) at 100% RAM, does not auto-restart over time even with tech_watchdog_daemon, and resolves via APPLY_INCIDENT_FIX (RESTART_OOM)', () => {
+  it('triggers inc_memory_leak_hang (OOM) at 100% RAM, stays persistent without watchdog, auto-restarts after 10t WITH tech_watchdog_daemon, and resolves manually via RESTART_OOM', () => {
     const base = createInitialState();
     const tower = base.hardware.find((h) => h.category === 'compute')!;
 
+    // 1. Without Watchdog: stays persistent until APPLY_INCIDENT_FIX (RESTART_OOM)
     let state: GameState = {
       ...base,
-      tick: 160,
-      research: {
-        ...base.research,
-        completedTechIds: ['tech_watchdog_daemon'],
-      },
+      tick: 260,
       hardware: base.hardware.map((u) =>
         u.id === tower.id
           ? {
               ...u,
-              uptimeTicks: 200,
+              uptimeTicks: 260,
               memoryLeakRatio: 0.9,
               ramUsedRatio: 1.0,
             }
@@ -281,7 +278,6 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       ),
     };
 
-    // Guaranteed OOM trigger (server stays ON in DEGRADED state)
     state = stepTick(state, NEVER_RNG);
     const oomInc = state.activeIncidents.find(
       (i) => i.incidentId === 'inc_memory_leak_hang',
@@ -293,7 +289,7 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       'DEGRADED',
     );
 
-    // Waiting 30 ticks must NOT auto-restart or resolve the incident
+    // Waiting 30 ticks without Watchdog must NOT auto-restart
     for (let i = 0; i < 30; i++) {
       state = stepTick(state, NEVER_RNG);
     }
@@ -330,10 +326,43 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     expect(recovered.status).toBe('ONLINE');
     expect(recovered.memoryLeakRatio).toBe(0);
     expect(recovered.uptimeTicks).toBe(0);
+
+    // 2. With tech_watchdog_daemon: auto-restarts OOM cleanly after 10 ticks!
+    let wdState: GameState = {
+      ...base,
+      tick: 260,
+      research: {
+        ...base.research,
+        completedTechIds: ['tech_watchdog_daemon'],
+      },
+      hardware: base.hardware.map((u) =>
+        u.id === tower.id
+          ? {
+              ...u,
+              uptimeTicks: 260,
+              memoryLeakRatio: 0.9,
+              ramUsedRatio: 1.0,
+            }
+          : u,
+      ),
+    };
+    wdState = stepTick(wdState, NEVER_RNG);
+    expect(
+      wdState.activeIncidents.some((i) => i.incidentId === 'inc_memory_leak_hang'),
+    ).toBe(true);
+    for (let i = 0; i < 11; i++) {
+      wdState = stepTick(wdState, NEVER_RNG);
+    }
+    expect(
+      wdState.activeIncidents.some((i) => i.incidentId === 'inc_memory_leak_hang'),
+    ).toBe(false);
+    const wdRecovered = wdState.hardware.find((h) => h.id === tower.id)!;
+    expect(wdRecovered.status).toBe('ONLINE');
+    expect(wdRecovered.memoryLeakRatio).toBe(0);
   });
 
-  it('enforces reduced base probability and minimum global cooldown (>= 50 ticks) with zero new faults after resolving one', () => {
-    const base = createInitialState({ initialBudget: 5000 });
+  it('enforces reduced base probability and minimum global cooldown (>= 50 ticks, scaled by difficulty) with zero new faults after resolving one', () => {
+    const base = createInitialState({ initialBudget: 5000, difficulty: 'hardcore' });
     const server = base.hardware.find((h) => h.category === 'compute')!;
 
     // Trigger a PSU fault at tick 60
@@ -386,10 +415,10 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     // 1. OOM incident (server ON) -> top reveals OOM alert, df/sensors show OK
     let oomState: GameState = {
       ...base,
-      tick: 200,
+      tick: 260,
       hardware: base.hardware.map((u) =>
         u.id === server.id
-          ? { ...u, uptimeTicks: 220, memoryLeakRatio: 0.85, ramUsedRatio: 0.98 }
+          ? { ...u, uptimeTicks: 260, memoryLeakRatio: 0.85, ramUsedRatio: 0.98 }
           : u,
       ),
     };
@@ -668,7 +697,7 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
     ).toBe('ONLINE');
   });
 
-  it('keeps active server incidents persistent across 120+ ticks without APPLY_INCIDENT_FIX (zero TTL/auto-clear/watchdog auto-resolution)', () => {
+  it('keeps active server incidents persistent across 120+ ticks without APPLY_INCIDENT_FIX or watchdog automation', () => {
     const base = createInitialState({ initialBudget: 10000 });
     const baseServer = base.hardware.find((h) => h.category === 'compute')!;
     const servers = [
@@ -683,7 +712,7 @@ describe('Era 1 incident triggering, global cooldown, diagnostics, and fixes', (
       tick: 200,
       research: {
         ...base.research,
-        completedTechIds: ['tech_bash_logrotate', 'tech_watchdog_daemon'],
+        completedTechIds: ['tech_bash_logrotate'],
       },
       room: {
         ...base.room,

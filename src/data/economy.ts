@@ -1,6 +1,9 @@
 import type {
+  BailoutConfig,
   BurnoutConfig,
   ComputeResourceConfig,
+  DifficultyId,
+  DifficultyProfile,
   EconomyConfig,
   GridTierDefinition,
   GridTierId,
@@ -285,7 +288,9 @@ export const POWER_CONFIG: PowerGridConfig = {
   pueMax: 1.5,
   pueOptimalTempC: 24.0,
   pueMaxTempC: 34.0,
-  breakerTripDelayTicks: 4,
+  breakerTripDelayTicks: 12,
+  maxCombinedElectricityMultiplier: 2.5,
+  upsPartialRideThroughMinRatio: 0.4,
   upsWhPerWattTick: 1 / 60,
   microOutageProbPerTick: 0.001,
   microOutageMinTick: 300,
@@ -323,8 +328,9 @@ export const THERMAL_CONFIG: ThermalConfig = {
   thermalInertia: 0.06,
   itWattsToHeatFactor: 0.018,
   coldAisleContainmentMultiplier: 1.35,
-  filterDegradationPerTick: 0.15,
-  minFilterCoolingEfficiency: 0.5,
+  filterDegradationPerTick: 0.08,
+  minFilterCoolingEfficiency: 0.65,
+  coolingInverterTempSpanC: 14.0,
   acTurboCoolingMultiplier: 1.4,
   acTurboPowerMultiplier: 1.6,
   coolingRoomMaxSlots: 2,
@@ -374,13 +380,13 @@ export const BURNOUT_CONFIG: BurnoutConfig = {
   maxBurnout: 100,
   comboWindowTicks: 10,
   comboStressMultiplier: 1.25,
-  passiveRecoveryPerTick: 0.5,
-  passiveRecoveryIdleDelayTicks: 5,
-  microBreakDurationTicks: 10,
-  microBreakBurnoutReduction: 25,
-  microBreakCooldownTicks: 45,
+  passiveRecoveryPerTick: 1.0,
+  passiveRecoveryIdleDelayTicks: 3,
+  microBreakDurationTicks: 8,
+  microBreakBurnoutReduction: 40,
+  microBreakCooldownTicks: 30,
   lockoutDurationTicks: 20,
-  lockoutRecoveryBurnout: 60,
+  lockoutRecoveryBurnout: 35,
   lockoutPausesResearch: true,
   bands: [
     {
@@ -454,9 +460,9 @@ export const SLA_CONFIG: SlaConfig = {
       minSla: 0.85,
       maxSla: 0.95,
       cycleRevenueBonusRate: 0.0,
-      cycleRevenuePenaltyRate: 0.25,
+      cycleRevenuePenaltyRate: 0.15,
       flatFine: 0,
-      reputationDelta: -5,
+      reputationDelta: -4,
       trafficMultiplierDeltaPerTick: -0.002,
     },
     {
@@ -464,10 +470,10 @@ export const SLA_CONFIG: SlaConfig = {
       minSla: 0.0,
       maxSla: 0.85,
       cycleRevenueBonusRate: 0.0,
-      cycleRevenuePenaltyRate: 0.5,
-      flatFine: 150,
-      reputationDelta: -15,
-      trafficMultiplierDeltaPerTick: -0.008,
+      cycleRevenuePenaltyRate: 0.25,
+      flatFine: 75,
+      reputationDelta: -10,
+      trafficMultiplierDeltaPerTick: -0.006,
     },
   ] as const,
 } as const;
@@ -481,10 +487,11 @@ export const COMPUTE_RESOURCE_CONFIG: ComputeResourceConfig = {
   ramSwapThresholdRatio: 0.9,
   ramSwapThroughputMultiplier: 0.5,
   ramOomThresholdRatio: 1.0,
-  memoryLeakStartUptimeTicks: 150,
-  memoryLeakRatePerTick: 0.0018,
-  logGrowthGbPerServedReq: 0.035,
-  error503LogMultiplier: 3.0,
+  memoryLeakStartUptimeTicks: 240,
+  memoryLeakRatePerTick: 0.0011,
+  memoryLeakMinCpuLoadRatio: 0.7,
+  logGrowthGbPerServedReq: 0.022,
+  error503LogMultiplier: 2.0,
   diskWarningThresholdRatio: 0.85,
   diskFullThresholdRatio: 1.0,
 } as const;
@@ -513,4 +520,95 @@ export const MAINTENANCE_CONFIG: MaintenanceConfig = {
   powerBurnoutCost: 2,
   deskRestCooldownTicks: 5,
   deskRestBurnoutReduction: 10,
+} as const;
+
+/**
+ * Experience / Pace profiles governing incident frequency, financial safety net,
+ * auto-pause defaults, and optional hardcore permadeath.
+ */
+export const DEFAULT_DIFFICULTY_ID: DifficultyId = 'standard';
+
+export const DIFFICULTY_PROFILES: readonly DifficultyProfile[] = [
+  {
+    id: 'cozy',
+    label: 'Cozy Ops (Relajado)',
+    shortLabel: 'Cozy',
+    description:
+      'Ritmo sereno con auto-pausa activa, incidentes suaves, facturas amables y rescate financiero automático sin perder la partida.',
+    allowFinancialRescue: true,
+    allowBankruptcyGameOver: false,
+    incidentProbMultiplier: 0.55,
+    incidentCooldownMultiplier: 1.5,
+    electricityCostMultiplier: 0.8,
+    slaPenaltyMultiplier: 0.45,
+    burnoutCostMultiplier: 0.65,
+    autoPauseDefault: true,
+    tacticalPauseOnCriticalDefault: true,
+    overdraftLimit: -750,
+    bankruptcyGraceTicks: 60,
+  },
+  {
+    id: 'standard',
+    label: 'Estándar (Arquitecto)',
+    shortLabel: 'Estándar',
+    description:
+      'Equilibrio estratégico recomendado: reto económico justo, auto-pausa al abrir paneles y Comité de Crisis Financiera en vez de reinicio forzoso.',
+    allowFinancialRescue: true,
+    allowBankruptcyGameOver: false,
+    incidentProbMultiplier: 0.85,
+    incidentCooldownMultiplier: 1.15,
+    electricityCostMultiplier: 0.95,
+    slaPenaltyMultiplier: 0.7,
+    burnoutCostMultiplier: 0.85,
+    autoPauseDefault: true,
+    tacticalPauseOnCriticalDefault: false,
+    overdraftLimit: -600,
+    bankruptcyGraceTicks: 45,
+  },
+  {
+    id: 'hardcore',
+    label: 'On-Call Hardcore',
+    shortLabel: 'Hardcore',
+    description:
+      'Guardia sin red de seguridad: economía tensa, incidentes completos y bancarrota definitiva al agotar la línea de sobregiro.',
+    allowFinancialRescue: false,
+    allowBankruptcyGameOver: true,
+    incidentProbMultiplier: 1.0,
+    incidentCooldownMultiplier: 1.0,
+    electricityCostMultiplier: 1.0,
+    slaPenaltyMultiplier: 1.0,
+    burnoutCostMultiplier: 1.0,
+    autoPauseDefault: false,
+    tacticalPauseOnCriticalDefault: false,
+    overdraftLimit: -500,
+    bankruptcyGraceTicks: 35,
+  },
+] as const;
+
+export const DIFFICULTY_PROFILES_BY_ID: Readonly<
+  Record<DifficultyId, DifficultyProfile>
+> = {
+  cozy: DIFFICULTY_PROFILES[0],
+  standard: DIFFICULTY_PROFILES[1],
+  hardcore: DIFFICULTY_PROFILES[2],
+} as const;
+
+/**
+ * Financial Crisis Committee (Bailout / Restructuring) parameters replacing destructive
+ * total-wipe bankruptcy in Cozy and Standard profiles.
+ */
+export const BAILOUT_CONFIG: BailoutConfig = {
+  bridgeLoanBaseCash: 1800,
+  bridgeLoanMinHeadroom: 1200,
+  bridgeLoanInterestMultiplier: 1.15,
+  bridgeLoanPositiveNetRepaymentRatio: 0.2,
+  vcRoundBaseCash: 3000,
+  vcRoundMinHeadroom: 2000,
+  vcMilestoneDurationTicks: 120,
+  vcMilestoneTargetSla: 0.88,
+  vcMilestoneSuccessRep: 6,
+  vcMilestoneFailRep: -5,
+  restructuringBaseFloor: 900,
+  restructuringSalvageRate: 0.75,
+  restructuringBoostDurationTicks: 90,
 } as const;

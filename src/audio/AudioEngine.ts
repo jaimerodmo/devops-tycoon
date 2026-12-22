@@ -289,6 +289,9 @@ export class AudioEngine {
       case 'ui_click':
         this.synthUiClick(ctx, sfxBus, t0);
         break;
+      case 'ui_blocked':
+        this.synthUiBlocked(ctx, sfxBus, t0);
+        break;
       case 'power_toggle_on':
         this.synthPowerToggle(ctx, sfxBus, t0, true);
         break;
@@ -532,7 +535,11 @@ export class AudioEngine {
       this.airGain.gain.setTargetAtTime(0.004 * pauseMult, t, 0.2);
       this.ocWhineGain.gain.setTargetAtTime(0.0001, t, 0.12);
       this.overloadGain.gain.setTargetAtTime(0, t, 0.12);
-      this.startEmergencyRelayLoop();
+      if (tel.isPaused) {
+        this.stopEmergencyRelayLoop();
+      } else {
+        this.startEmergencyRelayLoop();
+      }
       return;
     }
 
@@ -568,12 +575,14 @@ export class AudioEngine {
 
   private startEmergencyRelayLoop(): void {
     if (this.relayTimerId !== null || typeof window === 'undefined') return;
-    // 1.1 Hz subtle dry mechanical relay click during blackout
+    // 1.1 Hz subtle dry mechanical relay click during active (unpaused) blackout
     this.relayTimerId = window.setInterval(() => {
       if (
         this.disposed ||
         this.settings.muted ||
         !this.pageVisible ||
+        this.lastTelemetry?.isPaused ||
+        this.activeVoices >= MAX_CONCURRENT_VOICES ||
         !this.ctx ||
         !this.ambienceBus
       ) {
@@ -582,13 +591,14 @@ export class AudioEngine {
       const t = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(1150, t);
-      osc.frequency.exponentialRampToValueAtTime(340, t + 0.018);
-      gain.gain.setValueAtTime(0.045, t);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(880, t);
+      osc.frequency.exponentialRampToValueAtTime(320, t + 0.018);
+      gain.gain.setValueAtTime(0.032, t);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.024);
       osc.connect(gain);
       gain.connect(this.ambienceBus);
+      this.trackVoice(osc);
       osc.start(t);
       osc.stop(t + 0.028);
     }, 910);
@@ -610,6 +620,21 @@ export class AudioEngine {
       this.activeVoices = Math.max(0, this.activeVoices - 1);
     };
     node.onended = release;
+  }
+
+  private synthUiBlocked(ctx: AudioContext, dest: GainNode, t0: number): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, t0);
+    osc.frequency.exponentialRampToValueAtTime(165, t0 + 0.045);
+    gain.gain.setValueAtTime(0.08, t0);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.055);
+    osc.connect(gain);
+    gain.connect(dest);
+    this.trackVoice(osc);
+    osc.start(t0);
+    osc.stop(t0 + 0.06);
   }
 
   private synthUiClick(ctx: AudioContext, dest: GainNode, t0: number): void {

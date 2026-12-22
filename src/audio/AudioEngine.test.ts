@@ -486,7 +486,7 @@ describe('Phase 3 — Procedural Web Audio Engine (08-audio-juice)', () => {
         'power_toggle_off',
       );
 
-      // Immediate re-toggle during power cooldown is rejected -> ssh_error
+      // Immediate re-toggle during power cooldown is rejected -> soft ui_blocked (not harsh ssh_error)
       const onAction = {
         type: 'TOGGLE_SERVER_POWER' as const,
         nodeId: computeUnit.id,
@@ -494,8 +494,11 @@ describe('Phase 3 — Procedural Web Audio Engine (08-audio-juice)', () => {
       };
       const sOnRejected = applyAction(sOff, onAction);
       expect(detectActionAudio(onAction, sOff, sOnRejected)?.id).toBe(
-        'ssh_error',
+        'ui_blocked',
       );
+
+      // Auto-pause flag propagates cleanly to ambience telemetry
+      expect(extractAudioAmbienceTelemetry(s0, true).isPaused).toBe(true);
 
       // Step ticks past cooldown, then power ON -> power_toggle_on
       let sAfterCooldown = sOff;

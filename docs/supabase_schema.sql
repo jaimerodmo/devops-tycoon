@@ -32,15 +32,13 @@ comment on table public.game_saves is
 create index if not exists idx_game_saves_updated_at
   on public.game_saves (updated_at desc);
 
--- Keep updated_at fresh on direct SQL updates
+-- Keep updated_at server-authoritative on all updates (prevents mobile clock skew)
 create or replace function public.handle_game_saves_updated_at()
 returns trigger
 language plpgsql
 as $$
 begin
-  if new.updated_at is null then
-    new.updated_at := timezone('utc', now());
-  end if;
+  new.updated_at := timezone('utc', now());
   return new;
 end;
 $$;

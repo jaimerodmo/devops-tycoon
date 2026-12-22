@@ -58,7 +58,7 @@ export const WORLD_EVENTS: readonly WorldEventDefinition[] = [
     subheadline:
       'La red eléctrica suda tinta ante la demanda de climatización; el kW se dispara.',
     illustrationKey: 'extreme_heatwave',
-    electricityMultiplier: 1.95,
+    electricityMultiplier: 1.65,
     hardwarePriceMultiplier: 1.05,
   },
   {
@@ -68,7 +68,7 @@ export const WORLD_EVENTS: readonly WorldEventDefinition[] = [
     subheadline:
       'Medio país fríe hashes a 200 °C en la cocina y colapsa la tarifa eléctrica y las fuentes ATX.',
     illustrationKey: 'churrocoin_airfryer',
-    electricityMultiplier: 2.2,
+    electricityMultiplier: 1.75,
     hardwarePriceMultiplier: 1.15,
   },
   {
@@ -78,7 +78,7 @@ export const WORLD_EVENTS: readonly WorldEventDefinition[] = [
     subheadline:
       'Generadores diésel de emergencia entran en línea mientras negocian con la cabra; luz por las nubes.',
     illustrationKey: 'goat_substation',
-    electricityMultiplier: 1.8,
+    electricityMultiplier: 1.55,
     hardwarePriceMultiplier: 1.0,
   },
   {
@@ -178,7 +178,7 @@ export const WORLD_EVENTS: readonly WorldEventDefinition[] = [
     subheadline:
       'Picos de +25% en peticiones web y tarifa eléctrica disparada mientras medio país caza chollos Wi-Fi.',
     illustrationKey: 'black_friday_hype',
-    electricityMultiplier: 1.65,
+    electricityMultiplier: 1.45,
     hardwarePriceMultiplier: 0.95,
     trafficMultiplier: 1.25,
   },

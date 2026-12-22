@@ -171,7 +171,7 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
     expect(html).toContain('Recorte:');
     expect(html).toContain('hud-power-news-btn');
     expect(html).toContain(heatEvt.headline);
-    expect(html).toContain('x1.95 (+95%)');
+    expect(html).toContain('x1.65 (+65%)');
     expect(html).toContain('x1.05 (+5%)');
     expect(html).toContain('25t restantes');
     expect(html).not.toContain('Tarifa Horaria');

@@ -5,6 +5,7 @@ import type { OverclockTier } from '../data/index.ts';
  */
 export type SoundEffectId =
   | 'ui_click'
+  | 'ui_blocked'
   | 'power_toggle_on'
   | 'power_toggle_off'
   | 'overclock_step'
@@ -60,6 +61,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
 
 export const ALL_SOUND_EFFECT_IDS: readonly SoundEffectId[] = [
   'ui_click',
+  'ui_blocked',
   'power_toggle_on',
   'power_toggle_off',
   'overclock_step',
@@ -77,6 +79,7 @@ export const ALL_SOUND_EFFECT_IDS: readonly SoundEffectId[] = [
 
 export const SFX_COOLDOWN_MS: Readonly<Record<SoundEffectId, number>> = {
   ui_click: 30,
+  ui_blocked: 100,
   power_toggle_on: 80,
   power_toggle_off: 80,
   overclock_step: 60,

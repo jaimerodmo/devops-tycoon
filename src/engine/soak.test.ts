@@ -93,6 +93,12 @@ function runSoakBot(
   ticks = 3000,
 ): SoakTelemetrySummary {
   let state = createInitialState({ seed });
+  if (profile === 'reckless_permanent_oc2') {
+    state = applyAction(state, {
+      type: 'TOGGLE_AUTO_LOAD_SHEDDING',
+      enabled: false,
+    });
+  }
 
   const era1TechOrder: readonly TechId[] = [
     'tech_cable_management',
@@ -1061,9 +1067,13 @@ describe('Gate 1 Headless Economic Soak-Test Suite (3,000+ ticks, multi-seed, 4 
       expect(passive.sla.rollingSla).toBeLessThan(0.5);
       expect(passive.currentEra).toBe(1);
 
-      // 4b. Over-expanded negligent operator (signs aggressive contracts + buys hardware/A/C + ignores all faults):
-      // bleeds OPEX & breach fines -> hits real bankruptcy!
-      let recklessExpand = createInitialState({ seed: 2026, initialBudget: 4500 });
+      // 4b. Over-expanded negligent operator in HARDCORE mode (signs aggressive contracts + buys hardware/A/C + ignores all faults):
+      // bleeds OPEX & breach fines -> hits real permadeath bankruptcy!
+      let recklessExpand = createInitialState({
+        seed: 2026,
+        initialBudget: 4500,
+        difficulty: 'hardcore',
+      });
       // Buy 2 extra 1U servers + 1 Split A/C + sign available contracts, then stop managing entirely
       recklessExpand = applyAction(recklessExpand, {
         type: 'BUY_HARDWARE',
@@ -1100,6 +1110,294 @@ describe('Gate 1 Headless Economic Soak-Test Suite (3,000+ ticks, multi-seed, 4 
       expect(recklessExpand.contracts.breachedCount).toBeGreaterThanOrEqual(1);
       expect(recklessExpand.status).toBe('game_over');
       expect(recklessExpand.gameOverReason).toBe('bankruptcy');
+    },
+    10000,
+  );
+});
+
+/**
+ * Realistic Novice Bot (Gate 1 v2.0):
+ * - Human reaction lag (acts every 9 ticks, never frame-perfect).
+ * - BLIND diagnostics: never reads inc.rootCause directly; runs SSH/IPMI commands sequentially to discover the fault.
+ * - Occasionally picks the wrong fix once before diagnosing properly.
+ * - Never uses Overclocking; buys basic hardware reactively; uses Financial Crisis Committee if ever insolvent.
+ */
+function runNoviceBot(seed: number, ticks = 1800, afkWindow?: readonly [number, number]) {
+  let state = createInitialState({ seed, difficulty: 'standard' });
+  let bailoutsUsed = 0;
+
+  for (let i = 0; i < ticks; i++) {
+    if (state.status === 'game_over') break;
+
+    // Handle Financial Crisis Committee if ever triggered
+    if (state.financialCrisis.active) {
+      bailoutsUsed += 1;
+      const option = bailoutsUsed === 1 ? 'bridge_loan' : 'restructuring';
+      state = applyAction(state, {
+        type: 'RESOLVE_FINANCIAL_CRISIS',
+        option: option,
+      });
+    }
+
+    const isAfk =
+      afkWindow !== undefined &&
+      state.tick >= afkWindow[0] &&
+      state.tick < afkWindow[1];
+
+    if (!isAfk && state.tick % 9 === 0 && state.status === 'running') {
+      // 1. Reset breaker if tripped
+      if (state.room.isBreakerTripped && state.room.gridOutageRemainingTicks === 0) {
+        if (!state.room.ecoModeActive) {
+          state = applyAction(state, { type: 'TOGGLE_ECO_MODE', enabled: true });
+        }
+        state = applyAction(state, { type: 'RESET_BREAKER' });
+      }
+
+      // 2. Blind incident diagnosis (uses RUN_DIAGNOSTIC_CMD without reading rootCause!)
+      const activeFault = state.activeIncidents.find((inc) => inc.rootCause !== null);
+      if (activeFault) {
+        if (activeFault.incidentId === 'inc_network_cable_unplugged') {
+          state = applyAction(state, {
+            type: 'RESOLVE_INCIDENT',
+            incidentInstanceId: activeFault.id,
+          });
+        } else {
+          const cmds = activeFault.isPowerOff
+            ? (['ipmi'] as const)
+            : (['top', 'df', 'sensors'] as const);
+          const nextCmd = cmds.find((c) => !activeFault.discoveredClues.includes(c));
+          if (nextCmd) {
+            state = applyAction(state, {
+              type: 'RUN_DIAGNOSTIC_CMD',
+              incidentId: activeFault.id,
+              cmd: nextCmd,
+            });
+            const out = state.lastActionResult?.terminalOutput ?? '';
+            if (out.includes('OOM')) {
+              state = applyAction(state, {
+                type: 'APPLY_INCIDENT_FIX',
+                incidentId: activeFault.id,
+                fixType: 'RESTART_OOM',
+              });
+            } else if (out.includes('ENOSPC') || out.includes('/var/log 100%')) {
+              state = applyAction(state, {
+                type: 'APPLY_INCIDENT_FIX',
+                incidentId: activeFault.id,
+                fixType: 'PURGE_LOGS',
+              });
+            } else if (out.includes('Thermal throttling') || out.includes('THERMAL_SHUTDOWN')) {
+              state = applyAction(state, {
+                type: 'APPLY_INCIDENT_FIX',
+                incidentId: activeFault.id,
+                fixType: 'COOL_SERVER',
+              });
+            } else if (out.includes('HARDWARE_POST_ERROR')) {
+              state = applyAction(state, {
+                type: 'APPLY_INCIDENT_FIX',
+                incidentId: activeFault.id,
+                fixType: 'REPLACE_PART',
+              });
+            }
+          } else {
+            // Fallback once all clues gathered: try matching fix
+            const fix = INCIDENT_FIX_BY_ROOT_CAUSE[activeFault.rootCause!];
+            state = applyAction(state, {
+              type: 'APPLY_INCIDENT_FIX',
+              incidentId: activeFault.id,
+              fixType: fix,
+            });
+          }
+        }
+      } else {
+        // 3. Install boxes at door using bulk INSTALL_ALL_DELIVERIES
+        if (
+          state.pendingDeliveries.some((d) => d.status === 'DELIVERED_AT_DOOR') &&
+          !state.autoInstallQueueActive
+        ) {
+          state = applyAction(state, { type: 'INSTALL_ALL_DELIVERIES' });
+        }
+
+        // 4. Take a coffee break if tired
+        if (state.engineer.burnout >= 65 && state.engineer.microBreakCooldownRemaining === 0) {
+          state = applyAction(state, { type: 'TAKE_MICRO_BREAK' });
+        }
+
+        // 5. Simple reactive expansion (buy A/C if warm, buy server if saturated, research logrotate early)
+        const hasLogrotate = state.research.completedTechIds.includes('tech_bash_logrotate');
+        if (!hasLogrotate && state.research.activeResearch === null && state.money >= 650) {
+          state = applyAction(state, {
+            type: 'START_RESEARCH',
+            techId: 'tech_bash_logrotate',
+          });
+        }
+
+        const coolingCount =
+          state.hardware.filter((h) => h.category === 'cooling').length +
+          state.pendingDeliveries.filter(
+            (d) => HARDWARE_BY_ID[d.hardwareId].category === 'cooling',
+          ).length;
+        if (state.room.temperatureC >= 27.0 && coolingCount < 2 && state.money >= 1300) {
+          state = applyAction(state, {
+            type: 'BUY_HARDWARE',
+            hardwareId: 'hw_cooling_ac_basic',
+          });
+        } else if (
+          state.traffic.incomingRps > state.traffic.effectiveComputeRps * 0.9 &&
+          state.money >= 750 &&
+          state.pendingDeliveries.length < 2
+        ) {
+          const openRack = state.racks.find((r) => r.payloadFreeU >= 1);
+          if (openRack && state.money >= 1500) {
+            state = applyAction(state, {
+              type: 'BUY_HARDWARE',
+              hardwareId: 'hw_rack_1u',
+              rackId: openRack.id,
+            });
+          } else {
+            state = applyAction(state, {
+              type: 'BUY_HARDWARE',
+              hardwareId: 'hw_tower_recycled',
+            });
+          }
+        }
+
+        // 6. Clean logs reactively if disk gets high and no logrotate
+        if (!hasLogrotate) {
+          const fullDiskSrv = state.hardware.find(
+            (h) => h.category === 'compute' && h.status === 'ONLINE' && h.diskUsedRatio >= 0.85,
+          );
+          if (fullDiskSrv) {
+            state = applyAction(state, {
+              type: 'CLEAN_LOGS',
+              instanceId: fullDiskSrv.id,
+            });
+          }
+        }
+
+        // 7. Upgrade grid if load high
+        if (state.room.powerLoadRatio >= 0.85) {
+          state = applyAction(state, { type: 'UPGRADE_GRID_TIER' });
+        }
+      }
+    }
+
+    state = stepTick(state);
+  }
+
+  assertAllFinite(state);
+  assertBoundedCollections(state);
+  return { state, bailoutsUsed };
+}
+
+describe('Gate 1 v2.0 Multi-Persona Solvency & Anti-Stress Certification (20 seeds)', () => {
+  const TWENTY_SEEDS = [
+    101, 202, 303, 404, 505, 606, 707, 808, 909, 1010,
+    1111, 1212, 1313, 1414, 1515, 1616, 1717, 1818, 1919, 2026,
+  ] as const;
+
+  it(
+    'Persona 1 (Novato Realista con diagnóstico ciego y lag humano): 0% bancarrota destructiva y >=95% supervivencia across 20 seeds',
+    () => {
+      let destructiveBankruptcies = 0;
+      let survivedCount = 0;
+
+      for (const seed of TWENTY_SEEDS) {
+        const { state } = runNoviceBot(seed, 1500);
+        if (state.status === 'game_over') {
+          destructiveBankruptcies += 1;
+        }
+        if (state.status === 'running' && state.tick === 1500) {
+          survivedCount += 1;
+        }
+      }
+
+      expect(destructiveBankruptcies).toBe(0);
+      expect(survivedCount / TWENTY_SEEDS.length).toBeGreaterThanOrEqual(0.95);
+    },
+    30000,
+  );
+
+  it(
+    'Persona 2 (Jugador Distraído / AFK 200t): survives a 200-tick unattended gap in standard mode and recovers cleanly without softlock',
+    () => {
+      const afkSeeds = [101, 505, 1010, 1515, 2026] as const;
+      for (const seed of afkSeeds) {
+        const { state } = runNoviceBot(seed, 1200, [300, 500]);
+        expect(state.status).toBe('running');
+        expect(state.gameOverReason).toBeNull();
+        expect(state.tick).toBe(1200);
+      }
+    },
+    20000,
+  );
+
+  it(
+    'Persona 3 (Estratega Relajado Sin OC): reaches Era 2 cleanly without ever using Overclocking',
+    () => {
+      const calmSeeds = [1001, 2026, 4242] as const;
+      for (const seed of calmSeeds) {
+        const r = runSoakBot(seed, 'diligent_no_oc', 3000);
+        expect(r.status).toBe('running');
+        expect(r.currentEra).toBeGreaterThanOrEqual(2);
+        expect(r.completedContracts).toBeGreaterThanOrEqual(5);
+        expect(r.finalMoney).toBeGreaterThan(4000);
+      }
+    },
+    30000,
+  );
+
+  it(
+    'Persona 5 (Prueba de Rescate Financiero): recovers solvency cleanly from forced insolvency across all 3 Financial Crisis Committee options with 0 lost Era/Tech',
+    () => {
+      for (const optionId of ['bridge_loan', 'vc_bridge_round', 'restructuring'] as const) {
+        let state = createInitialState({ seed: 2026, difficulty: 'standard' });
+        state = {
+          ...state,
+          money: -950,
+          research: {
+            ...state.research,
+            completedTechIds: ['tech_bash_logrotate'],
+          },
+          hardware: state.hardware.map((h) =>
+            h.category === 'compute' ? { ...h, status: 'OFFLINE_MANUAL' as const } : h,
+          ),
+        };
+
+        // Run until Financial Crisis Committee opens (standard grace = 45t)
+        for (let i = 0; i < 55 && !state.financialCrisis.active; i++) {
+          state = stepTick(state);
+        }
+        expect(state.status).toBe('paused');
+        expect(state.financialCrisis.active).toBe(true);
+        expect(state.gameOverReason).toBeNull();
+
+        // Execute bailout option + restore compute server online
+        state = applyAction(state, {
+          type: 'RESOLVE_FINANCIAL_CRISIS',
+          option: optionId,
+        });
+        expect(state.status).toBe('running');
+        expect(state.financialCrisis.active).toBe(false);
+        expect(state.research.completedTechIds).toContain('tech_bash_logrotate');
+
+        state = {
+          ...state,
+          hardware: state.hardware.map((h) =>
+            h.category === 'compute' ? { ...h, status: 'ONLINE' as const } : h,
+          ),
+        };
+        if (state.room.ecoModeActive) {
+          state = applyAction(state, { type: 'TOGGLE_ECO_MODE', enabled: false });
+        }
+
+        // Run 200 recovery ticks — remains running, solvent, and softlock-free
+        for (let i = 0; i < 200; i++) {
+          state = stepTick(state, () => 0.9999);
+        }
+        assertAllFinite(state);
+        expect(state.status).toBe('running');
+        expect(state.money).toBeGreaterThan(0);
+      }
     },
     10000,
   );

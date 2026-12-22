@@ -401,6 +401,7 @@ export function getHardwarePowerWatts(
   modifiers: DerivedModifiers,
   activeIncidents: readonly ActiveIncident[],
   ecoModeActive = false,
+  roomTempC?: number,
 ): number {
   if (
     !instance.isPoweredOn ||
@@ -444,6 +445,23 @@ export function getHardwarePowerWatts(
     const idleWatts = effectiveMaxWatts * POWER_CONFIG.serverIdlePowerRatio;
     const clampedLoad = Math.max(0, Math.min(1, instance.cpuLoadRatio));
     return idleWatts + (effectiveMaxWatts - idleWatts) * clampedLoad;
+  }
+
+  if (spec.category === 'cooling') {
+    // Inverter cooling: scales smoothly from idlePowerDrawWatts at ambientTempC up to peak powerDrawWatts
+    // as room temperature rises across coolingInverterTempSpanC (or 100% duty cycle while Turbo is ON).
+    const idleWatts = spec.idlePowerDrawWatts * powerMultiplier;
+    const maxWatts = spec.powerDrawWatts * powerMultiplier;
+    if (instance.turboMode) {
+      return maxWatts;
+    }
+    const effectiveTempC = roomTempC ?? THERMAL_CONFIG.ambientTempC;
+    const span = Math.max(1, THERMAL_CONFIG.coolingInverterTempSpanC);
+    const thermalDutyRatio = Math.max(
+      0,
+      Math.min(1, (effectiveTempC - THERMAL_CONFIG.ambientTempC) / span),
+    );
+    return idleWatts + (maxWatts - idleWatts) * thermalDutyRatio;
   }
 
   return spec.powerDrawWatts * powerMultiplier * ecoMultiplier;
@@ -614,6 +632,7 @@ export interface RoomResourceUsageOptions {
   readonly roomEcoModeActive?: boolean;
   readonly gridTierId?: GridTierId;
   readonly tariffMultiplier?: number;
+  readonly electricityCostMultiplier?: number;
   readonly isBreakerTripped?: boolean;
 }
 
@@ -779,6 +798,7 @@ export function computeRoomResourceUsage(
         modifiers,
         activeIncidents,
         ecoActive,
+        temperatureC,
       );
       itAndCoolingWatts += liveWatts;
       const ratedMult =
@@ -862,12 +882,17 @@ export function computeRoomResourceUsage(
   const overloadMultiplier = powerOverloadActive
     ? POWER_CONFIG.overloadTariffMultiplier
     : 1.0;
+  const effectiveElectricityMult = Math.min(
+    POWER_CONFIG.maxCombinedElectricityMultiplier,
+    tariffMultiplier * overloadMultiplier,
+  );
+  const difficultyElecMult = options?.electricityCostMultiplier ?? 1.0;
   const variableElectricityCost = isBreakerTripped
     ? 0
     : (currentPowerWatts / 1000) *
       POWER_CONFIG.electricityCostPerKwTick *
-      tariffMultiplier *
-      overloadMultiplier;
+      effectiveElectricityMult *
+      difficultyElecMult;
   const energyCostPerTick = variableElectricityCost + gridFixedCostPerTick;
   const upsBatteryPercent =
     upsBatteryCapacityWh > 0

@@ -47,6 +47,7 @@ describe('Phase 1 Engine Causal Fixes, Anti-Softlock Guardrails, Watchdog & Cont
         maxPowerWatts: 3500,
         overloadTicks: POWER_CONFIG.breakerTripDelayTicks - 1,
         isBreakerTripped: false,
+        autoLoadSheddingEnabled: false,
         temperatureC: 22.0,
       },
       activeIncidents: [
@@ -175,16 +176,16 @@ describe('Phase 1 Engine Causal Fixes, Anti-Softlock Guardrails, Watchdog & Cont
     expect(state.money).toBe(10000 - upgradeCost);
   });
 
-  it('gives tech_watchdog_daemon real OOM mitigation (0.70x RPS floor, 0.60x OOM prob, and pre-captured top clue)', () => {
-    const base = createInitialState({ seed: 55, initialBudget: 10000 });
+  it('gives tech_watchdog_daemon real OOM mitigation (0.70x RPS floor, 0.60x OOM prob, pre-captured top clue, and 10t auto-restart)', () => {
+    const base = createInitialState({ seed: 55, initialBudget: 10000, difficulty: 'hardcore' });
     const server = base.hardware.find((h) => h.category === 'compute')!;
 
-    // Force an active inc_memory_leak_hang on the starter 1U server (90 RPS nominal)
+    // Force an active inc_memory_leak_hang on the starter 1U server (90 RPS nominal), age 3t (< 10t auto-restart delay)
     const oomIncident = {
       id: 'inc_oom_test',
       incidentId: 'inc_memory_leak_hang' as const,
       targetHardwareId: server.id,
-      startedAtTick: 100,
+      startedAtTick: 118,
       remainingTicks: null,
       trafficMultiplier: null,
       availabilitySum: 0,
@@ -230,7 +231,7 @@ describe('Phase 1 Engine Causal Fixes, Anti-Softlock Guardrails, Watchdog & Cont
     // Watchdog reduces stochastic OOM probability by 40% (0.004 -> 0.0024) and pre-populates 'top' clue on spawn
     const baseHighRamState: GameState = {
       ...base,
-      tick: 200,
+      tick: 260,
       incidentCooldowns: {
         ...base.incidentCooldowns,
         inc_psu_burnout: 50,
@@ -245,7 +246,7 @@ describe('Phase 1 Engine Causal Fixes, Anti-Softlock Guardrails, Watchdog & Cont
               ...h,
               memoryLeakRatio: 0.24,
               ramUsedRatio: 0.92,
-              uptimeTicks: 200,
+              uptimeTicks: 260,
             }
           : h,
       ),

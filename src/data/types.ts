@@ -253,6 +253,8 @@ export interface PowerGridConfig {
   readonly pueOptimalTempC: number;
   readonly pueMaxTempC: number;
   readonly breakerTripDelayTicks: number;
+  readonly maxCombinedElectricityMultiplier: number;
+  readonly upsPartialRideThroughMinRatio: number;
   readonly upsWhPerWattTick: number;
   readonly microOutageProbPerTick: number;
   readonly microOutageMinTick: number;
@@ -465,6 +467,7 @@ export interface ThermalConfig {
   readonly coldAisleContainmentMultiplier: number;
   readonly filterDegradationPerTick: number;
   readonly minFilterCoolingEfficiency: number;
+  readonly coolingInverterTempSpanC: number;
   readonly acTurboCoolingMultiplier: number;
   readonly acTurboPowerMultiplier: number;
   readonly coolingRoomMaxSlots: number;
@@ -535,6 +538,7 @@ export interface ComputeResourceConfig {
   readonly ramOomThresholdRatio: number;
   readonly memoryLeakStartUptimeTicks: number;
   readonly memoryLeakRatePerTick: number;
+  readonly memoryLeakMinCpuLoadRatio: number;
   readonly logGrowthGbPerServedReq: number;
   readonly error503LogMultiplier: number;
   readonly diskWarningThresholdRatio: number;
@@ -712,8 +716,51 @@ export interface ContractsConfig {
   readonly offerRefreshTicks: number;
   readonly severeBreachMargin: number;
   readonly severeBreachMinTicks: number;
+  readonly errorBudgetGraceMargin: number;
+  readonly partialFulfillmentBonusRatio: number;
   readonly terminationPenaltyRatio: number;
   readonly starterContractId: ContractTemplateId;
+}
+
+export type DifficultyId = 'cozy' | 'standard' | 'hardcore';
+
+export interface DifficultyProfile {
+  readonly id: DifficultyId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly description: string;
+  readonly allowFinancialRescue: boolean;
+  readonly allowBankruptcyGameOver: boolean;
+  readonly incidentProbMultiplier: number;
+  readonly incidentCooldownMultiplier: number;
+  readonly electricityCostMultiplier: number;
+  readonly slaPenaltyMultiplier: number;
+  readonly burnoutCostMultiplier: number;
+  readonly autoPauseDefault: boolean;
+  readonly tacticalPauseOnCriticalDefault: boolean;
+  readonly overdraftLimit: number;
+  readonly bankruptcyGraceTicks: number;
+}
+
+export type BailoutOptionId =
+  | 'bridge_loan'
+  | 'vc_bridge_round'
+  | 'restructuring';
+
+export interface BailoutConfig {
+  readonly bridgeLoanBaseCash: number;
+  readonly bridgeLoanMinHeadroom: number;
+  readonly bridgeLoanInterestMultiplier: number;
+  readonly bridgeLoanPositiveNetRepaymentRatio: number;
+  readonly vcRoundBaseCash: number;
+  readonly vcRoundMinHeadroom: number;
+  readonly vcMilestoneDurationTicks: number;
+  readonly vcMilestoneTargetSla: number;
+  readonly vcMilestoneSuccessRep: number;
+  readonly vcMilestoneFailRep: number;
+  readonly restructuringBaseFloor: number;
+  readonly restructuringSalvageRate: number;
+  readonly restructuringBoostDurationTicks: number;
 }
 
 export type OnboardingStepId =

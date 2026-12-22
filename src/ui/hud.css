@@ -2032,3 +2032,104 @@
   flex-shrink: 0;
 }
 
+/* Phase 1 v2.0 — Quick Mute, Auto-Pause, Difficulty, Bulk Ops & Forecast */
+.hud-btn-mute {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+
+.hud-autopause-banner {
+  margin-top: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.hud-door-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hud-pace-card,
+.hud-autopause-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-pace-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.hud-pace-btn {
+  min-height: 44px;
+  font-weight: 700;
+}
+
+.hud-autopause-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-autopause-toggle {
+  min-height: 44px;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+}
+
+.hud-power-bulk-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hud-power-bulk-btn {
+  flex: 1 1 140px;
+  min-height: 44px;
+  font-weight: 700;
+}
+
+.hud-power-forecast-row {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.25);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #1e293b;
+  text-align: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-breaker-alert,
+  .hud-pulse-dot,
+  .hud-ups-discharge-dot,
+  .hud-news-unread-dot,
+  .hud-btn-door {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+

@@ -224,7 +224,7 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
       actionId: 'recrimp_ethernet',
       label: 'Re-crimpar / Reconectar Ethernet',
       durationTicks: 5,
-      moneyCost: 10,
+      moneyCost: 0,
       burnoutCost: 8,
       reducedBurnoutByTechId: 'tech_cable_management',
       burnoutReductionAmount: 2,
@@ -253,7 +253,7 @@ export const ERA1_INCIDENTS: readonly IncidentDefinition[] = [
       thresholdMetric: 'ramUsedRatio',
       thresholdValue: 0.9,
       guaranteedThresholdValue: 1.0,
-      minUptimeTicks: 150,
+      minUptimeTicks: 240,
     },
     effects: {
       effectiveRpsMultiplier: 0.4,
