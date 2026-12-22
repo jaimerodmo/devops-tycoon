@@ -23,6 +23,7 @@ export interface ProfileSheetProps {
   readonly audioSettings?: AudioSettings;
   readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   readonly onTestAudio?: () => void;
+  readonly onExportSave?: () => void;
   readonly onClose: () => void;
   readonly onSignOut: () => Promise<void>;
   readonly onManualSave: () => Promise<void>;
@@ -49,6 +50,7 @@ export function ProfileSheet({
   audioSettings,
   onUpdateAudioSettings,
   onTestAudio,
+  onExportSave,
   onClose,
   onSignOut,
   onManualSave,
@@ -260,6 +262,16 @@ export function ProfileSheet({
             >
               {syncStatus === 'syncing' ? 'Guardando…' : 'Guardar ahora'}
             </button>
+
+            {onExportSave ? (
+              <button
+                type="button"
+                className="hud-btn hud-profile-full-btn"
+                onClick={onExportSave}
+              >
+                ⬇ Exportar guardado JSON
+              </button>
+            ) : null}
 
             <button
               type="button"

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AudioSettings, SoundEffectId } from '../audio/index.ts';
 import type { CameraFocusTarget, TacticalViewLens } from '../canvas/PixiCanvas.tsx';
 import {
+  ACHIEVEMENTS_BY_ID,
   ALL_HARDWARE,
   ALL_TECH_TREE,
   ERA1_RACK_CABINETS,
@@ -27,7 +28,7 @@ import {
   isServerHostDown,
 } from './DebugTerminalModal.tsx';
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
-import { EraProgressSheet } from './EraProgressSheet.tsx';
+import { EraProgressSheet, type EraSheetTab } from './EraProgressSheet.tsx';
 import { OnboardingOverlay } from './OnboardingOverlay.tsx';
 import { PowerPanelSheet } from './PowerPanelSheet.tsx';
 import {
@@ -74,6 +75,7 @@ export interface HudOverlayProps {
   readonly audioSettings?: AudioSettings;
   readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   readonly onPlaySfx?: (id: SoundEffectId) => void;
+  readonly onExportSave?: () => void;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onFocusChange?: (target: CameraFocusTarget | null) => void;
@@ -113,6 +115,7 @@ export function HudOverlay({
   audioSettings,
   onUpdateAudioSettings,
   onPlaySfx,
+  onExportSave,
   onSelectHardware,
   onSelectRack,
   onFocusChange,
@@ -125,6 +128,10 @@ export function HudOverlay({
 }: HudOverlayProps) {
   const [openTab, setOpenTab] = useState<DrawerTab>(initialOpenTab);
   const [opsSubTab, setOpsSubTab] = useState<OpsSubTab>(initialOpsSubTab);
+  const [eraSheetTab, setEraSheetTab] = useState<EraSheetTab>('era');
+  const [seenAchievementCount, setSeenAchievementCount] = useState<number>(
+    () => gameState.achievements.unlocked.length,
+  );
   const [profileOpen, setProfileOpen] = useState(false);
   const [tempBreakdownOpen, setTempBreakdownOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
@@ -153,6 +160,25 @@ export function HudOverlay({
 
   const hasUnreadNews =
     gameState.tick > 0 && currentNewsKey !== lastReadNewsKey && !newsOpen;
+
+  const unlockedAchievementCount = gameState.achievements.unlocked.length;
+  const pendingAchievement =
+    unlockedAchievementCount > seenAchievementCount &&
+    gameState.achievements.lastUnlockedId !== null
+      ? ACHIEVEMENTS_BY_ID[gameState.achievements.lastUnlockedId]
+      : null;
+
+  const dismissAchievementToast = (): void => {
+    setSeenAchievementCount(unlockedAchievementCount);
+  };
+
+  const openAchievementsGallery = (): void => {
+    onPlaySfx?.('ui_click');
+    setSeenAchievementCount(unlockedAchievementCount);
+    setTempBreakdownOpen(false);
+    setEraSheetTab('achievements');
+    setOpenTab('era');
+  };
 
   const openWorldNews = (): void => {
     onPlaySfx?.('newspaper_rustle');
@@ -366,6 +392,10 @@ export function HudOverlay({
   const toggleTab = (tab: Exclude<DrawerTab, null>): void => {
     onPlaySfx?.('ui_click');
     setTempBreakdownOpen(false);
+    if (tab === 'era') {
+      setEraSheetTab('era');
+      setSeenAchievementCount(unlockedAchievementCount);
+    }
     setOpenTab((current) => (current === tab ? null : tab));
   };
 
@@ -715,6 +745,49 @@ export function HudOverlay({
                 OK
               </button>
             ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    if (pendingAchievement !== null) {
+      return (
+        <div className="hud-toast-slot" data-testid="hud-toast-slot">
+          <div
+            className="hud-ach-toast"
+            role="status"
+            aria-live="polite"
+            data-testid="achievement-toast"
+          >
+            <button
+              type="button"
+              className="hud-ach-toast-main"
+              onClick={openAchievementsGallery}
+              aria-label={`Logro desbloqueado: ${pendingAchievement.title}. Toca para ver logros`}
+            >
+              <span className="hud-ach-toast-icon" aria-hidden="true">
+                {pendingAchievement.icon}
+              </span>
+              <span className="hud-ach-toast-copy">
+                <span className="hud-ach-toast-kicker">
+                  🏆 LOGRO DESBLOQUEADO
+                </span>
+                <span className="hud-ach-toast-title">
+                  {pendingAchievement.title}
+                </span>
+              </span>
+              <span className="hud-ach-toast-pts">
+                +{pendingAchievement.points} pts
+              </span>
+            </button>
+            <button
+              type="button"
+              className="hud-ach-toast-dismiss"
+              aria-label="Cerrar aviso de logro"
+              onClick={dismissAchievementToast}
+            >
+              ✕
+            </button>
           </div>
         </div>
       );
@@ -1300,7 +1373,9 @@ export function HudOverlay({
           />
         ) : openTab === 'era' ? (
           <EraProgressSheet
+            key={eraSheetTab}
             gameState={gameState}
+            initialTab={eraSheetTab}
             onDispatch={onDispatch}
             onOpenTech={() => setOpenTab('tech')}
             onClose={() => setOpenTab(null)}
@@ -2450,6 +2525,7 @@ export function HudOverlay({
         onTestAudio={
           onPlaySfx ? () => onPlaySfx('milestone_chime') : undefined
         }
+        onExportSave={onExportSave}
         onClose={() => setProfileOpen(false)}
         onSignOut={onSignOut}
         onManualSave={onManualSave}
@@ -2459,6 +2535,8 @@ export function HudOverlay({
           setNewsToast(null);
           setTempBreakdownOpen(false);
           setOpenTab(null);
+          setEraSheetTab('era');
+          setSeenAchievementCount(0);
           setLastReadNewsKey('');
           onReset();
         }}

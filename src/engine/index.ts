@@ -55,3 +55,13 @@ export {
   createInitialOnboardingState,
   markOnboardingStepCompleted,
 } from './onboarding.ts';
+export {
+  createInitialAchievementCounters,
+  createInitialAchievementsState,
+  evaluateAchievementsStep,
+  getAchievementProgress,
+} from './achievements.ts';
+export type {
+  AchievementEvalResult,
+  AchievementProgressView,
+} from './achievements.ts';

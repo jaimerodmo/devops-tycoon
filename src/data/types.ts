@@ -731,3 +731,42 @@ export interface OnboardingStepDefinition {
   readonly targetHint: string;
   readonly ctaLabel: string;
 }
+
+export type AchievementCategory =
+  | 'infra'
+  | 'sre'
+  | 'power'
+  | 'sla'
+  | 'economy'
+  | 'progression';
+
+export type AchievementId =
+  | 'ach_first_rack_server'
+  | 'ach_first_ssh_fix'
+  | 'ach_blackout_ups_survivor'
+  | 'ach_zero_downtime_500'
+  | 'ach_overclock_master'
+  | 'ach_first_fintech_sla'
+  | 'ach_cold_aisle_tier3'
+  | 'ach_energy_whale_dodge'
+  | 'ach_era2_virtualizer'
+  | 'ach_high_throughput_300'
+  | 'ach_treasury_15k'
+  | 'ach_devops_zen';
+
+export interface AchievementDefinition {
+  readonly id: AchievementId;
+  readonly category: AchievementCategory;
+  readonly icon: string;
+  readonly title: string;
+  readonly description: string;
+  readonly flavorQuote: string;
+  readonly points: number;
+}
+
+export interface DevOpsRankDefinition {
+  readonly id: string;
+  readonly title: string;
+  readonly minPoints: number;
+}
+

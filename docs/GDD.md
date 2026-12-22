@@ -1,7 +1,7 @@
 # Game Design Document (GDD) — DevOps Tycoon
 
-> **Versión:** 1.0 — Especificación completa del Vertical Slice (**Era 1: Bare Metal**)  
-> **Enfoque:** Diseño *data-driven* listo para ser balanceado y materializado en `src/data/*.json` y simulado de forma pura en `src/engine/`.  
+> **Versión:** 2.0 **Gold Master** *(Documento base histórico; las especificaciones autoritativas y balanceo vivo residen en [`docs/studio/`](./studio/00-VISION-AND-PILLARS.md), `src/data/*.ts`, `src/engine/` v9, `src/canvas/`, `src/audio/` y `src/ui/`)*  
+> **Sistemas Implementados (Fases 0–4):** Simulación pura determinista (`CURRENT_SAVE_VERSION = 9`), consumo proporcional + Overclock no lineal, Contratos SLA (4 arquetipos), progresión continua por Eras (`roomTier 1–4`), *El Diario del Silicio* (16 ediciones + grabados B&N), Onboarding 90s, PixiJS *dirty-flags* + Capas Tácticas (Térmica/Eléctrica), Audio Procedural Web Audio API (`0 KB`) y **12 Logros DevOps**.  
 > **Referencias de diseño:** *Factorio* (dolor manual → automatización → nuevo cuello de botella), *Game Dev Tycoon* (progresión por eras y ritmo de hitos), *Mini Metro* (legibilidad instantánea, curvas de demanda crecientes y gestión de crisis bajo presión).
 
 ---
