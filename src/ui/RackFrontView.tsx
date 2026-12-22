@@ -27,6 +27,7 @@ import type {
   RackCabinetInstance,
 } from '../engine/index.ts';
 import { isServerHostDown } from './DebugTerminalModal.tsx';
+import { formatMarketMultiplier } from './worldNewsHelpers.ts';
 import './rackFrontView.css';
 
 interface RackFrontViewProps {
@@ -78,6 +79,21 @@ export function findServerDiagnosticIncident(
           (inc.targetHardwareId === null && firstComputeId === unit.id)),
     ) ?? null
   );
+}
+
+export function countServerDiagnosticIncidents(
+  gameState: GameState,
+  unit: HardwareInstance,
+): number {
+  if (unit.category !== 'compute') return 0;
+  const firstComputeId =
+    gameState.hardware.find((h) => h.category === 'compute')?.id ?? null;
+  return gameState.activeIncidents.filter(
+    (inc) =>
+      inc.rootCause !== null &&
+      (inc.targetHardwareId === unit.id ||
+        (inc.targetHardwareId === null && firstComputeId === unit.id)),
+  ).length;
 }
 
 export function estimateUnitDisplayWatts(
@@ -767,6 +783,10 @@ export function RackFrontView({
         </div>
 
         {torPickerOpen ? (() => {
+          const hwMarket = formatMarketMultiplier(
+            gameState.activeWorldEvent.hardwarePriceMultiplier,
+          );
+          const hasPriceShift = hwMarket.signedPercent !== 0;
           const torBasicCost = getEffectiveHardwarePrice(
             torBasicSpec.purchaseCost,
             gameState.activeWorldEvent,
@@ -781,6 +801,11 @@ export function RackFrontView({
             role="group"
             aria-label="Seleccionar Switch ToR"
           >
+            {hasPriceShift ? (
+              <div className={`rfv-pick-news-banner rfv-pick-news-${hwMarket.tone}`}>
+                📰 Mercado hardware {hwMarket.percentText}
+              </div>
+            ) : null}
             <button
               type="button"
               className="rfv-pick-option"
@@ -796,6 +821,9 @@ export function RackFrontView({
             >
               <span className="rfv-pick-name">ToR FE 1U</span>
               <span className="rfv-pick-meta">
+                {hasPriceShift ? (
+                  <s className="rfv-price-strike">${torBasicSpec.purchaseCost}</s>
+                ) : null}{' '}
                 ${torBasicCost} · {torBasicSpec.powerDrawWatts}W
               </span>
             </button>
@@ -816,6 +844,9 @@ export function RackFrontView({
               >
                 <span className="rfv-pick-name">ToR GbE 1U</span>
                 <span className="rfv-pick-meta">
+                  {hasPriceShift ? (
+                    <s className="rfv-price-strike">${torGigabitSpec.purchaseCost}</s>
+                  ) : null}{' '}
                   ${torGigabitCost} · {torGigabitSpec.powerDrawWatts}W
                 </span>
               </button>
@@ -956,12 +987,26 @@ export function RackFrontView({
           </div>
 
           {pickerOpen ? (() => {
+            const hwMarket = formatMarketMultiplier(
+              gameState.activeWorldEvent.hardwarePriceMultiplier,
+            );
+            const hasPriceShift = hwMarket.signedPercent !== 0;
             const server1uCost = getEffectiveHardwarePrice(
               server1uSpec.purchaseCost,
               gameState.activeWorldEvent,
             );
             const server2uCost = getEffectiveHardwarePrice(
               server2uSpec.purchaseCost,
+              gameState.activeWorldEvent,
+            );
+            const bladeSpec = HARDWARE_BY_ID.hw_blade_hypervisor;
+            const isBladeUnlocked =
+              bladeSpec.requiredTechId === null ||
+              gameState.research.completedTechIds.includes(
+                bladeSpec.requiredTechId,
+              );
+            const bladeCost = getEffectiveHardwarePrice(
+              bladeSpec.purchaseCost,
               gameState.activeWorldEvent,
             );
             const rackUps2uCost = getEffectiveHardwarePrice(
@@ -974,6 +1019,11 @@ export function RackFrontView({
               role="group"
               aria-label={`Instalar equipo en bahía U${bay.startU}`}
             >
+              {hasPriceShift ? (
+                <div className={`rfv-pick-news-banner rfv-pick-news-${hwMarket.tone}`}>
+                  📰 Mercado hardware {hwMarket.percentText}
+                </div>
+              ) : null}
               <button
                 type="button"
                 className="rfv-pick-option"
@@ -992,6 +1042,9 @@ export function RackFrontView({
               >
                 <span className="rfv-pick-name">Srv 1U</span>
                 <span className="rfv-pick-meta">
+                  {hasPriceShift ? (
+                    <s className="rfv-price-strike">${server1uSpec.purchaseCost}</s>
+                  ) : null}{' '}
                   ${server1uCost} · {server1uSpec.powerDrawWatts}W
                 </span>
               </button>
@@ -1013,6 +1066,9 @@ export function RackFrontView({
                   >
                     <span className="rfv-pick-name">Srv 2U</span>
                     <span className="rfv-pick-meta">
+                      {hasPriceShift ? (
+                        <s className="rfv-price-strike">${server2uSpec.purchaseCost}</s>
+                      ) : null}{' '}
                       ${server2uCost} · {server2uSpec.powerDrawWatts}W
                     </span>
                   </button>
@@ -1033,6 +1089,30 @@ export function RackFrontView({
                 )
               ) : null}
 
+              {canFit2u && isBladeUnlocked ? (
+                <button
+                  type="button"
+                  className="rfv-pick-option rfv-pick-option-ent"
+                  disabled={gameState.money < bladeCost}
+                  onClick={() => {
+                    setOpenPickerKey(null);
+                    onDispatch({
+                      type: 'BUY_SERVER',
+                      hardwareId: 'hw_blade_hypervisor',
+                      rackId: rack.id,
+                    });
+                  }}
+                >
+                  <span className="rfv-pick-name">Blade 2U</span>
+                  <span className="rfv-pick-meta">
+                    {hasPriceShift ? (
+                      <s className="rfv-price-strike">${bladeSpec.purchaseCost}</s>
+                    ) : null}{' '}
+                    ${bladeCost} · {bladeSpec.powerDrawWatts}W
+                  </span>
+                </button>
+              ) : null}
+
               {canFit2u ? (
                 <button
                   type="button"
@@ -1049,6 +1129,9 @@ export function RackFrontView({
                 >
                   <span className="rfv-pick-name">SAI 2U</span>
                   <span className="rfv-pick-meta">
+                    {hasPriceShift ? (
+                      <s className="rfv-price-strike">${rackUps2uSpec.purchaseCost}</s>
+                    ) : null}{' '}
                     ${rackUps2uCost} · {rackUps2uSpec.powerDrawWatts}W
                   </span>
                 </button>
@@ -1060,10 +1143,11 @@ export function RackFrontView({
       );
     }
 
-    // Installed payload hardware (Server 1U, Server 2U Enterprise, or Rack UPS 2U)
+    // Installed payload hardware (Server 1U, Server 2U Enterprise, Blade 2U, or Rack UPS 2U)
     const { unit, spanU } = bay;
     const spec = HARDWARE_BY_ID[unit.hardwareId];
     const diagnosticIncident = findServerDiagnosticIncident(gameState, unit);
+    const diagnosticCount = countServerDiagnosticIncidents(gameState, unit);
     const hasIncident =
       diagnosticIncident !== null ||
       gameState.activeIncidents.some((inc) => inc.targetHardwareId === unit.id);
@@ -1071,18 +1155,19 @@ export function RackFrontView({
     const statusTag = getShortStatusTag(unit, hasIncident, diagnosticIncident);
     const unitWatts = estimateUnitDisplayWatts(unit, gameState);
 
-    // 2U Rackmount UPS faceplate (Battery / LCD display + lightning icon + charge bars)
+    // 2U Rackmount UPS faceplate (Real battery telemetry from room.upsBatteryPercent)
     if (unit.category === 'power') {
       const backupWatts =
         spec.specs.kind === 'power' ? spec.specs.backupCapacityWatts : 2000;
-      const chargePct =
+      const isUpsOffline =
+        !unit.isPoweredOn ||
         unit.status === 'OFFLINE_MANUAL' ||
         unit.status === 'OFFLINE_BROKEN' ||
-        unit.status === 'AWAITING_INSTALL'
-          ? 0
-          : hasIncident
-            ? 35
-            : 100;
+        unit.status === 'OFFLINE_FAULT' ||
+        unit.status === 'AWAITING_INSTALL';
+      const chargePct = isUpsOffline
+        ? 0
+        : Math.max(0, Math.min(100, Math.round(gameState.room.upsBatteryPercent)));
       const filledSegments = Math.round((chargePct / 100) * 5);
 
       return (
@@ -1127,7 +1212,7 @@ export function RackFrontView({
                         key={seg}
                         className={`rfv-ups-seg ${
                           seg < filledSegments
-                            ? hasIncident
+                            ? hasIncident || chargePct < 35
                               ? 'rfv-ups-seg-warn'
                               : 'rfv-ups-seg-on'
                             : ''
@@ -1211,6 +1296,14 @@ export function RackFrontView({
             <span className={`rfv-chip ${chipClass}`}>
               {telemetry.telemetryLabel}
             </span>
+            {diagnosticCount >= 2 ? (
+              <span
+                className="rfv-chip rfv-chip-multi-fault"
+                aria-label={`${diagnosticCount} fallos activos en ${unit.hostname}`}
+              >
+                ⚠ {diagnosticCount} fallos
+              </span>
+            ) : null}
             {statusTag && telemetry.isPoweredOn ? (
               <span className="rfv-chip rfv-chip-alert">{statusTag}</span>
             ) : null}
@@ -1271,19 +1364,38 @@ export function RackFrontView({
 
   const rackShortLabel = `R${rackIndex + 1} · ${rack.totalU}U`;
   const hasMultipleRacks = gameState.racks.length > 1;
+  const ecoEffective = rack.ecoModeActive || gameState.room.ecoModeActive;
 
   return (
     <section
       className="rfv-sheet"
       aria-label={`Vista frontal del Armario ${rackShortLabel}`}
     >
-      {/* Fixed compact header: Name (R1 · 5U), Total Power (⚡ 473W), Close (✕) */}
+      {/* Fixed compact header: Name (R1 · 5U), Total Power (⚡ 473W), Eco Rack, Switcher, Close (✕) */}
       <header className="rfv-header">
         <div className="rfv-header-left">
           <span className="rfv-rack-badge">{rackShortLabel}</span>
           <span className="rfv-power-pill" aria-label={`Consumo total ${totalRackWatts} vatios`}>
             ⚡ {totalRackWatts}W
           </span>
+          <button
+            type="button"
+            className={`rfv-eco-rack-btn ${ecoEffective ? 'rfv-eco-rack-btn-on' : ''}`}
+            aria-pressed={rack.ecoModeActive}
+            aria-label={
+              rack.ecoModeActive
+                ? `Desactivar Modo Eco en ${rack.name}`
+                : `Activar Modo Eco en ${rack.name}`
+            }
+            onClick={() =>
+              onDispatch({
+                type: 'TOGGLE_ECO_MODE',
+                rackId: rack.id,
+              })
+            }
+          >
+            🌿 Eco Rack
+          </button>
           {hasMultipleRacks ? (
             <div
               className="rfv-rack-switcher"

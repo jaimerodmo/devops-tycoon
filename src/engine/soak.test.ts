@@ -467,15 +467,17 @@ function runSoakBot(
     }
 
     const peakWave = 1 + ERA1_TRAFFIC_CONFIG.cycleAmplitude;
+    const worldTrafficMult = state.activeWorldEvent.trafficMultiplier ?? 1.0;
     const activeContractPeakRps = state.contracts.activeContracts.reduce(
       (sum, c) => sum + c.demandRps * Math.max(1, c.surgeMultiplier),
       0,
     );
     const projectedPeakRps =
-      computeBaseTrafficRps(state.tick + 60, state.sla.reputation) *
+      (computeBaseTrafficRps(state.tick + 60, state.sla.reputation) *
         state.sla.trafficMultiplier *
         peakWave +
-      activeContractPeakRps;
+        activeContractPeakRps) *
+      Math.max(1.0, worldTrafficMult);
 
     const needCompute =
       projectedPeakRps > plannedComputeRps * 0.78 ||
@@ -519,9 +521,12 @@ function runSoakBot(
       ownedCooling < tierCfg.maxCoolingSlots &&
       (state.room.temperatureC > 25.0 ||
         projectedHeat > state.room.coolingCapacityUnits - 2.0);
+    const urgentCooling = needCooling && state.room.temperatureC >= 27.5;
+    const coolingCashBuffer = urgentCooling ? 80 : 300;
     if (
       needCooling &&
-      state.money >= shopPrice(HARDWARE_BY_ID[coolingId].purchaseCost) + 300
+      state.money >=
+        shopPrice(HARDWARE_BY_ID[coolingId].purchaseCost) + coolingCashBuffer
     ) {
       state = tryBuy(state, coolingId);
     }
@@ -580,9 +585,10 @@ function runSoakBot(
     }
 
     // Compute purchase priority (Blade Hypervisor Era 2 -> 2U Ent -> Towers early -> 1U)
+    // Do not buy extra heat-generating servers while urgently saving for an A/C unit.
     const towerCount = countOwnedAndPending(state, 'hw_tower_recycled');
     const cashBuffer = state.tick < 10 ? 0 : 300;
-    if (needCompute) {
+    if (needCompute && !urgentCooling) {
       if (
         hasTech('tech_hypervisor_type1') &&
         state.money >=
@@ -615,7 +621,7 @@ function runSoakBot(
       state.tick >= 120 &&
       !needCompute &&
       !needCooling &&
-      state.money >= POWER_ZONE_CONFIG.unlockCost + 500
+      state.money >= POWER_ZONE_CONFIG.unlockCost + 550
     ) {
       state = applyAction(state, { type: 'BUY_POWER_ZONE_UPGRADE' });
     }
@@ -624,13 +630,16 @@ function runSoakBot(
       countOwnedAndPending(state, 'hw_ups_floor') <
         Math.min(2, tierCfg.maxFloorUps) &&
       !needCompute &&
-      state.money >= shopPrice(HARDWARE_BY_ID.hw_ups_floor.purchaseCost) + 500
+      state.money >= shopPrice(HARDWARE_BY_ID.hw_ups_floor.purchaseCost) + 550
     ) {
       state = tryBuy(state, 'hw_ups_floor');
     }
 
     // 3b. Overclocking Policy (profile-dependent!)
     const evtElecMult = state.activeWorldEvent.electricityMultiplier;
+    const isViralSpikeActive = state.activeIncidents.some(
+      (inc) => inc.incidentId === 'inc_traffic_spike',
+    );
     const isHighSaturation =
       state.traffic.incomingRps >
       Math.max(1, state.trafficMetrics.totalComputeCapacityRps) * 0.82;
@@ -644,10 +653,16 @@ function runSoakBot(
       }
       let desiredTier: 0 | 1 | 2 = 0;
       if (profile === 'diligent_tactical_oc') {
-        desiredTier =
-          state.room.temperatureC >= 27.0 ||
-          evtElecMult >= 1.35 ||
-          state.room.powerLoadRatio >= 0.82
+        const emergencyDefendSla =
+          (isViralSpikeActive || worldTrafficMult > 1.05) &&
+          isHighSaturation &&
+          state.room.temperatureC < 30.5 &&
+          state.room.powerLoadRatio < 0.88;
+        desiredTier = emergencyDefendSla
+          ? 1
+          : state.room.temperatureC >= 27.0 ||
+              evtElecMult >= 1.35 ||
+              state.room.powerLoadRatio >= 0.82
             ? 0
             : isHighSaturation &&
                 evtElecMult <= 1.05 &&
@@ -768,9 +783,28 @@ describe('Gate 1 Headless Economic Soak-Test Suite (3,000+ ticks, multi-seed, 4 
       );
 
       for (const r of results) {
-        expect(r.status).toBe('running');
-        expect(r.gameOverReason).toBeNull();
-        expect(r.finalTick).toBe(3000);
+        const keyLogs = r.state.logs
+          .filter(
+            (l) =>
+              l.source === 'billing' ||
+              l.source === 'contracts' ||
+              l.source === 'news' ||
+              l.level === 'ERR',
+          )
+          .slice(-18)
+          .map((l) => `[${l.tick}:${l.source}]${l.message}`)
+          .join(' | ');
+        const telem = r.state.telemetryHistory
+          .filter((s) => s.tick >= 200 && s.tick <= 460 && s.tick % 20 === 0)
+          .map(
+            (s) =>
+              `t${s.tick}:$${Math.round(s.money)}/${Math.round(s.watts)}W/${s.tempC}C/sla${s.sla}%/rps${s.servedRps}`,
+          )
+          .join(' ');
+        const diag = `seed=${r.seed} tick=${r.finalTick} money=${r.finalMoney.toFixed(0)} era=${r.currentEra} evt=${r.state.activeWorldEvent.id} sla=${(r.avgRollingSla * 100).toFixed(1)}% telem=[${telem}] logs=${keyLogs}`;
+        expect(r.status, diag).toBe('running');
+        expect(r.gameOverReason, diag).toBeNull();
+        expect(r.finalTick, diag).toBe(3000);
         expect(r.currentEra).toBeGreaterThanOrEqual(2);
         expect(r.roomTier).toBeGreaterThanOrEqual(2);
         expect(r.era2AdvancedTick).not.toBeNull();

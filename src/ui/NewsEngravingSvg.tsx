@@ -1,5 +1,5 @@
-import { useId } from 'react';
 import type { WorldEventIllustrationKey } from '../data/index.ts';
+import { EngravingDefs, useEngravingPatternIds } from './EngravingDefs.tsx';
 import { getEngravingCaption } from './worldNewsHelpers.ts';
 
 interface NewsEngravingSvgProps {
@@ -9,19 +9,15 @@ interface NewsEngravingSvgProps {
 
 /**
  * Procedural black-and-white newspaper engraving / woodcut vignette illustration.
- * Pure monochrome ink (#111827, #1f2937, #4b5563) on newsprint (#f4f1ea, #e5dfd1),
+ * Pure monochrome ink (#111827, #1f2937) on newsprint (#f4f1ea..#d6d0c2),
  * zero chromatic colors, with crosshatching, woodcut sky lines, and halftone patterns.
  */
 export function NewsEngravingSvg({
   illustrationKey,
   className,
 }: NewsEngravingSvgProps) {
-  const rawId = useId();
-  const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
-  const pSky = `eng-sky-${uid}`;
-  const pHatch = `eng-hatch-${uid}`;
-  const pCross = `eng-cross-${uid}`;
-  const pDots = `eng-dots-${uid}`;
+  const ids = useEngravingPatternIds('eng');
+  const { pSky, pHatch, pCross, pDots } = ids;
   const caption = getEngravingCaption(illustrationKey);
 
   const renderScene = () => {
@@ -1293,6 +1289,441 @@ export function NewsEngravingSvg({
             />
           </g>
         );
+
+      case 'solar_siesta_surplus':
+        return (
+          <g>
+            {/* Sunny Iberian afternoon woodcut sky */}
+            <rect x="8" y="8" width="344" height="106" fill={`url(#${pSky})`} />
+            {/* Cheerful radiant sun */}
+            <circle
+              cx="66"
+              cy="46"
+              r="24"
+              fill="#f4f1ea"
+              stroke="#111827"
+              strokeWidth="2.4"
+            />
+            <circle cx="66" cy="46" r="18" fill={`url(#${pDots})`} />
+            <circle cx="59" cy="43" r="2" fill="#111827" />
+            <circle cx="73" cy="43" r="2" fill="#111827" />
+            <path d="M58 51 Q66 57 74 51" fill="none" stroke="#111827" strokeWidth="2" />
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
+              const rad = (deg * Math.PI) / 180;
+              return (
+                <line
+                  key={deg}
+                  x1={66 + Math.cos(rad) * 27}
+                  y1={46 + Math.sin(rad) * 27}
+                  x2={66 + Math.cos(rad) * 38}
+                  y2={46 + Math.sin(rad) * 38}
+                  stroke="#111827"
+                  strokeWidth="2"
+                />
+              );
+            })}
+            {/* Shuttered town window with rolled-down persiana */}
+            <rect
+              x="278"
+              y="20"
+              width="58"
+              height="68"
+              fill="#e6e0d2"
+              stroke="#111827"
+              strokeWidth="2.2"
+            />
+            {[28, 36, 44, 52, 60, 68, 76].map((y) => (
+              <line
+                key={y}
+                x1="282"
+                y1={y}
+                x2="332"
+                y2={y}
+                stroke="#111827"
+                strokeWidth="1.6"
+              />
+            ))}
+            {/* Ground terrace */}
+            <rect
+              x="8"
+              y="114"
+              width="344"
+              height="38"
+              fill={`url(#${pCross})`}
+              stroke="#111827"
+              strokeWidth="2"
+            />
+            {/* Two reclining solar panels napping under sombreros */}
+            {[
+              { x: 108, y: 74 },
+              { x: 196, y: 78 },
+            ].map((panel, idx) => (
+              <g key={idx}>
+                <polygon
+                  points={`${panel.x},${panel.y + 42} ${panel.x + 16},${panel.y} ${panel.x + 76},${panel.y} ${panel.x + 62},${panel.y + 42}`}
+                  fill="#1f2937"
+                  stroke="#111827"
+                  strokeWidth="2.4"
+                />
+                <path
+                  d={`M${panel.x + 12} ${panel.y + 14} H${panel.x + 71} M${panel.x + 6} ${panel.y + 28} H${panel.x + 66} M${panel.x + 36} ${panel.y} L${panel.x + 22} ${panel.y + 42} M${panel.x + 56} ${panel.y} L${panel.x + 42} ${panel.y + 42}`}
+                  stroke="#f4f1ea"
+                  strokeWidth="1.4"
+                />
+                {/* Sombrero resting on top edge */}
+                <ellipse
+                  cx={panel.x + 44}
+                  cy={panel.y - 2}
+                  rx="24"
+                  ry="6"
+                  fill="#f4f1ea"
+                  stroke="#111827"
+                  strokeWidth="2"
+                />
+                <path
+                  d={`M${panel.x + 32} ${panel.y - 4} Q${panel.x + 44} ${panel.y - 22} ${panel.x + 56} ${panel.y - 4} Z`}
+                  fill="#e6e0d2"
+                  stroke="#111827"
+                  strokeWidth="2"
+                />
+              </g>
+            ))}
+            {/* Floating Zzz snooze typography & plunging kW tag */}
+            <text
+              x="160"
+              y="46"
+              fontSize="14"
+              fontWeight="900"
+              fontFamily="Georgia, serif"
+              fill="#111827"
+            >
+              Z z z
+            </text>
+            <g transform="translate(22, 102)">
+              <rect x="0" y="0" width="76" height="28" rx="3" fill="#f4f1ea" stroke="#111827" strokeWidth="2.2" />
+              <text
+                x="38"
+                y="18"
+                textAnchor="middle"
+                fontSize="12"
+                fontWeight="900"
+                fontFamily="monospace"
+                fill="#111827"
+              >
+                kW -45% ↓
+              </text>
+            </g>
+          </g>
+        );
+
+      case 'gpu_scalper_crash':
+        return (
+          <g>
+            <rect x="8" y="8" width="344" height="110" fill={`url(#${pSky})`} />
+            {/* Flea-market striped awning */}
+            <path
+              d="M18 16 H256 L248 40 Q232 48 216 40 Q200 48 184 40 Q168 48 152 40 Q136 48 120 40 Q104 48 88 40 Q72 48 56 40 Q40 48 24 40 Z"
+              fill={`url(#${pHatch})`}
+              stroke="#111827"
+              strokeWidth="2.2"
+            />
+            {/* Market pavement */}
+            <rect
+              x="8"
+              y="118"
+              width="344"
+              height="34"
+              fill={`url(#${pCross})`}
+              stroke="#111827"
+              strokeWidth="2"
+            />
+            {/* Mountain of stacked GPU retail boxes */}
+            {[
+              { x: 26, y: 90, w: 68, h: 28, label: 'GPU 9090' },
+              { x: 98, y: 90, w: 68, h: 28, label: 'GPU 9090' },
+              { x: 170, y: 90, w: 68, h: 28, label: 'GPU 9090' },
+              { x: 58, y: 62, w: 72, h: 28, label: 'OC EDITION' },
+              { x: 136, y: 62, w: 72, h: 28, label: 'SIN ABRIR' },
+            ].map((box, idx) => (
+              <g key={idx}>
+                <rect
+                  x={box.x}
+                  y={box.y}
+                  width={box.w}
+                  height={box.h}
+                  rx="2"
+                  fill={idx % 2 === 0 ? '#f4f1ea' : '#e6e0d2'}
+                  stroke="#111827"
+                  strokeWidth="2.2"
+                />
+                <circle
+                  cx={box.x + 12}
+                  cy={box.y + 14}
+                  r="6"
+                  fill="#1f2937"
+                  stroke="#111827"
+                  strokeWidth="1.4"
+                />
+                <text
+                  x={box.x + 42}
+                  y={box.y + 18}
+                  textAnchor="middle"
+                  fontSize="8.5"
+                  fontWeight="900"
+                  fontFamily="monospace"
+                  fill="#111827"
+                >
+                  {box.label}
+                </text>
+              </g>
+            ))}
+            {/* Crashing resale price chart on right */}
+            <rect
+              x="256"
+              y="26"
+              width="86"
+              height="68"
+              fill="#f4f1ea"
+              stroke="#111827"
+              strokeWidth="2.2"
+            />
+            <polyline
+              points="264,40 282,36 296,52 312,48 326,82 336,86"
+              fill="none"
+              stroke="#111827"
+              strokeWidth="2.6"
+            />
+            <polygon points="338,88 327,86 335,77" fill="#111827" />
+            {/* "TODO A SALDO -22%" cardboard placard */}
+            <g transform="translate(244, 102) rotate(-4)">
+              <rect
+                x="0"
+                y="0"
+                width="102"
+                height="34"
+                fill="#111827"
+                stroke="#111827"
+                strokeWidth="2"
+              />
+              <text
+                x="51"
+                y="15"
+                textAnchor="middle"
+                fontSize="9.5"
+                fontWeight="900"
+                fontFamily="monospace"
+                fill="#f4f1ea"
+              >
+                TODO A SALDO
+              </text>
+              <text
+                x="51"
+                y="28"
+                textAnchor="middle"
+                fontSize="12"
+                fontWeight="900"
+                fontFamily="monospace"
+                fill="#f4f1ea"
+              >
+                -22% HW
+              </text>
+            </g>
+          </g>
+        );
+
+      case 'silicon_tariff_war':
+        return (
+          <g>
+            <rect x="8" y="8" width="344" height="106" fill={`url(#${pDots})`} />
+            {/* Stacked detained shipping crates in background */}
+            <rect x="20" y="34" width="66" height="78" fill={`url(#${pHatch})`} stroke="#111827" strokeWidth="2.2" />
+            <line x1="20" y1="34" x2="86" y2="112" stroke="#111827" strokeWidth="1.6" />
+            <line x1="86" y1="34" x2="20" y2="112" stroke="#111827" strokeWidth="1.6" />
+            <rect x="274" y="34" width="66" height="78" fill={`url(#${pHatch})`} stroke="#111827" strokeWidth="2.2" />
+            <line x1="274" y1="34" x2="340" y2="112" stroke="#111827" strokeWidth="1.6" />
+            <line x1="340" y1="34" x2="274" y2="112" stroke="#111827" strokeWidth="1.6" />
+            {/* Customs inspection desk */}
+            <rect
+              x="8"
+              y="114"
+              width="344"
+              height="38"
+              fill={`url(#${pCross})`}
+              stroke="#111827"
+              strokeWidth="2"
+            />
+            <rect x="92" y="96" width="176" height="22" fill="#e6e0d2" stroke="#111827" strokeWidth="2.2" />
+            {/* Two diplomats with top hats facing each other */}
+            {[
+              { cx: 120, dir: 1 },
+              { cx: 240, dir: -1 },
+            ].map((dip, idx) => (
+              <g key={idx}>
+                <circle cx={dip.cx} cy="68" r="14" fill="#f4f1ea" stroke="#111827" strokeWidth="2.2" />
+                {/* Top hat */}
+                <rect x={dip.cx - 16} y="50" width="32" height="5" fill="#111827" />
+                <rect x={dip.cx - 11} y="30" width="22" height="21" fill="#111827" />
+                {/* Stern eye + frown */}
+                <circle cx={dip.cx + dip.dir * 5} cy="66" r="2" fill="#111827" />
+                <line
+                  x1={dip.cx + dip.dir * 1}
+                  y1="74"
+                  x2={dip.cx + dip.dir * 9}
+                  y2="75"
+                  stroke="#111827"
+                  strokeWidth="1.8"
+                />
+                {/* Coat shoulders */}
+                <path
+                  d={`M${dip.cx - 18} 96 C${dip.cx - 16} 82, ${dip.cx + 16} 82, ${dip.cx + 18} 96 Z`}
+                  fill="#1f2937"
+                  stroke="#111827"
+                  strokeWidth="2"
+                />
+              </g>
+            ))}
+            {/* Magnifying glass inspecting a tiny HDMI cable */}
+            <path
+              d="M152 104 C168 98, 192 110, 208 104"
+              fill="none"
+              stroke="#111827"
+              strokeWidth="3.2"
+            />
+            <rect x="144" y="100" width="10" height="8" fill="#111827" />
+            <rect x="206" y="100" width="10" height="8" fill="#111827" />
+            <circle cx="180" cy="82" r="16" fill="#f4f1ea" stroke="#111827" strokeWidth="2.6" />
+            <text
+              x="180"
+              y="86"
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="900"
+              fontFamily="monospace"
+              fill="#111827"
+            >
+              HDMI
+            </text>
+            <line x1="191" y1="94" x2="203" y2="108" stroke="#111827" strokeWidth="3.6" />
+            {/* Official Customs Stamp */}
+            <g transform="translate(132, 16) rotate(-4)">
+              <rect x="0" y="0" width="96" height="24" fill="#f4f1ea" stroke="#111827" strokeWidth="2.2" strokeDasharray="4 2" />
+              <text
+                x="48"
+                y="16"
+                textAnchor="middle"
+                fontSize="11"
+                fontWeight="900"
+                fontFamily="monospace"
+                fill="#111827"
+              >
+                ARANCEL +20%
+              </text>
+            </g>
+          </g>
+        );
+
+      case 'black_friday_hype':
+        return (
+          <g>
+            <rect x="8" y="8" width="344" height="114" fill={`url(#${pSky})`} />
+            <rect
+              x="8"
+              y="122"
+              width="344"
+              height="30"
+              fill={`url(#${pCross})`}
+              stroke="#111827"
+              strokeWidth="2"
+            />
+            {/* Overloaded smoking home router in center */}
+            <rect
+              x="126"
+              y="98"
+              width="108"
+              height="26"
+              rx="4"
+              fill="#1f2937"
+              stroke="#111827"
+              strokeWidth="2.4"
+            />
+            {/* Router antennas */}
+            <line x1="142" y1="98" x2="130" y2="66" stroke="#111827" strokeWidth="3.2" strokeLinecap="round" />
+            <line x1="218" y1="98" x2="230" y2="66" stroke="#111827" strokeWidth="3.2" strokeLinecap="round" />
+            {/* Blinking router dots */}
+            {[144, 158, 172, 186, 200, 214].map((x) => (
+              <circle key={x} cx={x} cy="111" r="3" fill="#f4f1ea" />
+            ))}
+            {/* Smoke puffs rising from router */}
+            <path
+              d="M162 92 C152 78, 168 68, 178 76 C188 64, 206 74, 198 92"
+              fill="#f4f1ea"
+              stroke="#111827"
+              strokeWidth="2"
+            />
+            {/* Flying smart air-fryers & express boxes with Wi-Fi waves */}
+            {[
+              { x: 34, y: 34, w: 46, h: 36, tag: 'WIFI' },
+              { x: 274, y: 30, w: 50, h: 38, tag: 'SMART' },
+              { x: 56, y: 80, w: 38, h: 30, tag: 'BOX' },
+              { x: 266, y: 80, w: 40, h: 30, tag: 'BOX' },
+            ].map((pkg, idx) => (
+              <g key={idx}>
+                <rect
+                  x={pkg.x}
+                  y={pkg.y}
+                  width={pkg.w}
+                  height={pkg.h}
+                  rx="4"
+                  fill="#e6e0d2"
+                  stroke="#111827"
+                  strokeWidth="2.2"
+                />
+                <text
+                  x={pkg.x + pkg.w / 2}
+                  y={pkg.y + pkg.h / 2 + 4}
+                  textAnchor="middle"
+                  fontSize="9"
+                  fontWeight="900"
+                  fontFamily="monospace"
+                  fill="#111827"
+                >
+                  {pkg.tag}
+                </text>
+              </g>
+            ))}
+            {/* Heavy surge arrows converging into router */}
+            <path
+              d="M84 52 L124 78 M270 52 L236 78"
+              stroke="#111827"
+              strokeWidth="2.2"
+              strokeDasharray="5 3"
+            />
+            {/* Top Black Friday banner */}
+            <rect x="110" y="16" width="140" height="30" rx="3" fill="#111827" />
+            <text
+              x="180"
+              y="29"
+              textAnchor="middle"
+              fontSize="10"
+              fontWeight="900"
+              fontFamily="monospace"
+              fill="#f4f1ea"
+            >
+              BLACK FRIDAY
+            </text>
+            <text
+              x="180"
+              y="42"
+              textAnchor="middle"
+              fontSize="9.5"
+              fontWeight="900"
+              fontFamily="monospace"
+              fill="#f4f1ea"
+            >
+              +25% RPS · +65% LUZ
+            </text>
+          </g>
+        );
     }
   };
 
@@ -1305,70 +1736,7 @@ export function NewsEngravingSvg({
         aria-label={caption}
         data-illustration={illustrationKey}
       >
-        <defs>
-          {/* Horizontal woodcut sky lines */}
-          <pattern
-            id={pSky}
-            width="8"
-            height="5"
-            patternUnits="userSpaceOnUse"
-          >
-            <rect width="8" height="5" fill="#f4f1ea" />
-            <line
-              x1="0"
-              y1="2.5"
-              x2="8"
-              y2="2.5"
-              stroke="#111827"
-              strokeOpacity="0.22"
-              strokeWidth="0.9"
-            />
-          </pattern>
-          {/* Diagonal engraving hatch */}
-          <pattern
-            id={pHatch}
-            width="6"
-            height="6"
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(45)"
-          >
-            <rect width="6" height="6" fill="#ebe6d9" />
-            <line
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="6"
-              stroke="#111827"
-              strokeOpacity="0.45"
-              strokeWidth="1.2"
-            />
-          </pattern>
-          {/* Dense cross-hatching */}
-          <pattern
-            id={pCross}
-            width="6"
-            height="6"
-            patternUnits="userSpaceOnUse"
-          >
-            <rect width="6" height="6" fill="#e2dccb" />
-            <path
-              d="M0 6 L6 0 M-1 1 L1 -1 M5 7 L7 5 M0 0 L6 6"
-              stroke="#111827"
-              strokeOpacity="0.4"
-              strokeWidth="0.9"
-            />
-          </pattern>
-          {/* Halftone newsprint dots */}
-          <pattern
-            id={pDots}
-            width="6"
-            height="6"
-            patternUnits="userSpaceOnUse"
-          >
-            <rect width="6" height="6" fill="#efebe0" />
-            <circle cx="3" cy="3" r="1.15" fill="#111827" fillOpacity="0.34" />
-          </pattern>
-        </defs>
+        <EngravingDefs ids={ids} />
 
         {/* Aged newsprint plate background */}
         <rect x="0" y="0" width="360" height="160" fill="#f4f1ea" />

@@ -51,3 +51,7 @@ export {
   stepWorldEvent,
 } from './worldEvents.ts';
 export type { WorldEventStepResult } from './worldEvents.ts';
+export {
+  createInitialOnboardingState,
+  markOnboardingStepCompleted,
+} from './onboarding.ts';

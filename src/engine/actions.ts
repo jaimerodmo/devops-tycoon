@@ -12,6 +12,7 @@ import {
   INCIDENT_FIX_BY_ROOT_CAUSE,
   INCIDENTS_BY_ID,
   MAINTENANCE_CONFIG,
+  ONBOARDING_STEP_ORDER,
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
@@ -45,6 +46,7 @@ import {
   isHardwareOperational,
   syncRacksUsage,
 } from './modifiers.ts';
+import { markOnboardingStepCompleted } from './onboarding.ts';
 import {
   getGridTierDefinition,
   getNextGridTierDefinition,
@@ -1324,6 +1326,11 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         message,
       );
 
+      const nextOnboarding =
+        target.category === 'compute'
+          ? markOnboardingStepCompleted(state.onboarding, 'step_power_oc')
+          : state.onboarding;
+
       return acceptAction(
         {
           ...state,
@@ -1337,6 +1344,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
           },
+          onboarding: nextOnboarding,
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
         },
@@ -1493,6 +1501,10 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
           },
+          onboarding: markOnboardingStepCompleted(
+            state.onboarding,
+            'step_power_oc',
+          ),
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
           recentFeedback: fbRes.recentFeedback,
@@ -1594,6 +1606,10 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
           },
+          onboarding: markOnboardingStepCompleted(
+            state.onboarding,
+            'step_power_oc',
+          ),
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
           recentFeedback: fbRes.recentFeedback,
@@ -2640,6 +2656,10 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             totalOpexSpent: state.economy.totalOpexSpent + moneyCost,
           },
           engineer: nextEngineer,
+          onboarding: markOnboardingStepCompleted(
+            state.onboarding,
+            'step_ssh_debug',
+          ),
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
           recentFeedback: fbRes.recentFeedback,
@@ -3610,6 +3630,10 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             availableOffers: rolled.offers,
             activeContracts: nextActiveContracts,
           },
+          onboarding: markOnboardingStepCompleted(
+            state.onboarding,
+            'step_news_contract',
+          ),
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
           recentFeedback: fbRes.recentFeedback,
@@ -3843,6 +3867,57 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         action,
       );
     }
+
+    case 'ADVANCE_ONBOARDING_STEP': {
+      if (state.onboarding.completed || state.onboarding.skipped) {
+        return acceptAction(state, action);
+      }
+      const targetStep = action.stepId ?? state.onboarding.currentStepId;
+      if (!targetStep || !ONBOARDING_STEP_ORDER.includes(targetStep)) {
+        return rejectAction(state, action, 'Invalid or missing onboarding step');
+      }
+      const nextOnboarding = markOnboardingStepCompleted(
+        state.onboarding,
+        targetStep,
+      );
+      return acceptAction(
+        {
+          ...state,
+          onboarding: nextOnboarding,
+        },
+        action,
+      );
+    }
+
+    case 'SKIP_ONBOARDING': {
+      return acceptAction(
+        {
+          ...state,
+          onboarding: {
+            ...state.onboarding,
+            completed: false,
+            skipped: true,
+            currentStepId: null,
+          },
+        },
+        action,
+      );
+    }
+
+    case 'COMPLETE_ONBOARDING': {
+      return acceptAction(
+        {
+          ...state,
+          onboarding: {
+            completed: true,
+            skipped: false,
+            currentStepId: null,
+            completedStepIds: [...ONBOARDING_STEP_ORDER],
+          },
+        },
+        action,
+      );
+    }
   }
 }
 
@@ -3860,6 +3935,7 @@ export interface EngineerStepResult {
   readonly nextLogId: number;
   readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly nextFeedbackId: number;
+  readonly completedInstall: boolean;
 }
 
 /**
@@ -3921,6 +3997,7 @@ export function advanceEngineerStep(params: {
   let nextLogId = params.nextLogId;
   let recentFeedback = params.recentFeedback;
   let nextFeedbackId = params.nextFeedbackId;
+  let completedInstall = false;
 
   // Decrement micro-break & desk quick-rest cooldowns
   if (
@@ -3985,6 +4062,7 @@ export function advanceEngineerStep(params: {
       nextLogId,
       recentFeedback,
       nextFeedbackId,
+      completedInstall,
     };
   }
 
@@ -4152,6 +4230,7 @@ export function advanceEngineerStep(params: {
               recentFeedback = fbRes.recentFeedback;
               nextFeedbackId = fbRes.nextFeedbackId;
             }
+            completedInstall = true;
             break;
           }
 
@@ -4481,5 +4560,6 @@ export function advanceEngineerStep(params: {
     nextLogId,
     recentFeedback,
     nextFeedbackId,
+    completedInstall,
   };
 }

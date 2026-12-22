@@ -508,8 +508,8 @@ describe('GameState serialization & safe deserialization', () => {
       state = stepTick(state);
     }
 
-    // 1. Exact v7 round-trip
-    expect(state.saveVersion).toBe(7);
+    // 1. Exact current save version round-trip
+    expect(state.saveVersion).toBe(CURRENT_SAVE_VERSION);
     const rt = deserializeGameState(serializeGameState(state));
     expect(rt).toEqual(state);
     expect(rt.contracts.activeContracts.length).toBeGreaterThanOrEqual(2);
@@ -552,5 +552,60 @@ describe('GameState serialization & safe deserialization', () => {
     assertAllFinite(stepped);
     expect(stepped.tick).toBe(migrated.tick + 1);
     expect(stepped.status).toBe('running');
+  });
+
+  it('migrates v7 saves to v8 (auto-completing onboarding for veteran tick > 20 saves and preserving new-player onboarding + trafficMultiplier)', () => {
+    const fresh = createInitialState({ seed: 2026 });
+    expect(fresh.saveVersion).toBe(CURRENT_SAVE_VERSION);
+    expect(fresh.onboarding.completed).toBe(false);
+    expect(fresh.onboarding.currentStepId).toBe('step_inspect_rack');
+
+    // 1. Veteran pre-v8 save (tick = 140 > 20, missing onboarding field) auto-completes onboarding
+    const legacyVeteranV7 = JSON.parse(JSON.stringify(fresh)) as Record<
+      string,
+      unknown
+    >;
+    legacyVeteranV7.saveVersion = 7;
+    legacyVeteranV7.tick = 140;
+    delete legacyVeteranV7.onboarding;
+    const migratedVeteran = deserializeGameState(legacyVeteranV7);
+    assertAllFinite(migratedVeteran);
+    expect(migratedVeteran.saveVersion).toBe(CURRENT_SAVE_VERSION);
+    expect(migratedVeteran.onboarding.completed).toBe(true);
+    expect(migratedVeteran.onboarding.skipped).toBe(false);
+    expect(migratedVeteran.onboarding.currentStepId).toBeNull();
+
+    // 2. Early pre-v8 save (tick = 5 <= 20, missing onboarding field) keeps onboarding active at step 1
+    const legacyNewV7 = JSON.parse(JSON.stringify(fresh)) as Record<
+      string,
+      unknown
+    >;
+    legacyNewV7.saveVersion = 7;
+    legacyNewV7.tick = 5;
+    delete legacyNewV7.onboarding;
+    const migratedNew = deserializeGameState(legacyNewV7);
+    expect(migratedNew.onboarding.completed).toBe(false);
+    expect(migratedNew.onboarding.currentStepId).toBe('step_inspect_rack');
+
+    // 3. Round-trips v8 onboarding progress and Black Friday trafficMultiplier losslessly
+    let progressed = applyAction(fresh, {
+      type: 'ADVANCE_ONBOARDING_STEP',
+      stepId: 'step_inspect_rack',
+    });
+    progressed = {
+      ...progressed,
+      activeWorldEvent: {
+        ...progressed.activeWorldEvent,
+        id: 'evt_black_friday_hype',
+        illustrationKey: 'black_friday_hype',
+        electricityMultiplier: 1.65,
+        hardwarePriceMultiplier: 0.95,
+        trafficMultiplier: 1.25,
+      },
+    };
+    const roundTrip = deserializeGameState(serializeGameState(progressed));
+    expect(roundTrip.onboarding.completedStepIds).toContain('step_inspect_rack');
+    expect(roundTrip.onboarding.currentStepId).toBe('step_order_install');
+    expect(roundTrip.activeWorldEvent.trafficMultiplier).toBe(1.25);
   });
 });

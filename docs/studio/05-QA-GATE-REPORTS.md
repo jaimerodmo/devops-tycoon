@@ -89,7 +89,34 @@
 ---
 
 ## GATE 2 — Experiencia de Juego, Narrativa Satírica y UX de Referencia
-- **Estado:** `PENDING` *(Requisitos: `typecheck/test/build`, migración v7 → v8, validación móvil `375x812` y `390x844` sin solapamientos ni `:hover`, 16 grabados B&N + 4 retratos monocromos, tests UI de flujos críticos).*
+
+- **Fecha:** 2026-12-22
+- **Rama:** `feat/phase2-narrative-onboarding-ux` (desde `main` @ `11ad872`)
+- **Agentes Participantes:** `03-gameplay-level` (onboarding 90s y bloqueo foco debug), `04-narrative-world` (16 eventos satíricos, 16 columnas únicas, hemeroteca interactiva), `05-ux-ui-designer` (HUD 2 filas `<= 100px`, Operaciones 3 pestañas, Contratos, Gráficas SVG, Progreso de Era, frontales diegéticos, cola unificada de toasts, iconos PWA PNG), `06-engine-architect` (estado `onboarding` serializable `v8` y `trafficMultiplier` persistido), `07-art-director-pixi` (16 grabados B&N `FIG. 1–16` + 5 retratos monocromos `ClientPortraitSvg`), `09-qa-playtest-lead` (suite `Phase2Ui.test.tsx`, auditoría móvil CSS/PWA, certificación Gate 2), `01-game-director` (ratificación Gate 2)
+
+### 1. Matriz de Validación Técnica (Gate 2)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript** | `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`) | **PASS** | `0` errores |
+| **Lint (`oxlint`)** | `npm run lint` (`oxlint`) | **PASS** | `0` errores (`12` warnings en `77` archivos; `0` nuevos `set-state-in-effect`) |
+| **Vitest Suite** | `npm test` (`vitest run`) | **PASS** | `23` archivos / `175/175` tests en verde (`8.77s`), incluyendo soak-test `5×3.000 ticks` |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado limpiamente en `1.26s` (`862` módulos) |
+| **Pureza del Motor** | Auditoría estática `src/engine/` & `src/data/` | **PASS** | `0` imports de React/PixiJS/DOM/WebAudio |
+| **Retrocompatibilidad (`v7 → v8`)** | `src/engine/serialization.test.ts` (`10/10`) | **PASS** | Partidas veteranas (`tick > 20`) autocompletan `onboarding`; nuevas (`tick <= 20`) inician paso `1/5`; `trafficMultiplier` de Black Friday (`1.25x`) round-trip sin pérdida |
+| **Prensa & Arte Monocromo B&N** | `src/ui/WorldNewsModal.test.tsx` (`5/5`) | **PASS** | `16/16` grabados `NewsEngravingSvg` + `5/5` retratos `ClientPortraitSvg` 100% en paleta monocroma `#111827/#f4f1ea`; `16/16` columnas editoriales únicas; badge solo-hardware (`🛒-15%`); Hemeroteca interactiva y tarjeta `📈 Tráfico Web` |
+| **UX Móvil, Frontales & PWA** | `src/ui/Phase2Ui.test.tsx` (`7/7`) + `PowerPanelSheet.test.tsx` (`8/8`) | **PASS** | HUD 2 filas sin `.hud-pill-btn::after` ni `.hud-tariff-*`, `0` selectores `:hover`, `touch-action: pan-y` + `overscroll-behavior: contain`, cola de toasts de ranura única (`z-index: 35`), Eco Rack, batería SAI real, chip multi-incidente `⚠ N fallos`, ahorro Eco con OC, bloqueo foco debug en `App.tsx`, eliminación de `src/App.css`/`src/ui/tariffMeta.ts` e iconos PNG válidos (`180/192/512`) |
+
+### 2. Hallazgos Cerrados en Fase 2
+- **Cerrados (`P0`/`P1` Fase 2):** Eliminado solapamiento de hitboxes `::after` y desborde 4-filas en HUD superior móvil (`375x812`/`390x844`) mediante barra de 2 filas (`<= 100px`) con objetivos táctiles reales `>= 44x44px` y controles de velocidad compactos/adaptativos; eliminados `src/ui/tariffMeta.ts`, `src/App.css` y ~150 líneas de CSS muerto; implementado Onboarding 90s serializable (`v8`), Operaciones 3 pestañas (`Tráfico | Contratos | Gráficas` SVG puro), `EraProgressSheet`, tienda/I+D Era 2 con límites dinámicos `ROOM_TIERS_BY_TIER`, Hemeroteca interactiva de 10 ediciones y 16 eventos satíricos, bloqueo de foco canvas durante `DebugTerminalModal` y escala canónica `z-index` (`1 → 10 → 25 → 35 → 50 → 100`).
+- **Bloqueantes `P0` abiertos para Gate 2:** **`0`**.
+
+### 3. Veredicto Gate 2
+- **Estado:** **`APPROVED`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase2-narrative-onboarding-ux` en `main`, iniciar **Fase 3** (`feat/phase3-art-lighting-audio`) con `07-art-director-pixi` + `08-audio-juice` + `03-gameplay-level` → `09-qa-playtest-lead`.
+
+---
 
 ## GATE 3 — Dirección de Arte AAA, Iluminación, Mapa Térmico y Motor de Audio Procedural
 - **Estado:** `PENDING` *(Requisitos: `typecheck/test/build`, refactor dirty-flags en PixiJS, pruebas memoria/`StrictMode`/`resolution <= 2`/pool `<= 40`, mapa térmico/eléctrico, evolución Era 1–4, tests `AudioEngine` seguro y juice).*

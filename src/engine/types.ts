@@ -11,6 +11,7 @@ import type {
   IncidentFixType,
   IncidentId,
   IncidentRootCause,
+  OnboardingStepId,
   OverclockTier,
   RackCabinetId,
   RoomTier,
@@ -542,10 +543,20 @@ export interface WorldEventHistoryEntry {
 }
 
 /**
- * Current schema version for serialized GameState snapshots.
- * v7 (Phase 1): adds contracts, roomTier, eraProgress, telemetryHistory, and continuous Era progression.
+ * Interactive 90-second FTUE walkthrough state (serializable, v8+).
  */
-export const CURRENT_SAVE_VERSION = 7;
+export interface OnboardingState {
+  readonly completed: boolean;
+  readonly skipped: boolean;
+  readonly currentStepId: OnboardingStepId | null;
+  readonly completedStepIds: readonly OnboardingStepId[];
+}
+
+/**
+ * Current schema version for serialized GameState snapshots.
+ * v8 (Phase 2): adds serializable interactive FTUE onboarding state and 16-event newspaper traffic multiplier persistence.
+ */
+export const CURRENT_SAVE_VERSION = 8;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.
@@ -586,6 +597,7 @@ export interface GameState {
   readonly hasColdAisleContainment: boolean;
   readonly activeWorldEvent: ActiveWorldEvent;
   readonly worldEventHistory: readonly WorldEventHistoryEntry[];
+  readonly onboarding: OnboardingState;
   readonly logs: readonly LogEntry[];
   readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly lastActionResult: ActionResult | null;
@@ -700,6 +712,12 @@ export type GameAction =
   | { readonly type: 'DECLINE_CONTRACT'; readonly offerId: string }
   | { readonly type: 'TERMINATE_CONTRACT'; readonly contractId: string }
   | { readonly type: 'ADVANCE_ERA' }
+  | {
+      readonly type: 'ADVANCE_ONBOARDING_STEP';
+      readonly stepId?: OnboardingStepId;
+    }
+  | { readonly type: 'SKIP_ONBOARDING' }
+  | { readonly type: 'COMPLETE_ONBOARDING' }
   | { readonly type: 'SET_SPEED'; readonly speed: SimulationSpeed }
   | { readonly type: 'PAUSE' }
   | { readonly type: 'RESUME' };

@@ -222,4 +222,104 @@ describe('World News HUD Pill, Newspaper Modal, B&W Engraving SVG & Shop Modifie
     expect(htmlSurcharge).toContain(`hud-price-strike">$${base1u}</s>`);
     expect(htmlSurcharge).toContain(`$${inflated1u}`);
   });
+
+  it('validates all 16 bespoke correspondent columns, 5 pure monochrome ClientPortraitSvg portraits, hardware-only HUD badge, and Black Friday traffic surge card', async () => {
+    const { ClientPortraitSvg } = await import('./ClientPortraitSvg.tsx');
+    const { getNewspaperSecondColumnCopy, getNewsHudBadge } = await import(
+      './worldNewsHelpers.ts'
+    );
+
+    // 1. All 16 World Events have strictly unique second editorial columns
+    expect(WORLD_EVENTS.length).toBeGreaterThanOrEqual(16);
+    const secondCols = new Set(
+      WORLD_EVENTS.map((evt) =>
+        getNewspaperSecondColumnCopy({
+          id: evt.id,
+          electricityMultiplier: evt.electricityMultiplier,
+          hardwarePriceMultiplier: evt.hardwarePriceMultiplier,
+        }),
+      ),
+    );
+    expect(secondCols.size).toBe(WORLD_EVENTS.length);
+
+    // 2. All 5 ClientPortraitSvg archetypes strictly honor the pure monochrome woodcut palette
+    const archetypes = [
+      'starter_smb',
+      'startup',
+      'ecommerce',
+      'fintech',
+      'enterprise_stream',
+    ] as const;
+    const allowedMonoPalette = new Set([
+      '#111827',
+      '#1f2937',
+      '#f4f1ea',
+      '#ebe6d9',
+      '#e6e0d2',
+      '#e2dccb',
+      '#efebe0',
+      '#d6d0c2',
+    ]);
+    const portraits = new Set<string>();
+    for (const arch of archetypes) {
+      const svgHtml = renderToStaticMarkup(
+        <ClientPortraitSvg archetype={arch} />,
+      );
+      expect(svgHtml).toContain(`data-client-portrait="${arch}"`);
+      portraits.add(
+        svgHtml.replace(/id="[^"]+"/g, '').replace(/url\(#[^)]+\)/g, ''),
+      );
+      const hexColors = svgHtml.match(/#[0-9a-fA-F]{6}/g) ?? [];
+      for (const hex of hexColors) {
+        expect(allowedMonoPalette.has(hex.toLowerCase())).toBe(true);
+      }
+    }
+    expect(portraits.size).toBe(archetypes.length);
+
+    // 3. Hardware-only event (evt_microwave_recycle) surfaces 🛒 -15% on the Top HUD pill instead of 0%
+    const hwOnlyState = makeNewsState('evt_microwave_recycle');
+    const badge = getNewsHudBadge(hwOnlyState.activeWorldEvent);
+    expect(badge.icon).toBe('🛒');
+    expect(badge.text).toBe('-15%');
+    expect(badge.tone).toBe('good');
+
+    const hwOnlyHudHtml = renderToStaticMarkup(
+      <HudOverlay
+        gameState={hwOnlyState}
+        selectedHardwareId={null}
+        selectedRackId={null}
+        authUser={null}
+        syncStatus="local"
+        lastCloudSaveAt={null}
+        onSelectHardware={vi.fn()}
+        onSelectRack={vi.fn()}
+        onDispatch={vi.fn()}
+        onReset={vi.fn()}
+        onSignOut={vi.fn()}
+        onManualSave={vi.fn()}
+      />,
+    );
+    expect(hwOnlyHudHtml).toContain('hud-pill-news-good');
+    expect(hwOnlyHudHtml).toContain('🛒-15%');
+
+    // 4. Black Friday edition renders 3rd impact card (📈 Tráfico Web +25%) and interactive Hemeroteca buttons
+    const bfDef = WORLD_EVENTS_BY_ID.evt_black_friday_hype;
+    const bfBase = makeNewsState('evt_black_friday_hype', {
+      withHistory: true,
+    });
+    const bfState: GameState = {
+      ...bfBase,
+      activeWorldEvent: {
+        ...bfBase.activeWorldEvent,
+        trafficMultiplier: bfDef.trafficMultiplier,
+      },
+    };
+    const bfModalHtml = renderToStaticMarkup(
+      <WorldNewsModal gameState={bfState} onClose={vi.fn()} />,
+    );
+    expect(bfModalHtml).toContain('📈 Tráfico Web');
+    expect(bfModalHtml).toContain('x1.25 (+25%)');
+    expect(bfModalHtml).toContain('class="news-archive-item');
+    expect(bfModalHtml).toContain('Toca una edición para releerla');
+  });
 });

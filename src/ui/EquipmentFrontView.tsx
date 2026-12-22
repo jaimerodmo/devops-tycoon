@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  ALL_HARDWARE,
   ECONOMY_CONFIG,
-  ERA1_HARDWARE,
   HARDWARE_BY_ID,
   MAINTENANCE_CONFIG,
   THERMAL_CONFIG,
@@ -15,10 +15,12 @@ import type {
 } from '../engine/index.ts';
 import { isServerHostDown } from './DebugTerminalModal.tsx';
 import {
+  countServerDiagnosticIncidents,
   estimateUnitDisplayWatts,
   findServerDiagnosticIncident,
   getComputeServerTelemetry,
 } from './RackFrontView.tsx';
+import { formatMarketMultiplier } from './worldNewsHelpers.ts';
 import './equipmentFrontView.css';
 
 interface EquipmentFrontViewProps {
@@ -458,13 +460,17 @@ export function EquipmentFrontView({
         : 0;
       const canControlCooling =
         unit.status !== 'AWAITING_INSTALL' && unit.status !== 'INSTALLING';
-      const unlockedUpgrades = ERA1_HARDWARE.filter(
+      const unlockedUpgrades = ALL_HARDWARE.filter(
         (item) =>
           item.category === 'cooling' &&
           item.coolingCapacityUnits > spec.coolingCapacityUnits &&
           (item.requiredTechId === null ||
             gameState.research.completedTechIds.includes(item.requiredTechId)),
       );
+      const hwMarket = formatMarketMultiplier(
+        gameState.activeWorldEvent.hardwarePriceMultiplier,
+      );
+      const hasPriceShift = hwMarket.signedPercent !== 0;
       const tierChassisClass =
         unit.hardwareId === 'hw_cooling_chiller'
           ? 'efv-chassis-ac-chiller'
@@ -670,6 +676,7 @@ export function EquipmentFrontView({
                   target.purchaseCost,
                   gameState.activeWorldEvent,
                 );
+                const baseUpgradeCost = Math.max(0, target.purchaseCost - refund);
                 const upgradeCost = Math.max(0, effectiveTargetCost - refund);
                 const canAfford = gameState.money >= upgradeCost;
                 const shortName =
@@ -693,7 +700,12 @@ export function EquipmentFrontView({
                       ⬆ Mejorar a {shortName}
                     </span>
                     <span className="efv-ac-upgrade-sub">
-                      ❄ -{target.coolingCapacityUnits.toFixed(0)}u · ${upgradeCost}
+                      ❄ -{target.coolingCapacityUnits.toFixed(0)}u ·{' '}
+                      {hasPriceShift ? (
+                        <s className="efv-price-strike">${baseUpgradeCost}</s>
+                      ) : null}{' '}
+                      ${upgradeCost}
+                      {hasPriceShift ? ` 📰${hwMarket.percentText}` : ''}
                     </span>
                   </button>
                 );
@@ -704,7 +716,7 @@ export function EquipmentFrontView({
       );
     }
 
-    // 3. SAI de Suelo Centralizado (Industrial Floor UPS)
+    // 3. SAI de Suelo Centralizado (Real battery telemetry from room.upsBatteryPercent)
     if (unit.category === 'power') {
       const backupWatts =
         spec.specs.kind === 'power' ? spec.specs.backupCapacityWatts : 4000;
@@ -714,7 +726,9 @@ export function EquipmentFrontView({
         spec.specs.kind === 'power'
           ? Math.round((1 - spec.specs.psuFailureMultiplier) * 100)
           : 80;
-      const chargePct = !isRunning ? 0 : hasRelevantIncident ? 35 : 100;
+      const chargePct = !isRunning
+        ? 0
+        : Math.max(0, Math.min(100, Math.round(gameState.room.upsBatteryPercent)));
       const filledSegments = Math.round((chargePct / 100) * 5);
 
       return (
@@ -774,7 +788,7 @@ export function EquipmentFrontView({
                       key={seg}
                       className={`efv-ups-seg ${
                         seg < filledSegments
-                          ? hasRelevantIncident
+                          ? hasRelevantIncident || chargePct < 35
                             ? 'efv-ups-seg-warn'
                             : 'efv-ups-seg-on'
                           : ''
@@ -799,6 +813,7 @@ export function EquipmentFrontView({
     }
 
     // 4. Servidor Torre (Standalone Floor Compute)
+    const diagnosticCount = countServerDiagnosticIncidents(gameState, unit);
     const telemetry = getComputeServerTelemetry(
       unit,
       gameState,
@@ -857,6 +872,14 @@ export function EquipmentFrontView({
               <span className="efv-chip efv-chip-boost">
                 +{Math.round(MAINTENANCE_CONFIG.computeEfficiencyBonusRatio * 100)}
                 % · {unit.maintenanceBoostRemainingTicks}t
+              </span>
+            ) : null}
+            {diagnosticCount >= 2 ? (
+              <span
+                className="efv-chip efv-chip-multi-fault"
+                aria-label={`${diagnosticCount} fallos activos en ${unit.hostname}`}
+              >
+                ⚠ {diagnosticCount} fallos
               </span>
             ) : null}
             {statusTag && telemetry.isPoweredOn ? (

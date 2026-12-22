@@ -6,6 +6,7 @@ import {
 import {
   getGridTierDefinition,
   getNextGridTierDefinition,
+  getOverclockProfile,
 } from '../engine/index.ts';
 import type { GameAction, GameState } from '../engine/index.ts';
 import {
@@ -18,6 +19,7 @@ interface PowerPanelSheetProps {
   readonly gameState: GameState;
   readonly onClose: () => void;
   readonly onOpenShop: () => void;
+  readonly onOpenTech?: () => void;
   readonly onOpenNews?: () => void;
   readonly onDispatch: (action: GameAction) => void;
 }
@@ -31,6 +33,7 @@ export function PowerPanelSheet({
   gameState,
   onClose,
   onOpenShop,
+  onOpenTech,
   onOpenNews,
   onDispatch,
 }: PowerPanelSheetProps) {
@@ -81,7 +84,9 @@ export function PowerPanelSheet({
     room.powerLoadRatio >= POWER_CONFIG.warningLoadRatio;
 
   // Estimate Eco Mode W, $/t savings and RPS cut from active compute servers
-  let baselineComputeWatts = 0;
+  // including active Overclock multipliers (Eco suppresses OC to 1.0x) and excluding OFFLINE_FAULT / POWER_OUTAGE
+  let estimatedItSavedWatts = 0;
+  let estimatedRpsCut = 0;
   let baselineComputeRps = 0;
   for (const unit of gameState.hardware) {
     if (unit.category !== 'compute') continue;
@@ -91,35 +96,44 @@ export function PowerPanelSheet({
       unit.status === 'INSTALLING' ||
       unit.status === 'OFFLINE_MANUAL' ||
       unit.status === 'OFFLINE_BROKEN' ||
+      unit.status === 'OFFLINE_FAULT' ||
+      unit.status === 'POWER_OUTAGE' ||
       unit.status === 'REBOOTING' ||
       unit.status === 'THERMAL_SHUTDOWN'
     ) {
       continue;
     }
     const spec = HARDWARE_BY_ID[unit.hardwareId];
+    const ocProfile = getOverclockProfile(unit.overclockTier);
     const clampedLoad = Math.max(0, Math.min(1, unit.cpuLoadRatio));
-    const unitNormalWatts =
-      spec.idlePowerDrawWatts +
-      (spec.powerDrawWatts - spec.idlePowerDrawWatts) * clampedLoad;
-    baselineComputeWatts += unitNormalWatts;
+    const maxWattsWithOc = spec.powerDrawWatts * ocProfile.powerMultiplier;
+    const idleWattsWithOc = maxWattsWithOc * POWER_CONFIG.serverIdlePowerRatio;
+    const activeNormalWatts =
+      idleWattsWithOc + (maxWattsWithOc - idleWattsWithOc) * clampedLoad;
+
+    const ecoMaxWatts = spec.powerDrawWatts * POWER_CONFIG.ecoModePowerMultiplier;
+    const ecoIdleWatts = ecoMaxWatts * POWER_CONFIG.serverIdlePowerRatio;
+    const activeEcoWatts =
+      ecoIdleWatts + (ecoMaxWatts - ecoIdleWatts) * clampedLoad;
+
+    estimatedItSavedWatts += Math.max(0, activeNormalWatts - activeEcoWatts);
     if (spec.specs.kind === 'compute') {
-      baselineComputeRps += spec.specs.nominalRps;
+      const normalRps = spec.specs.nominalRps * ocProfile.rpsMultiplier;
+      const ecoRps = spec.specs.nominalRps * POWER_CONFIG.ecoModeRpsMultiplier;
+      baselineComputeRps += normalRps;
+      estimatedRpsCut += Math.max(0, normalRps - ecoRps);
     }
   }
 
-  const ecoPowerReductionRatio = Math.max(
-    0,
-    1 - POWER_CONFIG.ecoModePowerMultiplier,
-  );
-  const ecoRpsCutRatio = Math.max(0, 1 - POWER_CONFIG.ecoModeRpsMultiplier);
-  const estimatedSavedWatts =
-    baselineComputeWatts * ecoPowerReductionRatio * room.pue;
+  const estimatedSavedWatts = estimatedItSavedWatts * room.pue;
   const estimatedSavedCostPerTick =
     (estimatedSavedWatts / 1000) *
     POWER_CONFIG.electricityCostPerKwTick *
     activeWorldEvent.electricityMultiplier;
-  const estimatedRpsCut = baselineComputeRps * ecoRpsCutRatio;
-  const ecoRpsCutPct = Math.round(ecoRpsCutRatio * 100);
+  const ecoRpsCutPct =
+    baselineComputeRps > 0
+      ? Math.round((estimatedRpsCut / baselineComputeRps) * 100)
+      : Math.round((1 - POWER_CONFIG.ecoModeRpsMultiplier) * 100);
 
   // UPS battery status
   const hasUps = room.upsBatteryCapacityWh > 0;
@@ -484,19 +498,33 @@ export function PowerPanelSheet({
           </div>
 
           {nextGridTier ? (
-            <button
-              type="button"
-              className="hud-btn hud-btn-active hud-grid-contract-btn"
-              disabled={!canAffordNextTier || nextTierTechLocked}
-              onClick={() =>
-                onDispatch({
-                  type: 'UPGRADE_GRID_TIER',
-                  tierId: nextGridTier.id,
-                })
-              }
-            >
-              Contratar (${nextGridTier.upgradeCost})
-            </button>
+            <div className="hud-grid-cta-row">
+              {nextTierTechLocked && onOpenTech ? (
+                <button
+                  type="button"
+                  className="hud-btn hud-btn-tech-link"
+                  onClick={() => {
+                    onClose();
+                    onOpenTech();
+                  }}
+                >
+                  🔬 Ir a I+D
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="hud-btn hud-btn-active hud-grid-contract-btn"
+                disabled={!canAffordNextTier || nextTierTechLocked}
+                onClick={() =>
+                  onDispatch({
+                    type: 'UPGRADE_GRID_TIER',
+                    tierId: nextGridTier.id,
+                  })
+                }
+              >
+                Contratar (${nextGridTier.upgradeCost})
+              </button>
+            </div>
           ) : null}
         </div>
       </div>

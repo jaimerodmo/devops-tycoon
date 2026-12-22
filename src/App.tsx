@@ -213,6 +213,11 @@ export function App({
   const [nodeInspectNonce, setNodeInspectNonce] = useState(0);
   const [powerPanelNonce, setPowerPanelNonce] = useState(0);
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
+  const focusTargetRef = useRef<CameraFocusTarget | null>(null);
+
+  useEffect(() => {
+    focusTargetRef.current = focusTarget;
+  }, [focusTarget]);
 
   const applyHydratedState = useCallback((next: GameState) => {
     latestStateRef.current = next;
@@ -486,6 +491,9 @@ export function App({
   }, []);
 
   const handleCanvasSelectRack = useCallback((rackId: string | null) => {
+    if (focusTargetRef.current?.kind === 'desk') {
+      return;
+    }
     setSelectedRackId(rackId);
     if (rackId !== null) {
       setNodeInspectNonce((prev) => prev + 1);
@@ -496,6 +504,9 @@ export function App({
   }, []);
 
   const handleCanvasSelectHardware = useCallback((hardwareId: string | null) => {
+    if (focusTargetRef.current?.kind === 'desk') {
+      return;
+    }
     setSelectedHardwareId(hardwareId);
     if (hardwareId !== null) {
       setSelectedRackId(null);
@@ -507,6 +518,9 @@ export function App({
   }, []);
 
   const handleOpenPowerPanel = useCallback(() => {
+    if (focusTargetRef.current?.kind === 'desk') {
+      return;
+    }
     setFocusTarget(null);
     setPowerPanelNonce((prev) => prev + 1);
   }, []);
@@ -716,6 +730,8 @@ export function App({
         authUser={authUser}
         syncStatus={syncStatus}
         lastCloudSaveAt={lastCloudSaveAt}
+        externalNotice={passwordRecoveryNotice}
+        onDismissExternalNotice={() => setPasswordRecoveryNotice(null)}
         onSelectHardware={handleHudSelectHardware}
         onSelectRack={setSelectedRackId}
         onFocusChange={setFocusTarget}
@@ -724,23 +740,6 @@ export function App({
         onSignOut={handleSignOut}
         onManualSave={handleManualSave}
       />
-      {passwordRecoveryNotice ? (
-        <div
-          className="auth-recovery-toast"
-          role="status"
-          aria-live="polite"
-        >
-          <span>{passwordRecoveryNotice}</span>
-          <button
-            type="button"
-            className="hud-btn hud-btn-ghost auth-recovery-toast-close"
-            onClick={() => setPasswordRecoveryNotice(null)}
-            aria-label="Cerrar aviso"
-          >
-            OK
-          </button>
-        </div>
-      ) : null}
     </main>
   );
 }
