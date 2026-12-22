@@ -258,5 +258,34 @@
 - **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
 - **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase2-neo-industrial-visual-ux` en `main`, iniciar **Fase 3 — Automatización, Runbooks, Equipo Técnico & Paisaje Sonoro Lo-Fi Adaptativo**.
 
+---
 
+## CICLO 2 (v2.0) · GATE 3 — Runbooks IF-THEN (`IN-1`), Equipo DevOps (`IN-2`), Postmortems Blameless & Client Trust VIP (`IN-7`) y Audio "Lo-Fi Ops" (`IN-4`) (Fase 3)
 
+- **Fecha:** 2026-12-22
+- **Rama:** `feat/phase3-runbooks-crew-lofi-audio` (desde `main` @ `fc2343c`)
+- **Agentes Participantes:** `02-systems-economy` (catálogos data-driven `runbooks.ts`, `crew.ts`, `postmortems.ts` y balanceo VIP `+8%/nivel` en `02-SYSTEMS-ECONOMY-SPEC.md` §7), `06-engine-architect` (motor puro `v11`: `runbooks.ts`, `crew.ts` con auto-instalación directa, `postmortems.ts`, `contracts.ts` VIP, `simulation.ts`, `actions.ts`, migración explícita `v0..v10 → v11` en `serialization.ts` preservando `clientTrustLevel`), `07-art-director-pixi` (4 sprites pre-alocados `crewSprites` con estilos por rol y `setGridPosition()` en `DevOpsEngineerSprite.ts`/`ServerRoomScene.ts`, 0 asignaciones por frame), `08-audio-juice` (bus musical adaptativo `"Lo-Fi Ops"`, *modal ducking* `×0.42`/`720Hz`, tope `<= 8` voces con reserva para SFX, 3 nuevos SFX procedurales, háptica móvil opcional y especificación en `04-ART-AUDIO-BIBLE.md` §4), `05-ux-ui-designer` (`IconAutomation`, `IconCrew`, `RunbooksPanel`, `CrewPanel`, `PostmortemModal`, insignias VIP `★` en `ContractsPanel`, pestañas Operaciones + Smart Auto-Pause en `HudOverlay`, controles música/háptica en `ProfileSheet`), `09-qa-playtest-lead` (`phase3Automation.test.ts`, `Phase3OpsUi.test.tsx`, Gate 3A/3B en `soak.test.ts`, auditoría `0` `:hover` en 17 CSS y certificación Gate 3), `01-game-director` (ratificación Gate 3).
+
+### 1. Matriz de Validación Técnica (Ciclo 2 · Gate 3)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript (`app` + `node strict`)** | `npm run typecheck` | **PASS** | `0` errores en todo el workspace |
+| **Lint (`oxlint`)** | `npm run lint` | **PASS** | `0` errores en `108` archivos (`490ms`; `12` warnings advisories preexistentes; `0` nuevos warnings) |
+| **Vitest Suite Completa** | `npm test` (`vitest run`) | **PASS** | `33` archivos / **`237/237` tests en verde** (`15.47s`), incl. `phase3Automation.test.ts` (`4/4`), `Phase3OpsUi.test.tsx` (`4/4` DOM interactivo real), `AudioEngine.test.ts` (`8/8`) y `soak.test.ts` (`10/10`) |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `958ms` (`890` módulos, **`0` warnings de chunk**): `index.js` `228.52 kB` (`55.80 kB` gzip), `game-canvas.js` `442.52 kB` (`122.78 kB` gzip), `vendor-pixi.js` `561.75 kB` (`161.21 kB` gzip) |
+| **Automatización & Equipo (`IN-1`, `IN-2`)** | `phase3Automation.test.ts` (`4/4`) + `soak.test.ts` (`Gate 3A`/`3B`) | **PASS** | Los 6 Runbooks IF-THEN (`rb_temp_ac_turbo`, `rb_tariff_eco_shield`, `rb_disk_auto_clean` a `>= 72%`, `rb_oom_auto_restart`, `rb_filter_preventive`, `rb_surge_rate_limit`) validados con bloqueo por tech, prioridad, cooldown y log; ciclo completo de Equipo DevOps (`junior_ops` auto-instala directo a `ONLINE`, `sre_oncall` L1 + cuadro, `thermal_hw_eng` refrigeración/filtros, `cloud_architect` `+50%` I+D). **Gate 3A:** supervivencia AFK `>= 250t` sin bancarrota destructiva. **Gate 3B:** reducción `>= 60%` de acciones manuales repetitivas (10 baseline vs automatizado). |
+| **Postmortems Blameless, VIP & Migración `v10 → v11`** | `phase3Automation.test.ts` + `serialization.test.ts` (`10/10`) + `achievements.test.ts` (`4/4`) + `persistence.test.ts` (`7/7`) | **PASS** | 5 plantillas satíricas con `inc_traffic_spike` alineado al `IncidentId` real, resiliencia permanente acotada (`+4%` / tope `+20%`), lealtad VIP (`+8%/nivel` hasta nivel 3) preservada en round-trip `deserializeContracts()`; migración sin pérdidas `v0..v10 → v11` y determinismo bit-a-bit en `soak.test.ts` Profile 1 |
+| **Audio "Lo-Fi Ops", Ducking & Háptica (`IN-4`)** | `AudioEngine.test.ts` (`8/8`) | **PASS** | Secuenciador adaptativo `"Lo-Fi Ops"` con reserva estricta de 2 voces bajo `MAX_CONCURRENT_VOICES <= 8`; *modal ducking* (`×0.42`, filtro LP `720Hz`); detención limpia en pausa/ocultamiento/apagón/dispose; 3 nuevos SFX (`runbook_trigger`, `crew_hire`, `postmortem_complete`); háptica móvil opcional y persistencia en `devops_tycoon_audio_v1` |
+| **UX Móvil, Cero `:hover` & DOM Real** | `GoldMaster.test.tsx` (`4/4`) + `Phase3OpsUi.test.tsx` (`4/4`) | **PASS** | **`0` selectores `:hover`** en los **17 archivos CSS** de `src/` (incl. `runbooksPanel.css`, `crewPanel.css`, `postmortemModal.css`); objetivos `>= 44×44px`, Smart Auto-Pause integrado en `PostmortemModal` y controles de música/háptica en `ProfileSheet` |
+
+### 2. Causas Raíz Corregidas Durante Certificación (Fase 3)
+- **Alineación de `IncidentId` y tipos:** Unificado `'inc_traffic_spike'` en `PostmortemTriggerKind`/`postmortems.ts`/`actions.ts`/`crew.ts`, eliminado el literal muerto `'inc_ac_filter_clogged'` (`thermal_hw_eng` atiende `'inc_overheating'`), añadido `nextEntitySeq` en retorno de `stepCrewMembers()`, acotado `specs.kind === 'network'` en `rb_surge_rate_limit` y reemplazado `standTile`/`faceTile` inexistentes en `ServerRoomScene.ts` por `findAdjacentWalkableTile()`.
+- **Umbral Proactivo de Disco:** Ajustado `RUNBOOKS_CONFIG.diskCleanThresholdRatio` a `0.72` para que `rb_disk_auto_clean` actúe antes del auto-logrotate `0.80` de `traffic.ts`, además de limpiar incidentes `inc_disk_full_logs`/`DISK_FULL` activos.
+- **Preservación de `clientTrustLevel`:** Añadida hidratación opcional validada en `deserializeContracts()` para ofertas y contratos activos, garantizando round-trip exacto `v11`.
+- **Bloqueantes `P0`/`P1` abiertos para Gate 3:** **`0`**.
+
+### 3. Veredicto Gate 3 (Ciclo 2)
+- **Estado:** **`APPROVED`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase3-runbooks-crew-lofi-audio` en `main`, iniciar **Fase 4 — Endgame Eras 3–4, Offline Shift Handover, OKRs & Gold Master v2.0**.

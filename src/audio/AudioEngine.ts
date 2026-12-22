@@ -17,6 +17,7 @@ export interface AudioEngineDependencies {
   readonly createAudioContext?: () => AudioContext | null;
   readonly storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
   readonly now?: () => number;
+  readonly vibrate?: (pattern: number | number[]) => boolean;
 }
 
 function clampUnit(value: number, fallback: number): number {
@@ -75,6 +76,20 @@ function readStoredSettings(
           : DEFAULT_AUDIO_SETTINGS.ambienceVolume,
         DEFAULT_AUDIO_SETTINGS.ambienceVolume,
       ),
+      musicVolume: clampUnit(
+        typeof parsed.musicVolume === 'number'
+          ? parsed.musicVolume
+          : DEFAULT_AUDIO_SETTINGS.musicVolume,
+        DEFAULT_AUDIO_SETTINGS.musicVolume,
+      ),
+      musicEnabled:
+        typeof parsed.musicEnabled === 'boolean'
+          ? parsed.musicEnabled
+          : DEFAULT_AUDIO_SETTINGS.musicEnabled,
+      hapticsEnabled:
+        typeof parsed.hapticsEnabled === 'boolean'
+          ? parsed.hapticsEnabled
+          : DEFAULT_AUDIO_SETTINGS.hapticsEnabled,
     };
   } catch {
     return { ...DEFAULT_AUDIO_SETTINGS };
@@ -89,18 +104,21 @@ function readStoredSettings(
  * - Gracefully degrades to silent no-op in headless Node/Vitest or unsupported browsers.
  * - Suspends automatically when tab goes hidden (`setPageVisible(false)`).
  * - Strict cap of <= 8 concurrent SFX voices (`MAX_CONCURRENT_VOICES`) + per-SFX cooldowns.
- * - Routes `[Ambience Bus] + [SFX Bus] -> DynamicsCompressorNode -> MasterGain -> destination`.
+ * - Routes `[Ambience Bus] + [Music Bus] + [SFX Bus] -> DynamicsCompressorNode -> MasterGain -> destination`.
  */
 export class AudioEngine {
   private readonly createCtxFn: () => AudioContext | null;
   private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null;
   private readonly nowFn: () => number;
+  private readonly vibrateFn: ((pattern: number | number[]) => boolean) | null;
 
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private sfxBus: GainNode | null = null;
   private ambienceBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
 
   // Continuous ambience synthesis nodes
   private humOscA: OscillatorNode | null = null;
@@ -122,6 +140,9 @@ export class AudioEngine {
 
   private noiseBuffer: AudioBuffer | null = null;
   private relayTimerId: number | null = null;
+  private musicTimerId: number | null = null;
+  private musicStepIndex = 0;
+  private modalDucked = false;
 
   private settings: AudioSettings;
   private lastTelemetry: AudioAmbienceTelemetry | null = null;
@@ -148,6 +169,12 @@ export class AudioEngine {
     this.storage =
       deps.storage !== undefined ? deps.storage : getDefaultStorage();
     this.nowFn = deps.now ?? (() => Date.now());
+    this.vibrateFn =
+      deps.vibrate !== undefined
+        ? deps.vibrate
+        : typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function'
+          ? (pattern) => navigator.vibrate(pattern)
+          : null;
     this.settings = readStoredSettings(this.storage);
   }
 
@@ -157,6 +184,14 @@ export class AudioEngine {
 
   public getActiveVoiceCount(): number {
     return this.activeVoices;
+  }
+
+  public isModalDucked(): boolean {
+    return this.modalDucked;
+  }
+
+  public isLoFiLoopRunning(): boolean {
+    return this.musicTimerId !== null;
   }
 
   public getSettings(): AudioSettings {
@@ -170,6 +205,27 @@ export class AudioEngine {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  public setModalDucking(ducked: boolean): void {
+    this.modalDucked = Boolean(ducked);
+    this.applyBusVolumes();
+  }
+
+  public triggerHaptic(pattern: number | number[]): boolean {
+    if (
+      this.disposed ||
+      this.settings.muted ||
+      !this.settings.hapticsEnabled ||
+      !this.vibrateFn
+    ) {
+      return false;
+    }
+    try {
+      return Boolean(this.vibrateFn(pattern));
+    } catch {
+      return false;
+    }
   }
 
   public updateSettings(patch: Partial<AudioSettings>): AudioSettings {
@@ -187,6 +243,18 @@ export class AudioEngine {
         patch.ambienceVolume !== undefined
           ? clampUnit(patch.ambienceVolume, this.settings.ambienceVolume)
           : this.settings.ambienceVolume,
+      musicVolume:
+        patch.musicVolume !== undefined
+          ? clampUnit(patch.musicVolume, this.settings.musicVolume)
+          : this.settings.musicVolume,
+      musicEnabled:
+        patch.musicEnabled !== undefined
+          ? Boolean(patch.musicEnabled)
+          : this.settings.musicEnabled,
+      hapticsEnabled:
+        patch.hapticsEnabled !== undefined
+          ? Boolean(patch.hapticsEnabled)
+          : this.settings.hapticsEnabled,
     };
     this.settings = next;
     this.persistSettings(next);
@@ -194,9 +262,16 @@ export class AudioEngine {
 
     if (this.ctx) {
       if (next.muted || !this.pageVisible) {
+        this.stopEmergencyRelayLoop();
+        this.stopLoFiLoop();
         void this.safeSuspend();
       } else {
         void this.safeResume();
+        if (!next.musicEnabled) {
+          this.stopLoFiLoop();
+        } else if (this.lastTelemetry) {
+          this.applyAmbience(this.lastTelemetry);
+        }
       }
     }
 
@@ -239,6 +314,7 @@ export class AudioEngine {
     if (!this.ctx || this.disposed) return;
     if (!visible) {
       this.stopEmergencyRelayLoop();
+      this.stopLoFiLoop();
       void this.safeSuspend();
     } else {
       if (!this.settings.muted) {
@@ -294,12 +370,15 @@ export class AudioEngine {
         break;
       case 'power_toggle_on':
         this.synthPowerToggle(ctx, sfxBus, t0, true);
+        this.triggerHaptic(18);
         break;
       case 'power_toggle_off':
         this.synthPowerToggle(ctx, sfxBus, t0, false);
+        this.triggerHaptic(14);
         break;
       case 'overclock_step':
         this.synthOverclockStep(ctx, sfxBus, t0, options?.overclockTier ?? 1);
+        this.triggerHaptic(16);
         break;
       case 'ssh_key':
         this.synthSshKey(ctx, sfxBus, t0);
@@ -312,9 +391,11 @@ export class AudioEngine {
         break;
       case 'breaker_trip':
         this.synthBreakerTrip(ctx, sfxBus, t0);
+        this.triggerHaptic([45, 30, 60]);
         break;
       case 'breaker_reset':
         this.synthBreakerReset(ctx, sfxBus, t0);
+        this.triggerHaptic(32);
         break;
       case 'alarm_incident':
         this.synthDualTone(ctx, sfxBus, t0, 880, 660, 0.09, 0.22, 'sine', 0.14);
@@ -330,6 +411,18 @@ export class AudioEngine {
         break;
       case 'milestone_chime':
         this.synthMilestoneChime(ctx, sfxBus, t0);
+        this.triggerHaptic([20, 40, 28]);
+        break;
+      case 'runbook_trigger':
+        this.synthRunbookTrigger(ctx, sfxBus, t0);
+        break;
+      case 'crew_hire':
+        this.synthCrewHire(ctx, sfxBus, t0);
+        this.triggerHaptic([16, 25, 22]);
+        break;
+      case 'postmortem_complete':
+        this.synthPostmortemComplete(ctx, sfxBus, t0);
+        this.triggerHaptic(22);
         break;
     }
     return true;
@@ -339,6 +432,7 @@ export class AudioEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.stopEmergencyRelayLoop();
+    this.stopLoFiLoop();
     const stopSafe = (node: { stop?: () => void; disconnect?: () => void } | null) => {
       if (!node) return;
       try {
@@ -369,6 +463,8 @@ export class AudioEngine {
     this.compressor = null;
     this.sfxBus = null;
     this.ambienceBus = null;
+    this.musicBus = null;
+    this.musicFilter = null;
     this.activeVoices = 0;
   }
 
@@ -383,9 +479,16 @@ export class AudioEngine {
 
     this.sfxBus = ctx.createGain();
     this.ambienceBus = ctx.createGain();
+    this.musicBus = ctx.createGain();
+    this.musicFilter = ctx.createBiquadFilter();
+    this.musicFilter.type = 'lowpass';
+    this.musicFilter.frequency.value = 2400;
+    this.musicFilter.Q.value = 0.6;
 
     this.sfxBus.connect(this.compressor);
     this.ambienceBus.connect(this.compressor);
+    this.musicBus.connect(this.musicFilter);
+    this.musicFilter.connect(this.compressor);
     this.compressor.connect(this.masterGain);
     this.masterGain.connect(ctx.destination);
 
@@ -511,6 +614,18 @@ export class AudioEngine {
     this.masterGain.gain.setTargetAtTime(masterTarget, t, 0.04);
     this.sfxBus.gain.setTargetAtTime(this.settings.sfxVolume, t, 0.04);
     this.ambienceBus.gain.setTargetAtTime(this.settings.ambienceVolume, t, 0.08);
+    if (this.musicBus) {
+      const duckMult = this.modalDucked ? 0.42 : 1.0;
+      const musicTarget =
+        !this.settings.musicEnabled || this.settings.muted
+          ? 0
+          : this.settings.musicVolume * duckMult;
+      this.musicBus.gain.setTargetAtTime(musicTarget, t, 0.12);
+    }
+    if (this.musicFilter) {
+      const cutoff = this.modalDucked ? 720 : 2400;
+      this.musicFilter.frequency.setTargetAtTime(cutoff, t, 0.15);
+    }
   }
 
   private applyAmbience(tel: AudioAmbienceTelemetry): void {
@@ -535,6 +650,7 @@ export class AudioEngine {
       this.airGain.gain.setTargetAtTime(0.004 * pauseMult, t, 0.2);
       this.ocWhineGain.gain.setTargetAtTime(0.0001, t, 0.12);
       this.overloadGain.gain.setTargetAtTime(0, t, 0.12);
+      this.stopLoFiLoop();
       if (tel.isPaused) {
         this.stopEmergencyRelayLoop();
       } else {
@@ -544,6 +660,16 @@ export class AudioEngine {
     }
 
     this.stopEmergencyRelayLoop();
+    if (
+      !tel.isPaused &&
+      this.pageVisible &&
+      !this.settings.muted &&
+      this.settings.musicEnabled
+    ) {
+      this.startLoFiLoop();
+    } else {
+      this.stopLoFiLoop();
+    }
 
     const serverFactor = Math.min(1, tel.poweredComputeCount / 8);
     const loadFactor = clampUnit(tel.avgCpuLoadRatio, 0);
@@ -571,6 +697,82 @@ export class AudioEngine {
 
     const overloadLevel = tel.powerOverloadActive ? 0.042 * pauseMult : 0;
     this.overloadGain.gain.setTargetAtTime(overloadLevel, t, 0.14);
+  }
+
+  private startLoFiLoop(): void {
+    if (this.musicTimerId !== null || typeof window === 'undefined') return;
+    // Play a gentle Lo-Fi Ops chord beat every 1.9s (~63 BPM half-bar feel)
+    this.musicTimerId = window.setInterval(() => {
+      this.playLoFiStep();
+    }, 1900);
+  }
+
+  private stopLoFiLoop(): void {
+    if (this.musicTimerId !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.musicTimerId);
+      this.musicTimerId = null;
+    }
+    if (this.ctx && this.musicBus) {
+      this.musicBus.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  /**
+   * Plays one warm electric-piano chord step of the adaptive "Lo-Fi Ops" progression
+   * (Cmaj9 -> Am9 -> Fmaj9 -> G6/9). Strictly reserves 2 voices for UI/alert SFX.
+   */
+  public playLoFiStep(): boolean {
+    if (
+      this.disposed ||
+      this.settings.muted ||
+      !this.settings.musicEnabled ||
+      !this.pageVisible ||
+      this.lastTelemetry?.isPaused ||
+      this.lastTelemetry?.isBreakerTripped ||
+      !this.ctx ||
+      !this.musicBus
+    ) {
+      return false;
+    }
+    // Always preserve at least 2 voices of headroom for critical SFX & alarms
+    if (this.activeVoices >= MAX_CONCURRENT_VOICES - 2) {
+      return false;
+    }
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    const chords: readonly (readonly number[])[] = [
+      [261.63, 329.63, 392.0, 493.88], // Cmaj7
+      [220.0, 261.63, 329.63, 392.0], // Am7
+      [174.61, 220.0, 261.63, 329.63], // Fmaj7
+      [196.0, 246.94, 293.66, 329.63], // G6
+    ];
+    const barIdx = this.musicStepIndex % chords.length;
+    const chord = chords[barIdx];
+    this.musicStepIndex += 1;
+
+    // Gentle root + color note (2 oscillators max -> light on mobile CPU/voices)
+    const highNote = chord[(barIdx % 2 === 0 ? 2 : 3)];
+    const freqs =
+      (this.lastTelemetry?.avgCpuLoadRatio ?? 0) >= 0.65
+        ? [chord[0] * 0.5, highNote] // Add warm sub-octave movement under high load
+        : [chord[0], highNote];
+
+    for (let i = 0; i < freqs.length; i++) {
+      if (this.activeVoices >= MAX_CONCURRENT_VOICES - 1) break;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freqs[i], t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(i === 0 ? 0.14 : 0.08, t0 + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.75);
+      osc.connect(gain);
+      gain.connect(this.musicBus);
+      this.trackVoice(osc);
+      osc.start(t0);
+      osc.stop(t0 + 1.8);
+    }
+    return true;
   }
 
   private startEmergencyRelayLoop(): void {
@@ -886,6 +1088,84 @@ export class AudioEngine {
     this.trackVoice(osc);
     osc.start(t0);
     osc.stop(t0 + 0.47);
+  }
+
+  private synthRunbookTrigger(
+    ctx: AudioContext,
+    dest: GainNode,
+    t0: number,
+  ): void {
+    // Crisp soft two-note automation blip (E5 -> B5)
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(659.25, t0);
+    osc.frequency.setValueAtTime(987.77, t0 + 0.045);
+    gain.gain.setValueAtTime(0.09, t0);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
+    osc.connect(gain);
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = 0.22;
+      gain.connect(panner);
+      panner.connect(dest);
+    } else {
+      gain.connect(dest);
+    }
+    this.trackVoice(osc);
+    osc.start(t0);
+    osc.stop(t0 + 0.15);
+  }
+
+  private synthCrewHire(
+    ctx: AudioContext,
+    dest: GainNode,
+    t0: number,
+  ): void {
+    // Warm ascending major triad (D5-F#5-A5)
+    const notes = [587.33, 739.99, 880.0];
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    for (let i = 0; i < notes.length; i++) {
+      osc.frequency.setValueAtTime(notes[i], t0 + i * 0.06);
+    }
+    gain.gain.setValueAtTime(0.14, t0);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.34);
+    osc.connect(gain);
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = -0.18;
+      gain.connect(panner);
+      panner.connect(dest);
+    } else {
+      gain.connect(dest);
+    }
+    this.trackVoice(osc);
+    osc.start(t0);
+    osc.stop(t0 + 0.36);
+  }
+
+  private synthPostmortemComplete(
+    ctx: AudioContext,
+    dest: GainNode,
+    t0: number,
+  ): void {
+    // Calm resolving chime (A4 -> E5 -> A5)
+    const notes = [440, 659.25, 880];
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    for (let i = 0; i < notes.length; i++) {
+      osc.frequency.setValueAtTime(notes[i], t0 + i * 0.08);
+    }
+    gain.gain.setValueAtTime(0.16, t0);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.48);
+    osc.connect(gain);
+    gain.connect(dest);
+    this.trackVoice(osc);
+    osc.start(t0);
+    osc.stop(t0 + 0.5);
   }
 
   private persistSettings(next: AudioSettings): void {

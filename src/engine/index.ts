@@ -65,3 +65,19 @@ export type {
   AchievementEvalResult,
   AchievementProgressView,
 } from './achievements.ts';
+export {
+  createInitialAutomationState,
+  evaluateRunbooksStep,
+  isRunbookUnlocked,
+} from './runbooks.ts';
+export {
+  computeCrewPassiveBonuses,
+  createInitialCrewState,
+  getMaxCrewSlots,
+  stepCrewMembers,
+} from './crew.ts';
+export {
+  createInitialPostmortemsState,
+  maybeQueuePostmortem,
+  resolvePostmortemTakeaway,
+} from './postmortems.ts';

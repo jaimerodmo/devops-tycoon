@@ -1,0 +1,237 @@
+.rb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rb-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--dt-surface-inset, #0e131c);
+  border: 1px solid var(--dt-border, #2e3b4e);
+}
+
+.rb-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dt-ink, #f1f5f9);
+  font-size: 13px;
+}
+
+.rb-summary-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rb-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dt-border, #2e3b4e);
+  background: var(--dt-surface, #1a2230);
+  color: var(--dt-ink-muted, #94a3b8);
+}
+
+.rb-pill-cyan {
+  color: var(--dt-cyan, #22d3ee);
+  border-color: rgba(34, 211, 238, 0.45);
+  background: rgba(34, 211, 238, 0.1);
+}
+
+.rb-pill-emerald {
+  color: var(--dt-emerald, #10b981);
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.rb-pill-amber {
+  color: var(--dt-amber, #f59e0b);
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.rb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--dt-surface-elevated, #222c3d);
+  border: 1px solid var(--dt-border, #2e3b4e);
+}
+
+.rb-card-active {
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow: inset 3px 0 0 var(--dt-emerald, #10b981);
+}
+
+.rb-card-locked {
+  opacity: 0.85;
+}
+
+.rb-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rb-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rb-order-badge {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--dt-cyan, #22d3ee);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.rb-card-title {
+  color: var(--dt-ink, #f1f5f9);
+  font-size: 13px;
+}
+
+.rb-logic-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rb-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+
+.rb-chip-if {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.rb-chip-then {
+  background: rgba(34, 211, 238, 0.14);
+  color: #a5f3fc;
+  border: 1px solid rgba(34, 211, 238, 0.35);
+}
+
+.rb-arrow {
+  color: var(--dt-ink-muted, #94a3b8);
+  font-weight: 700;
+}
+
+.rb-card-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dt-ink-muted, #94a3b8);
+}
+
+.rb-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rb-reorder-group {
+  display: flex;
+  gap: 6px;
+}
+
+.rb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--dt-border-strong, #475569);
+  background: var(--dt-surface, #1a2230);
+  color: var(--dt-ink, #f1f5f9);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rb-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.rb-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.rb-btn-icon {
+  padding: 0;
+  font-size: 15px;
+}
+
+.rb-btn-on {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: var(--dt-emerald, #10b981);
+  color: #a7f3d0;
+}
+
+.rb-btn-tech {
+  border-color: rgba(34, 211, 238, 0.45);
+  color: var(--dt-cyan, #22d3ee);
+  font-size: 11px;
+}
+
+.rb-log-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--dt-surface-inset, #0e131c);
+  border: 1px solid var(--dt-border, #2e3b4e);
+}
+
+.rb-log-title {
+  margin: 0 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dt-ink-muted, #94a3b8);
+}
+
+.rb-log-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rb-log-item {
+  font-size: 11px;
+  color: var(--dt-ink, #f1f5f9);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.rb-log-tick {
+  color: var(--dt-cyan, #22d3ee);
+}

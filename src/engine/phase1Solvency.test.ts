@@ -46,7 +46,7 @@ describe('Phase 1 v2.0 — Operación Respiro y Solvencia (Engine v10 + Persiste
     const def = createInitialState({ seed: 101 });
     expect(def.difficulty).toBe('standard');
     expect(def.saveVersion).toBe(CURRENT_SAVE_VERSION);
-    expect(CURRENT_SAVE_VERSION).toBe(10);
+    expect(CURRENT_SAVE_VERSION).toBeGreaterThanOrEqual(10);
 
     const cozy = applyAction(def, { type: 'SET_DIFFICULTY', difficulty: 'cozy' });
     expect(cozy.lastActionResult?.accepted).toBe(true);
@@ -63,7 +63,7 @@ describe('Phase 1 v2.0 — Operación Respiro y Solvencia (Engine v10 + Persiste
     expect(DIFFICULTY_PROFILES_BY_ID.hardcore.allowBankruptcyGameOver).toBe(true);
   });
 
-  it('migrates legacy v9 saves cleanly to v10 without losing progress, tech, era, or money', () => {
+  it('migrates legacy v9 saves cleanly to CURRENT_SAVE_VERSION without losing progress, tech, era, or money', () => {
     let state = createInitialState({ seed: 2026, initialBudget: 4200 });
     state = applyAction(state, { type: 'BUY_RACK_CABINET' });
     for (let i = 0; i < 15; i++) {
@@ -79,7 +79,7 @@ describe('Phase 1 v2.0 — Operación Respiro y Solvencia (Engine v10 + Persiste
     delete legacyV9.autoInstallQueueActive;
 
     const migrated = deserializeGameState(legacyV9);
-    expect(migrated.saveVersion).toBe(10);
+    expect(migrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
     expect(migrated.tick).toBe(state.tick);
     expect(migrated.money).toBeCloseTo(state.money, 6);
     expect(migrated.racks.length).toBe(state.racks.length);

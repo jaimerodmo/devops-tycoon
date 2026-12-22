@@ -4,6 +4,8 @@ import type {
   BurnoutStateId,
   ContractArchetype,
   ContractTemplateId,
+  CrewRoleId,
+  CrewShiftMode,
   DiagnosticCommand,
   DifficultyId,
   ElectricityTariffPeriod,
@@ -16,8 +18,11 @@ import type {
   IncidentRootCause,
   OnboardingStepId,
   OverclockTier,
+  PostmortemTakeawayId,
+  PostmortemTriggerKind,
   RackCabinetId,
   RoomTier,
+  RunbookRuleId,
   SlaTierId,
   TechId,
   ThermalStateId,
@@ -27,10 +32,15 @@ import type {
 
 export type {
   BailoutOptionId,
+  CrewRoleId,
+  CrewShiftMode,
   DiagnosticCommand,
   DifficultyId,
   IncidentFixType,
   IncidentRootCause,
+  PostmortemTakeawayId,
+  PostmortemTriggerKind,
+  RunbookRuleId,
 };
 
 /**
@@ -316,6 +326,7 @@ export interface EconomyState {
   readonly lastTickElectricity: number;
   readonly lastTickVariableElectricity: number;
   readonly lastTickGridFixedCost: number;
+  readonly lastTickCrewSalaries: number;
   readonly energyCostPerTick: number;
   readonly lastTickOpex: number;
   readonly lastTickNetIncome: number;
@@ -384,6 +395,7 @@ export interface ContractOffer {
   readonly reputationFailure: number;
   readonly offeredAtTick: number;
   readonly expiresAtTick: number;
+  readonly clientTrustLevel?: number;
 }
 
 /**
@@ -413,6 +425,7 @@ export interface ActiveContract {
   readonly availabilitySamples: number;
   readonly currentSla: number;
   readonly isSurgeActive: boolean;
+  readonly clientTrustLevel?: number;
 }
 
 /**
@@ -424,6 +437,7 @@ export interface ContractsState {
   readonly completedCount: number;
   readonly breachedCount: number;
   readonly nextOfferRefreshTick: number;
+  readonly clientTrust: Readonly<Record<string, number>>;
 }
 
 /**
@@ -621,12 +635,87 @@ export interface UpcomingWorldEventPreview {
 }
 
 /**
- * Current schema version for serialized GameState snapshots.
- * v10 (Phase 1 v2.0 Solvency & Anti-Stress): adds difficulty profiles, saveEpoch,
- * Financial Crisis Committee bailout/loan/restructuring state, auto load-shedding,
- * auto-install queue, and deterministic upcoming world-event forecast.
+ * Compact execution record shown in the Runbooks automation log.
  */
-export const CURRENT_SAVE_VERSION = 10;
+export interface RunbookExecutionLog {
+  readonly tick: number;
+  readonly ruleId: RunbookRuleId;
+  readonly summary: string;
+}
+
+/**
+ * Deterministic IF-THEN Runbooks automation state (v11+).
+ */
+export interface AutomationState {
+  readonly enabledRuleIds: readonly RunbookRuleId[];
+  readonly rulePriorityOrder: readonly RunbookRuleId[];
+  readonly cooldownsByRule: Readonly<Record<RunbookRuleId, number>>;
+  readonly totalAutoExecutions: number;
+  readonly executionLog: readonly RunbookExecutionLog[];
+}
+
+export type CrewTaskKind =
+  | 'install_delivery'
+  | 'clean_filter'
+  | 'reset_breaker'
+  | 'fix_incident';
+
+/**
+ * Active hired DevOps specialist working inside the CPD (v11+).
+ */
+export interface CrewMemberInstance {
+  readonly id: string;
+  readonly roleId: CrewRoleId;
+  readonly name: string;
+  readonly hiredAtTick: number;
+  readonly shiftMode: CrewShiftMode;
+  readonly fatigue: number;
+  readonly onBreakTicks: number;
+  readonly activeTaskKind: CrewTaskKind | null;
+  readonly activeTaskLabel: string | null;
+  readonly taskRemainingTicks: number;
+  readonly targetHardwareId: string | null;
+}
+
+/**
+ * Full DevOps Crew roster state (v11+).
+ */
+export interface CrewState {
+  readonly members: readonly CrewMemberInstance[];
+  readonly totalSalariesPaid: number;
+}
+
+/**
+ * Blameless Postmortem record generated after a severe incident or blackout recovery.
+ */
+export interface PostmortemRecord {
+  readonly id: string;
+  readonly triggerKind: PostmortemTriggerKind;
+  readonly title: string;
+  readonly summary: string;
+  readonly satiricalQuote: string;
+  readonly sourceLabel: string;
+  readonly createdAtTick: number;
+  readonly chosenTakeawayId: PostmortemTakeawayId | null;
+}
+
+/**
+ * Reactive Postmortems learning state (v11+).
+ */
+export interface PostmortemsState {
+  readonly pending: PostmortemRecord | null;
+  readonly history: readonly PostmortemRecord[];
+  readonly resilienceBonus: number;
+  readonly lastGeneratedAtTick: number | null;
+}
+
+/**
+ * Current schema version for serialized GameState snapshots.
+ * v11 (Phase 3 v2.0 Runbooks, Crew & Narrative): adds automation (IF-THEN runbooks),
+ * crew (multi-specialist team & shifts), postmortems (blameless learning rewards),
+ * economy.lastTickCrewSalaries, and contracts.clientTrust.
+ */
+export const CURRENT_SAVE_VERSION = 11;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.
@@ -674,6 +763,9 @@ export interface GameState {
   readonly worldEventHistory: readonly WorldEventHistoryEntry[];
   readonly onboarding: OnboardingState;
   readonly achievements: AchievementsState;
+  readonly automation: AutomationState;
+  readonly crew: CrewState;
+  readonly postmortems: PostmortemsState;
   readonly logs: readonly LogEntry[];
   readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly lastActionResult: ActionResult | null;
@@ -801,6 +893,34 @@ export type GameAction =
   | {
       readonly type: 'RESOLVE_FINANCIAL_CRISIS';
       readonly option: BailoutOptionId;
+    }
+  | {
+      readonly type: 'TOGGLE_RUNBOOK_RULE';
+      readonly ruleId: RunbookRuleId;
+      readonly enabled?: boolean;
+    }
+  | {
+      readonly type: 'REORDER_RUNBOOK_RULE';
+      readonly ruleId: RunbookRuleId;
+      readonly direction: 'up' | 'down';
+    }
+  | {
+      readonly type: 'HIRE_CREW_MEMBER';
+      readonly roleId: CrewRoleId;
+    }
+  | {
+      readonly type: 'FIRE_CREW_MEMBER';
+      readonly memberId: string;
+    }
+  | {
+      readonly type: 'SET_CREW_SHIFT';
+      readonly memberId: string;
+      readonly shiftMode: CrewShiftMode;
+    }
+  | {
+      readonly type: 'COMPLETE_POSTMORTEM';
+      readonly postmortemId: string;
+      readonly takeawayId: PostmortemTakeawayId;
     }
   | {
       readonly type: 'ADVANCE_ONBOARDING_STEP';

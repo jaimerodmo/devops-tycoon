@@ -364,6 +364,63 @@ export function ProfileSheet({
                     }
                   />
                 </label>
+
+                <label className="hud-audio-slider-row">
+                  <span className="hud-audio-slider-label">
+                    <span>Música Lo-Fi Ops</span>
+                    <span className="hud-audio-slider-val">
+                      {audioSettings.musicEnabled
+                        ? `${Math.round((audioSettings.musicVolume ?? 0.38) * 100)}%`
+                        : 'OFF'}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    className="hud-audio-slider"
+                    aria-label="Volumen de música Lo-Fi Ops"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={Math.round((audioSettings.musicVolume ?? 0.38) * 100)}
+                    disabled={audioSettings.muted || !audioSettings.musicEnabled}
+                    onChange={(e) =>
+                      onUpdateAudioSettings({
+                        musicVolume: Number(e.target.value) / 100,
+                      })
+                    }
+                  />
+                </label>
+              </div>
+
+              <div className="hud-audio-controls-row">
+                <button
+                  type="button"
+                  className={`hud-btn ${
+                    audioSettings.musicEnabled ? 'hud-btn-active' : ''
+                  }`}
+                  aria-pressed={audioSettings.musicEnabled}
+                  onClick={() =>
+                    onUpdateAudioSettings({
+                      musicEnabled: !audioSettings.musicEnabled,
+                    })
+                  }
+                >
+                  Música Lo-Fi: <strong>{audioSettings.musicEnabled ? 'ON' : 'OFF'}</strong>
+                </button>
+                <button
+                  type="button"
+                  className={`hud-btn ${
+                    audioSettings.hapticsEnabled ? 'hud-btn-active' : ''
+                  }`}
+                  aria-pressed={audioSettings.hapticsEnabled}
+                  onClick={() =>
+                    onUpdateAudioSettings({
+                      hapticsEnabled: !audioSettings.hapticsEnabled,
+                    })
+                  }
+                >
+                  Háptica móvil: <strong>{audioSettings.hapticsEnabled ? 'ON' : 'OFF'}</strong>
+                </button>
               </div>
             </div>
           ) : null}

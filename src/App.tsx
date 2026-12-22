@@ -299,6 +299,7 @@ export function App({
       return;
     }
 
+    audioEngine.setModalDucking(isOverlayBlockingSim);
     audioEngine.updateAmbience(
       extractAudioAmbienceTelemetry(gameState, isAutoPaused),
     );
@@ -337,6 +338,7 @@ export function App({
     gameState,
     isAutoPaused,
     isLoadingAuth,
+    isOverlayBlockingSim,
     isPasswordRecovery,
     uxPrefs.tacticalPauseOnCritical,
   ]);

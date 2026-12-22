@@ -23,16 +23,19 @@ import type {
   SimulationSpeed,
 } from '../engine/index.ts';
 import { ContractsPanel } from './ContractsPanel.tsx';
+import { CrewPanel } from './CrewPanel.tsx';
 import {
   DebugTerminalModal,
   isServerHostDown,
 } from './DebugTerminalModal.tsx';
 import {
   IconAlert,
+  IconAutomation,
   IconBolt,
   IconCoffee,
   IconContracts,
   IconCooling,
+  IconCrew,
   IconLogs,
   IconNetwork,
   IconPackage,
@@ -40,6 +43,7 @@ import {
   IconRack,
   IconResearch,
   IconServer,
+  IconShield,
   IconShop,
   IconSoundOff,
   IconSoundOn,
@@ -48,6 +52,7 @@ import { EquipmentFrontView } from './EquipmentFrontView.tsx';
 import { EraProgressSheet, type EraSheetTab } from './EraProgressSheet.tsx';
 import { FinancialCrisisModal } from './FinancialCrisisModal.tsx';
 import { OnboardingOverlay } from './OnboardingOverlay.tsx';
+import { PostmortemModal } from './PostmortemModal.tsx';
 import { PowerPanelSheet } from './PowerPanelSheet.tsx';
 import {
   ProfileSheet,
@@ -55,6 +60,7 @@ import {
   type CloudSyncStatus,
 } from './ProfileSheet.tsx';
 import { RackFrontView } from './RackFrontView.tsx';
+import { RunbooksPanel } from './RunbooksPanel.tsx';
 import { TechTreePanel } from './TechTreePanel.tsx';
 import { TelemetryCharts } from './TelemetryCharts.tsx';
 import type { UxPreferences } from './uxPreferences.ts';
@@ -77,7 +83,7 @@ export type DrawerTab =
   | 'era'
   | null;
 
-export type OpsSubTab = 'traffic' | 'contracts' | 'charts';
+export type OpsSubTab = 'traffic' | 'contracts' | 'runbooks' | 'crew' | 'charts';
 
 export interface HudOverlayProps {
   readonly gameState: GameState;
@@ -170,6 +176,7 @@ export function HudOverlay({
   const [profileOpen, setProfileOpen] = useState(false);
   const [tempBreakdownOpen, setTempBreakdownOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
+  const [postmortemOpen, setPostmortemOpen] = useState(false);
 
   const currentNewsKey = `${gameState.worldEventHistory.length}:${gameState.activeWorldEvent.id}`;
   const [lastReadNewsKey, setLastReadNewsKey] = useState<string>(() =>
@@ -284,6 +291,7 @@ export function HudOverlay({
     if (!onOverlayBlockingChange) return;
     const isReadingOrDecisionOverlay =
       newsOpen ||
+      postmortemOpen ||
       profileOpen ||
       debugSession !== null ||
       openTab === 'shop' ||
@@ -292,7 +300,14 @@ export function HudOverlay({
       openTab === 'traffic' ||
       openTab === 'era';
     onOverlayBlockingChange(isReadingOrDecisionOverlay);
-  }, [debugSession, newsOpen, onOverlayBlockingChange, openTab, profileOpen]);
+  }, [
+    debugSession,
+    newsOpen,
+    onOverlayBlockingChange,
+    openTab,
+    postmortemOpen,
+    profileOpen,
+  ]);
 
   const selectedUnit =
     gameState.hardware.find((h) => h.id === selectedHardwareId) ??
@@ -1654,6 +1669,28 @@ export function HudOverlay({
                   <button
                     type="button"
                     role="tab"
+                    aria-selected={opsSubTab === 'runbooks'}
+                    className={`hud-btn hud-ops-tab ${
+                      opsSubTab === 'runbooks' ? 'hud-btn-active' : ''
+                    }`}
+                    onClick={() => setOpsSubTab('runbooks')}
+                  >
+                    <IconAutomation size={13} /> Runbooks
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={opsSubTab === 'crew'}
+                    className={`hud-btn hud-ops-tab ${
+                      opsSubTab === 'crew' ? 'hud-btn-active' : ''
+                    }`}
+                    onClick={() => setOpsSubTab('crew')}
+                  >
+                    <IconCrew size={13} /> Equipo ({gameState.crew.members.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
                     aria-selected={opsSubTab === 'charts'}
                     className={`hud-btn hud-ops-tab ${
                       opsSubTab === 'charts' ? 'hud-btn-active' : ''
@@ -1846,6 +1883,17 @@ export function HudOverlay({
                   </div>
                 ) : opsSubTab === 'contracts' ? (
                   <ContractsPanel
+                    gameState={gameState}
+                    onDispatch={onDispatch}
+                  />
+                ) : opsSubTab === 'runbooks' ? (
+                  <RunbooksPanel
+                    gameState={gameState}
+                    onDispatch={onDispatch}
+                    onOpenTech={() => setOpenTab('tech')}
+                  />
+                ) : opsSubTab === 'crew' ? (
+                  <CrewPanel
                     gameState={gameState}
                     onDispatch={onDispatch}
                   />
@@ -2794,12 +2842,40 @@ export function HudOverlay({
         />
       ) : null}
 
+      {gameState.postmortems.pending !== null && !postmortemOpen ? (
+        <button
+          type="button"
+          className="hud-btn hud-btn-active"
+          data-testid="hud-postmortem-cta"
+          style={{
+            position: 'fixed',
+            right: 'max(10px, env(safe-area-inset-right))',
+            bottom: 'calc(76px + env(safe-area-inset-bottom))',
+            zIndex: 32,
+          }}
+          onClick={() => setPostmortemOpen(true)}
+        >
+          <IconShield size={14} />
+          <span>Postmortem</span>
+        </button>
+      ) : null}
+
+      {postmortemOpen && gameState.postmortems.pending !== null ? (
+        <PostmortemModal
+          record={gameState.postmortems.pending}
+          resilienceBonus={gameState.postmortems.resilienceBonus}
+          onDispatch={onDispatch}
+          onClose={() => setPostmortemOpen(false)}
+        />
+      ) : null}
+
       <FinancialCrisisModal
         gameState={gameState}
         onDispatch={onDispatch}
         onReset={() => {
           setDebugSession(null);
           setNewsOpen(false);
+          setPostmortemOpen(false);
           setNewsToast(null);
           setTempBreakdownOpen(false);
           setOpenTab(null);

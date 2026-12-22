@@ -24,6 +24,7 @@ import {
   serializeGameState,
   stepTick,
 } from './index.ts';
+import { createHardwareInstance } from './modifiers.ts';
 import type { GameState } from './index.ts';
 
 type BotProfile = 'diligent_tactical_oc' | 'diligent_no_oc' | 'reckless_permanent_oc2';
@@ -1401,4 +1402,184 @@ describe('Gate 1 v2.0 Multi-Persona Solvency & Anti-Stress Certification (20 see
     },
     10000,
   );
+});
+
+describe('Gate 3 v2.0 Automation & Crew Certification (Runbooks + Crew)', () => {
+  it('Gate 3A: survives >= 250 completely unattended AFK ticks using Runbooks + 1 SRE on-call with zero destructive bankruptcy', () => {
+    let state = createInitialState({ seed: 3030, initialBudget: 3500 });
+    // Unlock basic monitoring + logrotate + watchdog so Runbooks can protect the CPD autonomously
+    state = {
+      ...state,
+      research: {
+        ...state.research,
+        completedTechIds: [
+          'tech_bash_logrotate',
+          'tech_basic_monitoring',
+          'tech_watchdog_daemon',
+        ],
+      },
+    };
+    state = applyAction(state, {
+      type: 'TOGGLE_RUNBOOK_RULE',
+      ruleId: 'rb_temp_ac_turbo',
+      enabled: true,
+    });
+    state = applyAction(state, {
+      type: 'TOGGLE_RUNBOOK_RULE',
+      ruleId: 'rb_tariff_eco_shield',
+      enabled: true,
+    });
+    state = applyAction(state, {
+      type: 'TOGGLE_RUNBOOK_RULE',
+      ruleId: 'rb_disk_auto_clean',
+      enabled: true,
+    });
+    state = applyAction(state, {
+      type: 'TOGGLE_RUNBOOK_RULE',
+      ruleId: 'rb_oom_auto_restart',
+      enabled: true,
+    });
+    state = applyAction(state, {
+      type: 'TOGGLE_RUNBOOK_RULE',
+      ruleId: 'rb_filter_preventive',
+      enabled: true,
+    });
+    state = applyAction(state, {
+      type: 'HIRE_CREW_MEMBER',
+      roleId: 'sre_oncall',
+    });
+
+    // Inject realistic A/C, high temp & high disk so runbooks definitely fire during the AFK window
+    const acUnit = {
+      ...createHardwareInstance('hw_cooling_ac_basic', 902, 0, 0, 'ONLINE'),
+      filterHealth: 35,
+      turboMode: false,
+    };
+    state = {
+      ...state,
+      room: { ...state.room, temperatureC: 34.0 },
+      hardware: [
+        ...state.hardware.map((h) => {
+          if (h.category !== 'compute') return h;
+          const specs = HARDWARE_BY_ID[h.hardwareId].specs;
+          const diskGb = specs.kind === 'compute' ? specs.diskGb : 120;
+          return { ...h, diskUsedRatio: 0.75, diskUsedGb: diskGb * 0.75 };
+        }),
+        acUnit,
+      ],
+    };
+
+    for (let t = 0; t < 250; t++) {
+      state = stepTick(state);
+    }
+
+    assertAllFinite(state);
+    assertBoundedCollections(state);
+    expect(state.status).not.toBe('game_over');
+    expect(state.automation.totalAutoExecutions).toBeGreaterThan(0);
+    expect(state.crew.totalSalariesPaid).toBeGreaterThan(0);
+  });
+
+  it('Gate 3B: reduces repetitive manual incident & log-clean actions by >= 60% with Runbooks + Crew', () => {
+    const runScenario = (withAutomation: boolean): number => {
+      let state = createInitialState({ seed: 4242, initialBudget: 6000 });
+      if (withAutomation) {
+        state = {
+          ...state,
+          research: {
+            ...state.research,
+            completedTechIds: [
+              'tech_bash_logrotate',
+              'tech_basic_monitoring',
+              'tech_watchdog_daemon',
+            ],
+          },
+        };
+        for (const ruleId of [
+          'rb_disk_auto_clean',
+          'rb_oom_auto_restart',
+          'rb_filter_preventive',
+          'rb_temp_ac_turbo',
+        ] as const) {
+          state = applyAction(state, {
+            type: 'TOGGLE_RUNBOOK_RULE',
+            ruleId,
+            enabled: true,
+          });
+        }
+        state = applyAction(state, { type: 'HIRE_CREW_MEMBER', roleId: 'sre_oncall' });
+      }
+
+      let manualOps = 0;
+      for (let t = 0; t < 240; t++) {
+        // Periodically introduce disk spikes and OOM hangs symmetrically across both runs
+        if (t > 0 && t % 40 === 0) {
+          const srv = state.hardware.find((h) => h.category === 'compute');
+          if (srv) {
+            const srvSpecs = HARDWARE_BY_ID[srv.hardwareId].specs;
+            const diskGb = srvSpecs.kind === 'compute' ? srvSpecs.diskGb : 120;
+            state = {
+              ...state,
+              hardware: state.hardware.map((h) =>
+                h.id === srv.id
+                  ? { ...h, diskUsedRatio: 0.9, diskUsedGb: diskGb * 0.9 }
+                  : h,
+              ),
+              activeIncidents: [
+                ...state.activeIncidents,
+                {
+                  id: `sim_oom_${t}`,
+                  incidentId: 'inc_memory_leak_hang',
+                  targetHardwareId: srv.id,
+                  startedAtTick: state.tick,
+                  remainingTicks: null,
+                  trafficMultiplier: null,
+                  availabilitySum: 0,
+                  availabilitySamples: 0,
+                  watchdogTriggered: false,
+                  rootCause: 'OOM',
+                  isPowerOff: false,
+                  discoveredClues: [],
+                  symptomText: 'OOM hang',
+                },
+              ],
+            };
+          }
+        }
+
+        state = stepTick(state);
+
+        // Human fallback only acts if automation/crew did NOT handle it!
+        const highDisk = state.hardware.find(
+          (h) => h.category === 'compute' && h.diskUsedRatio >= 0.85,
+        );
+        if (highDisk) {
+          manualOps += 1;
+          state = {
+            ...state,
+            hardware: state.hardware.map((h) =>
+              h.id === highDisk.id ? { ...h, diskUsedRatio: 0.1, diskUsedGb: 5 } : h,
+            ),
+          };
+        }
+        const openOom = state.activeIncidents.find(
+          (inc) => inc.incidentId === 'inc_memory_leak_hang',
+        );
+        if (openOom) {
+          manualOps += 1;
+          state = {
+            ...state,
+            activeIncidents: state.activeIncidents.filter((i) => i.id !== openOom.id),
+          };
+        }
+      }
+      return manualOps;
+    };
+
+    const manualBaseline = runScenario(false);
+    const manualWithAuto = runScenario(true);
+    expect(manualBaseline).toBeGreaterThanOrEqual(8);
+    const reduction = (manualBaseline - manualWithAuto) / manualBaseline;
+    expect(reduction).toBeGreaterThanOrEqual(0.6);
+  });
 });
