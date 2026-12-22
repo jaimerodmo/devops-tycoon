@@ -1,4 +1,5 @@
-import { Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { Container, Graphics, Text } from 'pixi.js';
+import type { TextStyle } from 'pixi.js';
 import { HARDWARE_BY_ID } from '../data/index.ts';
 import type { OverclockTier } from '../data/index.ts';
 import { getEffectiveOverclockTier } from '../engine/index.ts';
@@ -104,6 +105,9 @@ export interface SpriteTextStyles {
   readonly dangerMono: TextStyle;
   readonly pillMono: TextStyle;
   readonly pillDangerMono: TextStyle;
+  readonly acDigitalTemp: TextStyle;
+  readonly acDigitalTurbo: TextStyle;
+  readonly acDigitalOff: TextStyle;
 }
 
 export function resolveIncidentVisualKind(
@@ -113,6 +117,7 @@ export function resolveIncidentVisualKind(
     case 'DISK_FULL':
       return 'disk_full';
     case 'OFFLINE_BROKEN':
+    case 'OFFLINE_FAULT':
       return 'psu_burnout';
     case 'NETWORK_ISOLATED':
       return 'cable_unplugged';
@@ -2210,12 +2215,11 @@ export function buildIsoWallAcSprite(params: {
 
   const tempLabel = new Text({
     text: running ? `${Math.round(roomTempC)}°` : 'OFF',
-    style: new TextStyle({
-      fontFamily: styles.pillMono.fontFamily,
-      fontSize: 9.5,
-      fontWeight: '700',
-      fill: running ? (isTurbo ? 0xa5f3fc : PALETTE.coolingCold) : 0x94a3b8,
-    }),
+    style: running
+      ? isTurbo
+        ? styles.acDigitalTurbo
+        : styles.acDigitalTemp
+      : styles.acDigitalOff,
   });
   tempLabel.anchor.set(0.5, 0.5);
   tempLabel.position.set(

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Application } from 'pixi.js';
+import type { SoundEffectId } from '../audio/index.ts';
 import type { GameState, SmartTapTarget } from '../engine/index.ts';
+import type { TacticalViewLens } from './isoMath.ts';
 import {
   ServerRoomScene,
   type CameraFocusTarget,
 } from './ServerRoomScene.ts';
 
-export type { CameraFocusTarget };
+export type { CameraFocusTarget, TacticalViewLens };
 
 interface PixiCanvasProps {
   readonly gameState: GameState;
@@ -14,6 +16,9 @@ interface PixiCanvasProps {
   readonly selectedRackId: string | null;
   readonly focusTarget?: CameraFocusTarget | null;
   readonly isDebugging?: boolean;
+  readonly viewLens?: TacticalViewLens;
+  readonly onCycleViewLens?: () => void;
+  readonly onSceneSound?: (sfx: SoundEffectId) => void;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onSmartMaintain: (target: SmartTapTarget) => void;
@@ -35,6 +40,9 @@ export function PixiCanvas({
   selectedRackId,
   focusTarget = null,
   isDebugging = false,
+  viewLens = 'normal',
+  onCycleViewLens,
+  onSceneSound,
   onSelectHardware,
   onSelectRack,
   onSmartMaintain,
@@ -42,12 +50,17 @@ export function PixiCanvas({
   onOpenPowerPanel,
 }: PixiCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<ServerRoomScene | null>(null);
   const latestStateRef = useRef<GameState>(gameState);
   const latestSelectedRef = useRef<string | null>(selectedHardwareId);
   const latestSelectedRackRef = useRef<string | null>(selectedRackId);
   const latestFocusTargetRef = useRef<CameraFocusTarget | null>(focusTarget);
   const latestIsDebuggingRef = useRef<boolean>(isDebugging);
+  const latestViewLensRef = useRef<TacticalViewLens>(viewLens);
+  const onSceneSoundRef = useRef<((sfx: SoundEffectId) => void) | undefined>(
+    onSceneSound,
+  );
   const onSelectRef = useRef<(id: string | null) => void>(onSelectHardware);
   const onSelectRackRef = useRef<(rackId: string | null) => void>(onSelectRack);
   const onSmartMaintainRef =
@@ -67,6 +80,8 @@ export function PixiCanvas({
     latestSelectedRackRef.current = selectedRackId;
     latestFocusTargetRef.current = focusTarget;
     latestIsDebuggingRef.current = isDebugging;
+    latestViewLensRef.current = viewLens;
+    onSceneSoundRef.current = onSceneSound;
     onSelectRef.current = onSelectHardware;
     onSelectRackRef.current = onSelectRack;
     onSmartMaintainRef.current = onSmartMaintain;
@@ -78,6 +93,8 @@ export function PixiCanvas({
     selectedRackId,
     focusTarget,
     isDebugging,
+    viewLens,
+    onSceneSound,
     onSelectHardware,
     onSelectRack,
     onSmartMaintain,
@@ -106,6 +123,7 @@ export function PixiCanvas({
     const handleContextRestored = (): void => {
       if (!cancelled) {
         setContextLost(false);
+        sceneRef.current?.forceResync();
       }
     };
 
@@ -155,11 +173,15 @@ export function PixiCanvas({
 
         initialized = true;
         canvasEl = app.canvas;
+        canvasElRef.current = canvasEl;
         canvasEl.style.display = 'block';
         canvasEl.style.width = '100%';
         canvasEl.style.height = '100%';
         canvasEl.style.touchAction = 'none';
-        canvasEl.setAttribute('aria-label', 'Sala de servidores Era 1 Bare Metal');
+        canvasEl.setAttribute(
+          'aria-label',
+          `Sala de servidores Era ${latestStateRef.current.currentEra}`,
+        );
 
         canvasEl.addEventListener('webglcontextlost', handleContextLost, false);
         canvasEl.addEventListener(
@@ -187,6 +209,9 @@ export function PixiCanvas({
           () => {
             onOpenPowerPanelRef.current?.();
           },
+          (sfx) => {
+            onSceneSoundRef.current?.(sfx);
+          },
         );
         sceneRef.current = scene;
         scene.resize(initialWidth, initialHeight);
@@ -197,6 +222,7 @@ export function PixiCanvas({
         );
         scene.setFocusTarget(latestFocusTargetRef.current);
         scene.setDebugMode(latestIsDebuggingRef.current);
+        scene.setViewLens(latestViewLensRef.current);
 
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver(() => {
@@ -231,6 +257,7 @@ export function PixiCanvas({
           handleContextRestored,
         );
       }
+      canvasElRef.current = null;
       if (sceneRef.current) {
         sceneRef.current.destroy();
         sceneRef.current = null;
@@ -247,6 +274,12 @@ export function PixiCanvas({
 
   useEffect(() => {
     sceneRef.current?.updateState(gameState, selectedHardwareId, selectedRackId);
+    if (canvasElRef.current) {
+      canvasElRef.current.setAttribute(
+        'aria-label',
+        `Sala de servidores Era ${gameState.currentEra}`,
+      );
+    }
   }, [gameState, selectedHardwareId, selectedRackId]);
 
   useEffect(() => {
@@ -256,6 +289,10 @@ export function PixiCanvas({
   useEffect(() => {
     sceneRef.current?.setDebugMode(isDebugging);
   }, [isDebugging]);
+
+  useEffect(() => {
+    sceneRef.current?.setViewLens(viewLens);
+  }, [viewLens]);
 
   if (initError) {
     return (
@@ -332,7 +369,7 @@ export function PixiCanvas({
       />
       <div
         role="group"
-        aria-label="Controles de cámara"
+        aria-label="Controles de cámara y capa táctica"
         style={{
           position: 'absolute',
           right: 'max(10px, env(safe-area-inset-right))',
@@ -340,26 +377,81 @@ export function PixiCanvas({
           display: 'flex',
           flexDirection: 'column',
           gap: '6px',
-          zIndex: 8,
+          zIndex: 15,
           pointerEvents: 'auto',
         }}
       >
+        {onCycleViewLens ? (
+          <button
+            type="button"
+            aria-label={
+              viewLens === 'thermal'
+                ? 'Capa táctica: Mapa Térmico (toca para cambiar a Eléctrico)'
+                : viewLens === 'electrical'
+                  ? 'Capa táctica: Flujo Eléctrico (toca para volver a Normal)'
+                  : 'Capa táctica: Vista Normal (toca para abrir Mapa Térmico)'
+            }
+            aria-pressed={viewLens !== 'normal'}
+            onClick={() => {
+              onSceneSoundRef.current?.('ui_click');
+              onCycleViewLens();
+            }}
+            style={{
+              minWidth: '44px',
+              minHeight: '44px',
+              borderRadius: '10px',
+              border: `2px solid ${
+                viewLens === 'thermal'
+                  ? '#f97316'
+                  : viewLens === 'electrical'
+                    ? '#f59e0b'
+                    : '#0f172a'
+              }`,
+              backgroundColor:
+                viewLens === 'thermal'
+                  ? 'rgba(154, 52, 18, 0.94)'
+                  : viewLens === 'electrical'
+                    ? 'rgba(120, 53, 15, 0.94)'
+                    : 'rgba(15, 23, 42, 0.92)',
+              color:
+                viewLens === 'thermal'
+                  ? '#fed7aa'
+                  : viewLens === 'electrical'
+                    ? '#fde68a'
+                    : '#38bdf8',
+              fontWeight: 800,
+              fontSize: '16px',
+              lineHeight: 1,
+              cursor: 'pointer',
+              boxShadow: '0 3px 0 #0f172a',
+            }}
+          >
+            {viewLens === 'thermal'
+              ? '🔥'
+              : viewLens === 'electrical'
+                ? '⚡'
+                : '👁'}
+          </button>
+        ) : null}
         <button
           type="button"
           aria-label="Acercar cámara"
-          onClick={() => sceneRef.current?.zoomIn()}
+          onClick={() => {
+            onSceneSoundRef.current?.('ui_click');
+            sceneRef.current?.zoomIn();
+          }}
           style={{
             minWidth: '44px',
             minHeight: '44px',
             borderRadius: '10px',
-            border: '2px solid #111827',
+            border: '2px solid #0f172a',
             backgroundColor: 'rgba(30, 41, 59, 0.92)',
             color: '#f8fafc',
             fontWeight: 800,
             fontSize: '18px',
             lineHeight: 1,
             cursor: 'pointer',
-            boxShadow: '0 3px 0 #111827',
+            boxShadow: '0 3px 0 #0f172a',
           }}
         >
           +
@@ -367,19 +459,22 @@ export function PixiCanvas({
         <button
           type="button"
           aria-label="Alejar cámara"
-          onClick={() => sceneRef.current?.zoomOut()}
+          onClick={() => {
+            onSceneSoundRef.current?.('ui_click');
+            sceneRef.current?.zoomOut();
+          }}
           style={{
             minWidth: '44px',
             minHeight: '44px',
             borderRadius: '10px',
-            border: '2px solid #111827',
+            border: '2px solid #0f172a',
             backgroundColor: 'rgba(30, 41, 59, 0.92)',
             color: '#f8fafc',
             fontWeight: 800,
             fontSize: '18px',
             lineHeight: 1,
             cursor: 'pointer',
-            boxShadow: '0 3px 0 #111827',
+            boxShadow: '0 3px 0 #0f172a',
           }}
         >
           −
@@ -387,19 +482,22 @@ export function PixiCanvas({
         <button
           type="button"
           aria-label="Centrar vista CPD"
-          onClick={() => sceneRef.current?.resetCamera()}
+          onClick={() => {
+            onSceneSoundRef.current?.('ui_click');
+            sceneRef.current?.resetCamera();
+          }}
           style={{
             minWidth: '44px',
             minHeight: '44px',
             borderRadius: '10px',
-            border: '2px solid #111827',
+            border: '2px solid #0f172a',
             backgroundColor: 'rgba(15, 23, 42, 0.92)',
             color: '#38bdf8',
             fontWeight: 800,
             fontSize: '15px',
             lineHeight: 1,
             cursor: 'pointer',
-            boxShadow: '0 3px 0 #111827',
+            boxShadow: '0 3px 0 #0f172a',
           }}
         >
           ⌖

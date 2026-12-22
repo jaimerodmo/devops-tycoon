@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CameraFocusTarget } from '../canvas/PixiCanvas.tsx';
+import type { AudioSettings, SoundEffectId } from '../audio/index.ts';
+import type { CameraFocusTarget, TacticalViewLens } from '../canvas/PixiCanvas.tsx';
 import {
   ALL_HARDWARE,
   ALL_TECH_TREE,
@@ -68,6 +69,11 @@ export interface HudOverlayProps {
   readonly lastCloudSaveAt: string | null;
   readonly externalNotice?: string | null;
   readonly onDismissExternalNotice?: () => void;
+  readonly viewLens?: TacticalViewLens;
+  readonly onSetViewLens?: (lens: TacticalViewLens) => void;
+  readonly audioSettings?: AudioSettings;
+  readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
+  readonly onPlaySfx?: (id: SoundEffectId) => void;
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onFocusChange?: (target: CameraFocusTarget | null) => void;
@@ -102,6 +108,11 @@ export function HudOverlay({
   lastCloudSaveAt,
   externalNotice = null,
   onDismissExternalNotice,
+  viewLens = 'normal',
+  onSetViewLens,
+  audioSettings,
+  onUpdateAudioSettings,
+  onPlaySfx,
   onSelectHardware,
   onSelectRack,
   onFocusChange,
@@ -144,6 +155,7 @@ export function HudOverlay({
     gameState.tick > 0 && currentNewsKey !== lastReadNewsKey && !newsOpen;
 
   const openWorldNews = (): void => {
+    onPlaySfx?.('newspaper_rustle');
     setLastReadNewsKey(currentNewsKey);
     setNewsToast(null);
     setTempBreakdownOpen(false);
@@ -352,6 +364,7 @@ export function HudOverlay({
   };
 
   const toggleTab = (tab: Exclude<DrawerTab, null>): void => {
+    onPlaySfx?.('ui_click');
     setTempBreakdownOpen(false);
     setOpenTab((current) => (current === tab ? null : tab));
   };
@@ -359,6 +372,7 @@ export function HudOverlay({
   const isOpsOpen = openTab === 'ops' || openTab === 'traffic';
 
   const openOpsDrawer = (subTab: OpsSubTab): void => {
+    onPlaySfx?.('ui_click');
     setTempBreakdownOpen(false);
     if (isOpsOpen && opsSubTab === subTab) {
       setOpenTab(null);
@@ -453,6 +467,7 @@ export function HudOverlay({
     gameState.speed === 2 || gameState.speed === 4 ? gameState.speed : 1;
 
   const handleTogglePause = (): void => {
+    onPlaySfx?.('ui_click');
     if (isPaused) {
       onDispatch({ type: 'RESUME' });
       if (gameState.speed === 0) {
@@ -464,6 +479,7 @@ export function HudOverlay({
   };
 
   const handleCycleSpeed = (): void => {
+    onPlaySfx?.('ui_click');
     const idx = RUNNING_SPEED_CYCLE.indexOf(activeRunSpeed);
     const nextSpeed =
       RUNNING_SPEED_CYCLE[(idx + 1) % RUNNING_SPEED_CYCLE.length];
@@ -1132,6 +1148,24 @@ export function HudOverlay({
                   </span>
                 </div>
               </div>
+
+              {onSetViewLens ? (
+                <button
+                  type="button"
+                  className={`hud-btn hud-temp-lens-btn ${
+                    viewLens === 'thermal' ? 'hud-btn-active' : ''
+                  }`}
+                  aria-pressed={viewLens === 'thermal'}
+                  onClick={() => {
+                    onPlaySfx?.('ui_click');
+                    onSetViewLens(viewLens === 'thermal' ? 'normal' : 'thermal');
+                  }}
+                >
+                  {viewLens === 'thermal'
+                    ? '👁 Cerrar Mapa Térmico'
+                    : '🔥 Ver Mapa Térmico en Sala'}
+                </button>
+              ) : null}
             </section>
           );
         })() : null}
@@ -1253,6 +1287,7 @@ export function HudOverlay({
             fallbackHostname={debugSession.hostname}
             onDispatch={onDispatch}
             onClose={handleCloseDebug}
+            onPlaySfx={onPlaySfx}
           />
         ) : openTab === 'power' ? (
           <PowerPanelSheet
@@ -2410,6 +2445,11 @@ export function HudOverlay({
         syncStatus={syncStatus}
         lastCloudSaveAt={lastCloudSaveAt}
         currentTick={gameState.tick}
+        audioSettings={audioSettings}
+        onUpdateAudioSettings={onUpdateAudioSettings}
+        onTestAudio={
+          onPlaySfx ? () => onPlaySfx('milestone_chime') : undefined
+        }
         onClose={() => setProfileOpen(false)}
         onSignOut={onSignOut}
         onManualSave={onManualSave}
@@ -2427,7 +2467,10 @@ export function HudOverlay({
       {newsOpen ? (
         <WorldNewsModal
           gameState={gameState}
-          onClose={() => setNewsOpen(false)}
+          onClose={() => {
+            onPlaySfx?.('newspaper_rustle');
+            setNewsOpen(false);
+          }}
         />
       ) : null}
     </div>

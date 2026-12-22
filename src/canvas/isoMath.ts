@@ -83,9 +83,29 @@ export const NETWORK_SLOTS: readonly FloorSlot[] = [
   { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
 ];
 
+export type TacticalViewLens = 'normal' | 'thermal' | 'electrical';
+
+export function cycleTacticalViewLens(
+  current: TacticalViewLens,
+): TacticalViewLens {
+  if (current === 'normal') return 'thermal';
+  if (current === 'thermal') return 'electrical';
+  return 'normal';
+}
+
+/**
+ * Smooth cinematic cubic ease-in-out curve for camera focus & restore tweens (04-ART-AUDIO-BIBLE.md §3.1).
+ */
+export function easeInOutCubic(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
 export const COOLING_SLOTS: readonly FloorSlot[] = [
   { id: 'ac_1', gx: 3, gy: 0, zone: 'cooling', label: 'A/C-1' },
   { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
+  { id: 'ac_3', gx: 4.5, gy: 0, zone: 'cooling', label: 'A/C-3' },
+  { id: 'ac_4', gx: 7, gy: 0, zone: 'cooling', label: 'A/C-4' },
 ];
 
 export const COMPUTE_SLOTS: readonly FloorSlot[] = [
@@ -99,7 +119,7 @@ export const COMPUTE_SLOTS: readonly FloorSlot[] = [
   { id: 'srv_6', gx: 4, gy: 4, zone: 'compute', label: 'R2-B' },
   { id: 'srv_7', gx: 5, gy: 4, zone: 'compute', label: 'R2-C' },
   { id: 'srv_8', gx: 6, gy: 4, zone: 'compute', label: 'R2-D' },
-  // Overflow Row 3 (gy = 6) if player builds > 8 compute nodes
+  // Overflow Row 3 (gy = 6) if player builds > 8 compute nodes / floor towers
   { id: 'srv_9', gx: 3, gy: 6, zone: 'compute', label: 'R3-A' },
   { id: 'srv_10', gx: 4, gy: 6, zone: 'compute', label: 'R3-B' },
   { id: 'srv_11', gx: 5, gy: 6, zone: 'compute', label: 'R3-C' },
@@ -109,6 +129,8 @@ export const COMPUTE_SLOTS: readonly FloorSlot[] = [
 export const POWER_SLOTS: readonly FloorSlot[] = [
   { id: 'ups_1', gx: 7, gy: 2, zone: 'power', label: 'SAI-1' },
   { id: 'ups_2', gx: 7, gy: 4, zone: 'power', label: 'SAI-2' },
+  { id: 'ups_3', gx: 7, gy: 1, zone: 'power', label: 'SAI-3' },
+  { id: 'ups_4', gx: 7, gy: 6, zone: 'power', label: 'SAI-4' },
 ];
 
 /**
@@ -208,7 +230,7 @@ export function drawDashedIsoDiamond(params: {
 
 /**
  * Draws a chunky 3-face isometric prism resting with its base diamond centered at (cx, cy).
- * Uses Jetpack Joyride bold #111827 outlines and distinct top/left/right shading.
+ * Uses Jetpack Joyride bold #0f172a outlines and distinct top/left/right shading.
  */
 export function drawIsoBox(params: {
   readonly g: Graphics;

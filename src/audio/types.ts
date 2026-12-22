@@ -1,0 +1,93 @@
+import type { OverclockTier } from '../data/index.ts';
+
+/**
+ * Canonical 14 procedural Web Audio SFX identifiers (04-ART-AUDIO-BIBLE.md §2.3).
+ */
+export type SoundEffectId =
+  | 'ui_click'
+  | 'power_toggle_on'
+  | 'power_toggle_off'
+  | 'overclock_step'
+  | 'ssh_key'
+  | 'ssh_ok'
+  | 'ssh_error'
+  | 'breaker_trip'
+  | 'breaker_reset'
+  | 'alarm_incident'
+  | 'door_bell'
+  | 'door_slide'
+  | 'newspaper_rustle'
+  | 'milestone_chime';
+
+/**
+ * Persistent user audio preferences stored in localStorage (`devops_tycoon_audio_v1`).
+ */
+export interface AudioSettings {
+  readonly muted: boolean;
+  readonly masterVolume: number;
+  readonly sfxVolume: number;
+  readonly ambienceVolume: number;
+}
+
+/**
+ * Lightweight telemetry snapshot driving continuous procedural room ambience.
+ */
+export interface AudioAmbienceTelemetry {
+  readonly poweredComputeCount: number;
+  readonly avgCpuLoadRatio: number;
+  readonly temperatureC: number;
+  readonly acTurboActive: boolean;
+  readonly maxOverclockTier: OverclockTier;
+  readonly powerOverloadActive: boolean;
+  readonly isBreakerTripped: boolean;
+  readonly isPaused: boolean;
+}
+
+export interface PlaySfxOptions {
+  /** Optional Overclock tier (0..2) to pitch-step `overclock_step` triad. */
+  readonly overclockTier?: OverclockTier;
+}
+
+export const AUDIO_STORAGE_KEY = 'devops_tycoon_audio_v1';
+export const MAX_CONCURRENT_VOICES = 8;
+
+export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
+  muted: false,
+  masterVolume: 0.7,
+  sfxVolume: 0.85,
+  ambienceVolume: 0.55,
+} as const;
+
+export const ALL_SOUND_EFFECT_IDS: readonly SoundEffectId[] = [
+  'ui_click',
+  'power_toggle_on',
+  'power_toggle_off',
+  'overclock_step',
+  'ssh_key',
+  'ssh_ok',
+  'ssh_error',
+  'breaker_trip',
+  'breaker_reset',
+  'alarm_incident',
+  'door_bell',
+  'door_slide',
+  'newspaper_rustle',
+  'milestone_chime',
+] as const;
+
+export const SFX_COOLDOWN_MS: Readonly<Record<SoundEffectId, number>> = {
+  ui_click: 30,
+  power_toggle_on: 80,
+  power_toggle_off: 80,
+  overclock_step: 60,
+  ssh_key: 35,
+  ssh_ok: 100,
+  ssh_error: 120,
+  breaker_trip: 500,
+  breaker_reset: 300,
+  alarm_incident: 1200,
+  door_bell: 400,
+  door_slide: 300,
+  newspaper_rustle: 200,
+  milestone_chime: 500,
+} as const;

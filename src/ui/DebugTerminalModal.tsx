@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { SoundEffectId } from '../audio/index.ts';
 import { HARDWARE_BY_ID, INCIDENT_CONFIG } from '../data/index.ts';
 import type {
   ActiveIncident,
@@ -17,6 +18,7 @@ export interface DebugTerminalModalProps {
   readonly fallbackHostname: string;
   readonly onDispatch: (action: GameAction) => void;
   readonly onClose: () => void;
+  readonly onPlaySfx?: (id: SoundEffectId) => void;
 }
 
 type ConsoleTone = 'prompt' | 'info' | 'ok' | 'warn' | 'err';
@@ -201,6 +203,7 @@ export function DebugTerminalModal({
   fallbackHostname,
   onDispatch,
   onClose,
+  onPlaySfx,
 }: DebugTerminalModalProps) {
   const nodeIncidents = gameState.activeIncidents.filter(
     (inc) => inc.targetHardwareId === hardwareId && inc.rootCause !== null,
@@ -406,6 +409,7 @@ export function DebugTerminalModal({
 
   const handleRunCmd = (cmd: DiagnosticCommand, cli: string): void => {
     if (isResolved || engineerLockedOut) return;
+    onPlaySfx?.('ssh_key');
     pendingRef.current = {
       kind: 'cmd',
       commandLabel: cli,
@@ -420,6 +424,7 @@ export function DebugTerminalModal({
 
   const handleApplyFix = (fixType: IncidentFixType, cli: string): void => {
     if (isResolved || engineerLockedOut) return;
+    onPlaySfx?.('ssh_key');
     pendingRef.current = {
       kind: 'fix',
       commandLabel: cli,

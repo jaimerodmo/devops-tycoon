@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { AudioSettings } from '../audio/index.ts';
 
 export interface AuthUserSummary {
   readonly id: string;
@@ -19,6 +20,9 @@ export interface ProfileSheetProps {
   readonly syncStatus: CloudSyncStatus;
   readonly lastCloudSaveAt: string | null;
   readonly currentTick: number;
+  readonly audioSettings?: AudioSettings;
+  readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
+  readonly onTestAudio?: () => void;
   readonly onClose: () => void;
   readonly onSignOut: () => Promise<void>;
   readonly onManualSave: () => Promise<void>;
@@ -42,6 +46,9 @@ export function ProfileSheet({
   syncStatus,
   lastCloudSaveAt,
   currentTick,
+  audioSettings,
+  onUpdateAudioSettings,
+  onTestAudio,
   onClose,
   onSignOut,
   onManualSave,
@@ -68,6 +75,10 @@ export function ProfileSheet({
     onClose();
   };
 
+  const masterPct = Math.round((audioSettings?.masterVolume ?? 0.65) * 100);
+  const sfxPct = Math.round((audioSettings?.sfxVolume ?? 0.8) * 100);
+  const ambiencePct = Math.round((audioSettings?.ambienceVolume ?? 0.45) * 100);
+
   return (
     <div
       className="hud-sheet-backdrop"
@@ -79,13 +90,13 @@ export function ProfileSheet({
         className="hud-profile-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label="Perfil y guardado en la nube"
+        aria-label="Perfil, audio y guardado en la nube"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="hud-sheet-handle" aria-hidden="true" />
 
         <div className="hud-drawer-header">
-          <h2 className="hud-drawer-title">Perfil y Nube</h2>
+          <h2 className="hud-drawer-title">Perfil y Ajustes</h2>
           <button
             type="button"
             className="hud-btn"
@@ -127,6 +138,118 @@ export function ProfileSheet({
               </span>
             </div>
           </div>
+
+          {audioSettings && onUpdateAudioSettings ? (
+            <div
+              className="hud-card hud-audio-card"
+              role="region"
+              aria-label="Audio Procedural del CPD"
+            >
+              <div className="hud-audio-header">
+                <span className="hud-card-title">🔊 Audio Procedural</span>
+                <span
+                  className={`hud-badge ${
+                    audioSettings.muted ? 'hud-badge-err' : 'hud-badge-ok'
+                  }`}
+                >
+                  {audioSettings.muted ? 'SILENCIADO' : 'ACTIVO'}
+                </span>
+              </div>
+
+              <div className="hud-audio-controls-row">
+                <button
+                  type="button"
+                  className={`hud-btn ${
+                    audioSettings.muted ? 'hud-btn-danger' : 'hud-btn-active'
+                  }`}
+                  aria-pressed={audioSettings.muted}
+                  onClick={() =>
+                    onUpdateAudioSettings({ muted: !audioSettings.muted })
+                  }
+                >
+                  {audioSettings.muted ? '🔇 Silenciado' : '🔊 Sonido ON'}
+                </button>
+                {onTestAudio ? (
+                  <button
+                    type="button"
+                    className="hud-btn"
+                    disabled={audioSettings.muted}
+                    onClick={onTestAudio}
+                  >
+                    ♪ Probar
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="hud-audio-sliders">
+                <label className="hud-audio-slider-row">
+                  <span className="hud-audio-slider-label">
+                    <span>General</span>
+                    <span className="hud-audio-slider-val">{masterPct}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    className="hud-audio-slider"
+                    aria-label="Volumen general"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={masterPct}
+                    disabled={audioSettings.muted}
+                    onChange={(e) =>
+                      onUpdateAudioSettings({
+                        masterVolume: Number(e.target.value) / 100,
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="hud-audio-slider-row">
+                  <span className="hud-audio-slider-label">
+                    <span>Efectos SFX</span>
+                    <span className="hud-audio-slider-val">{sfxPct}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    className="hud-audio-slider"
+                    aria-label="Volumen de efectos SFX"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={sfxPct}
+                    disabled={audioSettings.muted}
+                    onChange={(e) =>
+                      onUpdateAudioSettings({
+                        sfxVolume: Number(e.target.value) / 100,
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="hud-audio-slider-row">
+                  <span className="hud-audio-slider-label">
+                    <span>Ambiente CPD</span>
+                    <span className="hud-audio-slider-val">{ambiencePct}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    className="hud-audio-slider"
+                    aria-label="Volumen de ambiente de sala"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={ambiencePct}
+                    disabled={audioSettings.muted}
+                    onChange={(e) =>
+                      onUpdateAudioSettings({
+                        ambienceVolume: Number(e.target.value) / 100,
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+          ) : null}
 
           <div className="hud-profile-actions">
             <button
