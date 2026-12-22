@@ -6,6 +6,8 @@ import {
   HARDWARE_BY_ID,
   INCIDENT_CONFIG,
   INCIDENTS_BY_ID,
+  ONBOARDING_STEP_ORDER,
+  ONBOARDING_VETERAN_MIGRATION_TICK_THRESHOLD,
   POWER_CONFIG,
   RACK_CABINETS_BY_ID,
   SLA_CONFIG,
@@ -25,6 +27,7 @@ import type {
   HardwareId,
   IncidentId,
   IncidentRootCause,
+  OnboardingStepId,
   OverclockTier,
   RackCabinetId,
   RoomTier,
@@ -42,6 +45,7 @@ import {
   getThermalBand,
   syncRacksUsage,
 } from './modifiers.ts';
+import { createInitialOnboardingState } from './onboarding.ts';
 import { computeThermalPue, getGridTierDefinition } from './power.ts';
 import { createInitialState } from './simulation.ts';
 import { CURRENT_SAVE_VERSION } from './types.ts';
@@ -69,6 +73,7 @@ import type {
   LogEntry,
   LogLevel,
   MaintenanceFeedback,
+  OnboardingState,
   PendingDelivery,
   RackCabinetInstance,
   RoomState,
@@ -176,6 +181,7 @@ const VALID_FEEDBACK_TARGETS = new Set<'hardware' | 'desk' | 'room'>([
   'desk',
   'room',
 ]);
+const VALID_ONBOARDING_STEPS = new Set<OnboardingStepId>(ONBOARDING_STEP_ORDER);
 const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'BUY_RACK_CABINET',
   'SELL_RACK_CABINET',
@@ -209,6 +215,9 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'DECLINE_CONTRACT',
   'TERMINATE_CONTRACT',
   'ADVANCE_ERA',
+  'ADVANCE_ONBOARDING_STEP',
+  'SKIP_ONBOARDING',
+  'COMPLETE_ONBOARDING',
   'SET_SPEED',
   'PAUSE',
   'RESUME',
@@ -582,6 +591,13 @@ function deserializeActiveWorldEvent(
       ? raw.hardwarePriceMultiplier
       : def.hardwarePriceMultiplier;
 
+  const trafficMultiplier =
+    typeof raw.trafficMultiplier === 'number' &&
+    Number.isFinite(raw.trafficMultiplier) &&
+    raw.trafficMultiplier > 0
+      ? raw.trafficMultiplier
+      : def.trafficMultiplier;
+
   return {
     id: def.id,
     headline: readString(raw.headline, def.headline),
@@ -589,6 +605,7 @@ function deserializeActiveWorldEvent(
     illustrationKey: def.illustrationKey,
     electricityMultiplier,
     hardwarePriceMultiplier,
+    ...(trafficMultiplier !== undefined ? { trafficMultiplier } : {}),
     remainingTicks,
     totalTicks,
   };
@@ -613,6 +630,12 @@ function deserializeWorldEventHistory(
       entry.endedAtTick,
       startedAtTick + totalTicks,
     );
+    const trafficMultiplier =
+      typeof entry.trafficMultiplier === 'number' &&
+      Number.isFinite(entry.trafficMultiplier) &&
+      entry.trafficMultiplier > 0
+        ? entry.trafficMultiplier
+        : def.trafficMultiplier;
     sanitized.push({
       id: def.id,
       headline: readString(entry.headline, def.headline),
@@ -630,6 +653,7 @@ function deserializeWorldEventHistory(
         entry.hardwarePriceMultiplier > 0
           ? entry.hardwarePriceMultiplier
           : def.hardwarePriceMultiplier,
+      ...(trafficMultiplier !== undefined ? { trafficMultiplier } : {}),
       startedAtTick,
       endedAtTick,
       totalTicks,
@@ -1533,9 +1557,61 @@ export function serializeGameState(state: GameState): string {
   });
 }
 
+function deserializeOnboarding(raw: unknown, tick: number): OnboardingState {
+  if (!isRecord(raw)) {
+    return createInitialOnboardingState(
+      tick > ONBOARDING_VETERAN_MIGRATION_TICK_THRESHOLD,
+    );
+  }
+
+  const completed = readBoolean(raw.completed, false);
+  const skipped = readBoolean(raw.skipped, false);
+  const completedStepIds: OnboardingStepId[] = Array.isArray(
+    raw.completedStepIds,
+  )
+    ? Array.from(
+        new Set(
+          raw.completedStepIds.filter(
+            (step): step is OnboardingStepId =>
+              typeof step === 'string' &&
+              VALID_ONBOARDING_STEPS.has(step as OnboardingStepId),
+          ),
+        ),
+      )
+    : [];
+
+  if (completed || skipped) {
+    return {
+      completed,
+      skipped,
+      currentStepId: null,
+      completedStepIds,
+    };
+  }
+
+  const rawStep =
+    typeof raw.currentStepId === 'string' &&
+    VALID_ONBOARDING_STEPS.has(raw.currentStepId as OnboardingStepId)
+      ? (raw.currentStepId as OnboardingStepId)
+      : null;
+  const fallbackStep =
+    ONBOARDING_STEP_ORDER.find((id) => !completedStepIds.includes(id)) ?? null;
+  const currentStepId =
+    rawStep !== null && !completedStepIds.includes(rawStep)
+      ? rawStep
+      : fallbackStep;
+
+  return {
+    completed: currentStepId === null,
+    skipped: false,
+    currentStepId,
+    completedStepIds,
+  };
+}
+
 /**
  * Safely validates and hydrates a serialized GameState (JSON string or parsed object).
- * Applies safe defaults from createInitialState() for any missing, legacy (v0..v6), or corrupted fields
+ * Applies safe defaults from createInitialState() for any missing, legacy (v0..v7), or corrupted fields
  * so future schema additions never trigger a runtime crash or blank screen.
  */
 export function deserializeGameState(raw: unknown): GameState {
@@ -1742,6 +1818,7 @@ export function deserializeGameState(raw: unknown): GameState {
     money,
     completedTechIds,
   });
+  const onboarding = deserializeOnboarding(parsed.onboarding, tick);
   const logs = deserializeLogs(parsed.logs, defaults.logs, maxLogEntries);
   const recentFeedback = deserializeFeedback(parsed.recentFeedback);
   const lastActionResult = deserializeLastActionResult(parsed.lastActionResult);
@@ -1793,6 +1870,7 @@ export function deserializeGameState(raw: unknown): GameState {
     hasColdAisleContainment: room.hasColdAisleContainment,
     activeWorldEvent,
     worldEventHistory,
+    onboarding,
     logs,
     recentFeedback,
     lastActionResult,

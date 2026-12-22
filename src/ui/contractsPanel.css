@@ -1,0 +1,353 @@
+.contracts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.contracts-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.contracts-kpi-cell {
+  background: rgba(15, 23, 42, 0.9);
+  border: 2px solid #334155;
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+}
+
+.contracts-kpi-label {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.contracts-kpi-val {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.contracts-good {
+  color: #4ade80;
+}
+
+.contracts-warn {
+  color: #fbbf24;
+}
+
+.contracts-bad {
+  color: #f87171;
+}
+
+.contracts-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.contracts-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.contracts-section-title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #cbd5e1;
+}
+
+.contracts-section-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.contracts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.contract-card {
+  background: rgba(15, 23, 42, 0.92);
+  border: 2px solid #334155;
+  border-radius: 10px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 3px 0 #090e1a;
+}
+
+.contract-card-surge {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35), 0 3px 0 #090e1a;
+}
+
+.contract-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.contract-portrait {
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.contract-identity {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.contract-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.contract-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  line-height: 1.2;
+}
+
+.contract-arch-badge {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 900;
+  padding: 2px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.05em;
+  border: 1.5px solid #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.contract-arch-startup {
+  border-color: #38bdf8;
+  color: #7dd3fc;
+}
+
+.contract-arch-ecommerce {
+  border-color: #f59e0b;
+  color: #fcd34d;
+}
+
+.contract-arch-fintech {
+  border-color: #a78bfa;
+  color: #ddd6fe;
+}
+
+.contract-arch-enterprise_stream {
+  border-color: #22c55e;
+  color: #86efac;
+}
+
+.contract-metrics-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-surge-pill {
+  align-self: flex-start;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1.5px solid #f59e0b;
+  color: #fde68a;
+}
+
+.contract-tagline {
+  margin: 0;
+  font-size: 11px;
+  font-style: italic;
+  line-height: 1.35;
+  color: #cbd5e1;
+}
+
+.contract-sla-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.contract-sla-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-bar-track,
+.contract-time-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #020617;
+  border: 1px solid #334155;
+  overflow: hidden;
+}
+
+.contract-bar-fill {
+  height: 100%;
+  transition: width 180ms ease;
+}
+
+.contract-bar-good {
+  background: #22c55e;
+}
+
+.contract-bar-warn {
+  background: #f59e0b;
+}
+
+.contract-bar-bad {
+  background: #ef4444;
+}
+
+.contract-time-fill {
+  height: 100%;
+  background: #38bdf8;
+}
+
+.contract-active-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.contract-time-wrap {
+  flex: 1 1 130px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.contract-bonus-text {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.contract-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.contract-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 2px solid #0f172a;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.contract-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.contract-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.contract-btn-accept {
+  flex: 1 1 auto;
+  background: #16a34a;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+
+.contract-btn-decline {
+  flex: 0 0 auto;
+  background: #1e293b;
+  border-color: #475569;
+  color: #cbd5e1;
+}
+
+.contract-btn-terminate {
+  background: rgba(127, 29, 29, 0.35);
+  border-color: #991b1b;
+  color: #fecaca;
+}
+
+.contract-btn-armed {
+  background: #b91c1c;
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+
+.contracts-empty {
+  margin: 0;
+  padding: 12px;
+  text-align: center;
+  font-size: 12px;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1.5px dashed #334155;
+  border-radius: 8px;
+}

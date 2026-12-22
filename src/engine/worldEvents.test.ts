@@ -33,7 +33,7 @@ describe('world events & tower shop integration', () => {
     const seenIds = new Set<string>([state.activeWorldEvent.id]);
     const rotations: Array<{ prevId: string; nextId: string; totalTicks: number }> = [];
 
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 4000; i++) {
       const prevEvent = state.activeWorldEvent;
       state = stepTick(state, rng);
       const currEvent = state.activeWorldEvent;
@@ -68,8 +68,8 @@ describe('world events & tower shop integration', () => {
       );
     }
 
-    expect(rotations.length).toBeGreaterThanOrEqual(20);
-    expect(seenIds.size).toBeGreaterThanOrEqual(WORLD_EVENTS.length);
+    expect(rotations.length).toBeGreaterThanOrEqual(50);
+    expect(seenIds.size).toBe(WORLD_EVENTS.length);
   });
 
   it('applies hardwarePriceMultiplier to shop purchases and refunds exact paidCost on CANCEL_DELIVERY', () => {

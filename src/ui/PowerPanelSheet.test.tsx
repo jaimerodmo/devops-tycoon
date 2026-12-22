@@ -29,7 +29,7 @@ function makeState(overrides?: {
 }
 
 describe('Electrical Top HUD & PowerPanelSheet', () => {
-  it('renders clickable power pill with tariff indicator and conditional UPS discharge dot', () => {
+  it('renders clickable 2-row power pill without vestigial tariff chip and shows conditional UPS discharge dot', () => {
     const stateNormal = makeState({
       room: {
         totalPowerWatts: 1420,
@@ -57,7 +57,7 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
 
     expect(htmlNormal).toContain('aria-controls="power-panel-sheet"');
     expect(htmlNormal).toContain('1420W / 3500W');
-    expect(htmlNormal).toContain('hud-tariff-valley');
+    expect(htmlNormal).not.toContain('hud-tariff-');
     expect(htmlNormal).not.toContain('hud-ups-discharge-dot');
     expect(htmlNormal).not.toContain('⚡ Rearmar Cuadro');
 
@@ -86,7 +86,7 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
       />,
     );
 
-    expect(htmlDischarging).toContain('hud-tariff-peak');
+    expect(htmlDischarging).not.toContain('hud-tariff-');
     expect(htmlDischarging).toContain('hud-ups-discharge-dot');
     expect(htmlDischarging).toContain('hud-pill-power-err');
   });
@@ -222,6 +222,64 @@ describe('Electrical Top HUD & PowerPanelSheet', () => {
 
     expect(htmlSafe).toContain('Instalado: 2200W / 3500W contratados');
     expect(htmlSafe).not.toContain('hud-power-provision-warn');
+  });
+
+  it('computes Eco Mode projected savings using active Overclock multipliers and excluding OFFLINE_FAULT servers', () => {
+    const base = createInitialState();
+    const computeUnit = base.hardware.find((h) => h.category === 'compute')!;
+    const offlineFaultCopy = {
+      ...computeUnit,
+      id: 'srv_fault_offline',
+      hostname: 'srv-fault-01',
+      status: 'OFFLINE_FAULT' as const,
+      overclockTier: 2 as const,
+    };
+    const stateOc2: GameState = {
+      ...base,
+      hardware: [
+        ...base.hardware.map((h) =>
+          h.id === computeUnit.id
+            ? { ...h, overclockTier: 2 as const, status: 'ONLINE' as const }
+            : h,
+        ),
+        offlineFaultCopy,
+      ],
+    };
+    const stateNormal: GameState = {
+      ...base,
+      hardware: [
+        ...base.hardware.map((h) =>
+          h.id === computeUnit.id
+            ? { ...h, overclockTier: 0 as const, status: 'ONLINE' as const }
+            : h,
+        ),
+        offlineFaultCopy,
+      ],
+    };
+
+    const htmlOc2 = renderToStaticMarkup(
+      <PowerPanelSheet
+        gameState={stateOc2}
+        onClose={vi.fn()}
+        onOpenShop={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+    const htmlNormal = renderToStaticMarkup(
+      <PowerPanelSheet
+        gameState={stateNormal}
+        onClose={vi.fn()}
+        onOpenShop={vi.fn()}
+        onDispatch={vi.fn()}
+      />,
+    );
+
+    const ocMatch = htmlOc2.match(/Ahorro est\.:\s*-(\d+)W/);
+    const normMatch = htmlNormal.match(/Ahorro est\.:\s*-(\d+)W/);
+    expect(ocMatch).not.toBeNull();
+    expect(normMatch).not.toBeNull();
+    // OC Tier 2 (2.35x power) must show noticeably larger Eco Watt savings than OC Tier 0
+    expect(Number(ocMatch![1])).toBeGreaterThan(Number(normMatch![1]));
   });
 });
 

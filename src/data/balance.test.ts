@@ -25,6 +25,8 @@ import {
   INCIDENT_CONFIG,
   INCIDENT_FIX_BY_ROOT_CAUSE,
   INCIDENTS_BY_ID,
+  ONBOARDING_STEP_ORDER,
+  ONBOARDING_STEPS,
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
@@ -1977,5 +1979,15 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     // 4. Bounded Telemetry config
     expect(TELEMETRY_CONFIG.sampleIntervalTicks).toBe(5);
     expect(TELEMETRY_CONFIG.maxSamples).toBe(120);
+
+    // 5. Phase 2 narrative & onboarding invariants (16 World Events + 5 concise steps <= 140 chars)
+    expect(WORLD_EVENTS.length).toBeGreaterThanOrEqual(16);
+    expect(WORLD_EVENTS_BY_ID.evt_black_friday_hype.trafficMultiplier).toBe(1.25);
+    expect(ONBOARDING_STEP_ORDER).toHaveLength(5);
+    expect(ONBOARDING_STEPS).toHaveLength(5);
+    for (const step of ONBOARDING_STEPS) {
+      expect(step.copy.length).toBeLessThanOrEqual(140);
+      expect(step.ctaLabel.length).toBeGreaterThan(0);
+    }
   });
 });

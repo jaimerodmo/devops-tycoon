@@ -4,6 +4,8 @@
    ========================================================================== */
 
 .dbg-modal {
+  position: relative;
+  z-index: 50;
   pointer-events: auto;
   margin: 0 max(8px, env(safe-area-inset-right))
     max(8px, env(safe-area-inset-bottom))

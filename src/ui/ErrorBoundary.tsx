@@ -67,6 +67,8 @@ export class ErrorBoundary extends Component<
       <div
         role="alert"
         style={{
+          position: 'relative',
+          zIndex: 100,
           width: '100%',
           height: '100dvh',
           display: 'flex',

@@ -11,49 +11,99 @@
 .hud-top {
   pointer-events: auto;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: max(8px, env(safe-area-inset-top))
-    max(10px, env(safe-area-inset-right)) 8px
-    max(10px, env(safe-area-inset-left));
+  flex-direction: column;
+  gap: 4px;
+  padding: max(4px, env(safe-area-inset-top))
+    max(6px, env(safe-area-inset-right)) 4px
+    max(6px, env(safe-area-inset-left));
   background: linear-gradient(
     180deg,
-    rgba(2, 6, 23, 0.92) 0%,
-    rgba(15, 23, 42, 0.78) 100%
+    rgba(2, 6, 23, 0.94) 0%,
+    rgba(15, 23, 42, 0.84) 100%
   );
   border-bottom: 1px solid rgba(51, 65, 85, 0.85);
   backdrop-filter: blur(8px);
 }
 
-.hud-metrics {
+.hud-top-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
   min-width: 0;
-  flex: 1 1 auto;
+}
+
+.hud-top-row-secondary {
+  display: grid;
+  grid-template-columns:
+    minmax(76px, 1fr)
+    minmax(94px, 1.28fr)
+    minmax(68px, 0.9fr)
+    minmax(78px, 1fr);
+  gap: 4px;
+  width: 100%;
 }
 
 .hud-pill {
+  min-height: 44px;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  background: rgba(30, 41, 59, 0.9);
-  border: 1px solid rgba(71, 85, 105, 0.8);
+  justify-content: center;
+  gap: 4px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1.5px solid rgba(71, 85, 105, 0.85);
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.2;
+  font-size: 11px;
+  line-height: 1.15;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.hud-pill-money {
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  padding: 2px 7px;
+}
+
+.hud-money-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.1;
 }
 
 .hud-pill-era {
-  border-color: rgba(56, 189, 248, 0.55);
+  border-color: rgba(56, 189, 248, 0.6);
   color: #7dd3fc;
   font-weight: 700;
+}
+
+.hud-pill-era-ready {
+  border-color: #fbbf24;
+  background: rgba(120, 53, 15, 0.55);
+  color: #fde68a;
+  box-shadow: inset 0 -2px 0 #fbbf24;
+  animation: hud-era-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes hud-era-pulse {
+  0%,
+  100% {
+    box-shadow: inset 0 -2px 0 #fbbf24;
+  }
+  50% {
+    box-shadow:
+      inset 0 -2px 0 #fbbf24,
+      0 0 10px rgba(251, 191, 36, 0.45);
+  }
 }
 
 .hud-pill-label {
@@ -64,6 +114,11 @@
 
 .hud-pill-value {
   color: #f8fafc;
+  font-weight: 700;
+}
+
+.hud-pill-sep {
+  color: #64748b;
   font-weight: 700;
 }
 
@@ -84,6 +139,14 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+.hud-speed-group-compact {
+  display: inline-flex;
+}
+
+.hud-speed-group-wide {
+  display: none;
 }
 
 .hud-btn {
@@ -128,7 +191,8 @@
 
 .hud-btn-speed {
   min-width: 44px;
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 0 6px;
   font-family: var(--mono);
   font-size: 12px;
 }
@@ -169,15 +233,19 @@
 }
 
 .hud-drawer {
+  position: relative;
+  z-index: 25;
   pointer-events: auto;
   margin: 0 max(10px, env(safe-area-inset-right)) 0
     max(10px, env(safe-area-inset-left));
-  max-height: 44dvh;
+  max-height: 54dvh;
   overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.95);
-  border: 1px solid #334155;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  background: rgba(15, 23, 42, 0.96);
+  border: 2px solid #334155;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -195,9 +263,27 @@
 
 .hud-drawer-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 800;
   color: #f8fafc;
+}
+
+.hud-ops-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hud-ops-tab {
+  min-height: 44px;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hud-list {
@@ -260,21 +346,63 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 8px max(10px, env(safe-area-inset-right))
-    max(8px, env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
-  background: rgba(2, 6, 23, 0.92);
+  gap: 5px;
+  padding: 6px max(8px, env(safe-area-inset-right))
+    max(6px, env(safe-area-inset-bottom))
+    max(8px, env(safe-area-inset-left));
+  background: rgba(2, 6, 23, 0.94);
   border-top: 1px solid rgba(51, 65, 85, 0.85);
   backdrop-filter: blur(8px);
 }
 
 .hud-dock-btn {
   flex: 1 1 0;
-  min-height: 44px;
+  min-height: 48px;
   min-width: 44px;
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-toast-slot {
+  position: relative;
+  z-index: 35;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  padding: 0 max(10px, env(safe-area-inset-right)) 0
+    max(10px, env(safe-area-inset-left));
+}
+
+.hud-toast-notice {
+  pointer-events: auto;
+  width: min(92vw, 420px);
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(6, 95, 70, 0.95);
+  border: 2px solid #22c55e;
+  color: #dcfce7;
+  box-shadow: 0 8px 20px rgba(2, 6, 23, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.hud-toast-notice-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hud-toast-dismiss {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .hud-feedback-toast {
@@ -282,11 +410,12 @@
   align-self: center;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(30, 41, 59, 0.94);
-  border: 1px solid #475569;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1.5px solid #475569;
   color: #e2e8f0;
-  font-size: 12px;
+  font-size: 11.5px;
   font-family: var(--mono);
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.45);
 }
 
 .hud-section-title {
@@ -345,7 +474,10 @@
 }
 
 .hud-pill-power {
-  gap: 6px;
+  flex: 1.25 1 0;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 10.5px;
   border-color: rgba(56, 189, 248, 0.5);
 }
 
@@ -359,7 +491,7 @@
 }
 
 .hud-power-bar {
-  width: 34px;
+  width: 32px;
   height: 6px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.9);
@@ -387,81 +519,14 @@
 }
 
 .hud-net-delta {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-}
-
-.hud-bay-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  width: 100%;
-  margin-top: 6px;
-}
-
-.hud-bay-slot {
-  padding: 6px 5px;
-  border-radius: 8px;
-  border: 1px solid #475569;
-  background: rgba(15, 23, 42, 0.85);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 700;
-  color: #e2e8f0;
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hud-bay-slot-2u {
-  grid-column: span 2;
-  border-color: #fbbf24;
-  background: rgba(120, 53, 15, 0.45);
-  color: #fde68a;
-}
-
-.hud-bay-slot-1u {
-  border-color: #38bdf8;
-  background: rgba(3, 105, 161, 0.35);
-  color: #bae6fd;
-}
-
-.hud-bay-slot-infra {
-  border-color: #34d399;
-  background: rgba(6, 95, 70, 0.35);
-  color: #a7f3d0;
-}
-
-.hud-bay-slot-ups {
-  grid-column: span 2;
-  border-color: #f59e0b;
-  background: rgba(120, 53, 15, 0.55);
-  color: #fde68a;
-}
-
-.hud-bay-slot-pending {
-  border-style: dashed;
-  border-color: #38bdf8;
-  background: rgba(14, 116, 144, 0.2);
-  color: #7dd3fc;
-}
-
-.hud-bay-slot-empty {
-  border-style: dashed;
-  border-color: #475569;
-  background: rgba(2, 6, 23, 0.55);
-  color: #64748b;
+  line-height: 1.05;
 }
 
 .hud-tor-card {
   border-color: rgba(52, 211, 153, 0.55);
   background: rgba(6, 78, 59, 0.28);
-}
-
-.hud-tor-card-missing {
-  border-color: rgba(245, 158, 11, 0.75);
-  background: rgba(120, 53, 15, 0.32);
 }
 
 .hud-card-power-zone {
@@ -481,39 +546,17 @@
   color: #fde68a;
 }
 
-.hud-quick-mount-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 100%;
-  margin-top: 6px;
-}
-
-.hud-quick-mount-row .hud-btn {
-  flex: 1 1 120px;
-  font-size: 12px;
-  padding: 0 10px;
-}
-
 .hud-pill-btn {
   position: relative;
   appearance: none;
   margin: 0;
+  min-height: 44px;
+  min-width: 44px;
   color: inherit;
   cursor: pointer;
   border-color: rgba(56, 189, 248, 0.45);
   box-shadow: inset 0 -2px 0 rgba(56, 189, 248, 0.55);
   transition: transform 80ms ease, border-color 140ms ease, background 140ms ease;
-}
-
-.hud-pill-btn::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  min-height: 44px;
-  transform: translateY(-50%);
 }
 
 .hud-pill-btn:active {
@@ -525,6 +568,13 @@
   border-color: #38bdf8;
   background: rgba(3, 105, 161, 0.45);
   box-shadow: inset 0 -2px 0 #38bdf8;
+}
+
+.hud-pill-ops,
+.hud-pill-temp,
+.hud-pill-era {
+  padding: 0 5px;
+  overflow: hidden;
 }
 
 .hud-pill-rps-warn {
@@ -541,6 +591,7 @@
 
 .hud-traffic-sheet {
   touch-action: pan-y;
+  overscroll-behavior: contain;
 }
 
 .hud-sheet-handle {
@@ -609,45 +660,58 @@
   background: rgba(127, 29, 29, 0.28);
 }
 
-@media (max-width: 640px) {
+@media (min-width: 560px) {
   .hud-top {
-    gap: 6px;
     padding: max(6px, env(safe-area-inset-top))
-      max(8px, env(safe-area-inset-right)) 6px
-      max(8px, env(safe-area-inset-left));
+      max(10px, env(safe-area-inset-right)) 6px
+      max(10px, env(safe-area-inset-left));
   }
 
-  .hud-metrics {
-    gap: 4px;
+  .hud-top-row-primary {
+    justify-content: space-between;
   }
 
   .hud-pill {
-    font-size: 11px;
-    padding: 4px 6px;
-    gap: 4px;
+    font-size: 12px;
+    padding: 0 10px;
+    gap: 5px;
   }
 
-  .hud-power-bar {
-    width: 26px;
+  .hud-pill-money {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
   }
 
-  .hud-dock {
-    gap: 4px;
-    padding: 6px max(8px, env(safe-area-inset-right))
-      max(6px, env(safe-area-inset-bottom))
-      max(8px, env(safe-area-inset-left));
+  .hud-pill-power {
+    flex: 0 0 auto;
+    font-size: 12px;
+    padding: 0 10px;
+  }
+
+  .hud-net-delta {
+    font-size: 10.5px;
+  }
+
+  .hud-speed-group-compact {
+    display: none;
+  }
+
+  .hud-speed-group-wide {
+    display: inline-flex;
   }
 
   .hud-dock-btn {
-    padding: 0 4px;
-    font-size: 11px;
+    font-size: 12.5px;
+    padding: 0 10px;
   }
 }
 
 .hud-top-controls {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -655,18 +719,18 @@
   position: relative;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 10px;
-  gap: 6px;
+  padding: 0 8px;
+  gap: 4px;
 }
 
-.hud-profile-cloud {
+.hud-profile-gear {
   font-size: 16px;
   line-height: 1;
 }
 
 .hud-sync-dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
   display: inline-block;
   flex-shrink: 0;
@@ -705,7 +769,7 @@
 .hud-sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 50;
   pointer-events: auto;
   background: rgba(2, 6, 23, 0.72);
   backdrop-filter: blur(4px);
@@ -721,6 +785,7 @@
   max-height: 84dvh;
   overflow-y: auto;
   touch-action: pan-y;
+  overscroll-behavior: contain;
   background: #0f172a;
   border-top: 1px solid #334155;
   border-left: 1px solid #334155;
@@ -920,13 +985,6 @@
   color: #bbf7d0;
 }
 
-.hud-shop-item-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 /* Full-screen Mobile-First Auth Gate & Session Loading */
 .auth-gate-screen {
   width: 100%;
@@ -1031,71 +1089,10 @@
   text-underline-offset: 3px;
 }
 
-.auth-recovery-toast {
-  position: fixed;
-  top: max(12px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 60;
-  width: min(92vw, 420px);
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: rgba(6, 95, 70, 0.95);
-  border: 1px solid #22c55e;
-  color: #dcfce7;
-  box-shadow: 0 10px 25px rgba(2, 6, 23, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.auth-recovery-toast-close {
-  flex-shrink: 0;
-  min-width: 44px;
-  min-height: 44px;
-}
-
 /* =========================================================================
    Electrical HUD Pill Indicators, Priority Breaker Alert & Power Bottom Sheet
    (Mobile-First >= 44px touch targets, chunky #0f172a cartoon outlines)
    ========================================================================= */
-
-.hud-tariff-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: 5px;
-  border: 1.5px solid #0f172a;
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 900;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
-.hud-tariff-valley {
-  background: #16a34a;
-  color: #f0fdf4;
-  border-color: #0f172a;
-}
-
-.hud-tariff-flat {
-  background: #0284c7;
-  color: #f0f9ff;
-  border-color: #0f172a;
-}
-
-.hud-tariff-peak {
-  background: #ea580c;
-  color: #fff7ed;
-  border-color: #0f172a;
-}
 
 .hud-ups-discharge-dot {
   width: 9px;
@@ -1423,62 +1420,6 @@
   font-weight: 700;
 }
 
-.hud-tariff-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 8px;
-  border-radius: 8px;
-  border: 2px solid #0f172a;
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.hud-tariff-timeline {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
-  width: 100%;
-  margin: 4px 0;
-}
-
-.hud-tariff-step {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 4px 3px;
-  border-radius: 7px;
-  border: 1.5px solid #334155;
-  background: rgba(2, 6, 23, 0.55);
-  font-family: var(--mono);
-  font-size: 10px;
-  color: #94a3b8;
-  opacity: 0.65;
-}
-
-.hud-tariff-step-active {
-  opacity: 1;
-  border: 2px solid #0f172a;
-  font-weight: 900;
-  box-shadow: 0 2px 0 #0f172a;
-}
-
-.hud-tariff-step-valley.hud-tariff-step-active {
-  background: #16a34a;
-  color: #f0fdf4;
-}
-
-.hud-tariff-step-flat.hud-tariff-step-active {
-  background: #0284c7;
-  color: #f0f9ff;
-}
-
-.hud-tariff-step-peak.hud-tariff-step-active {
-  background: #ea580c;
-  color: #fff7ed;
-}
-
 .hud-power-ups-bar {
   height: 10px;
   border: 1.5px solid #0f172a;
@@ -1492,7 +1433,31 @@
   color: #7dd3fc;
 }
 
+.hud-grid-cta-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+
+.hud-btn-tech-link {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 2.5px solid #0f172a;
+  box-shadow: 0 3px 0 #0f172a;
+  background: #1e293b;
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.hud-btn-tech-link:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #0f172a;
+}
+
 .hud-grid-contract-btn {
+  flex: 1 1 auto;
   width: 100%;
   border: 2.5px solid #0f172a;
   box-shadow: 0 3px 0 #0f172a;
@@ -1506,6 +1471,8 @@
 
 /* Compact Thermal Breakdown Popover (opened via Top HUD TEMP pill) */
 .hud-temp-popover {
+  position: relative;
+  z-index: 25;
   pointer-events: auto;
   margin: 6px max(10px, env(safe-area-inset-right)) 0
     max(10px, env(safe-area-inset-left));
@@ -1606,7 +1573,8 @@
 .hud-pill-news {
   min-width: 44px;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
+  padding: 0 5px;
   border-color: rgba(244, 241, 234, 0.45);
   background: rgba(30, 41, 59, 0.94);
   box-shadow: inset 0 -2px 0 rgba(244, 241, 234, 0.45);
@@ -1632,6 +1600,17 @@
 .hud-news-pill-icon {
   font-size: 13px;
   line-height: 1;
+}
+
+.hud-news-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #38bdf8;
+  border: 1.5px solid #0f172a;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.9);
+  flex-shrink: 0;
+  animation: hud-pulse-dot 1.2s ease-in-out infinite;
 }
 
 /* Discrete Non-Blocking New Edition Toast */

@@ -611,7 +611,11 @@ export type WorldEventId =
   | 'evt_microwave_recycle'
   | 'evt_rack_screw_fire'
   | 'evt_quiet_day'
-  | 'evt_metaverse_auction';
+  | 'evt_metaverse_auction'
+  | 'evt_solar_siesta_surplus'
+  | 'evt_gpu_scalper_crash'
+  | 'evt_silicon_tariff_war'
+  | 'evt_black_friday_hype';
 
 export type WorldEventIllustrationKey =
   | 'oil_roundabout'
@@ -625,7 +629,11 @@ export type WorldEventIllustrationKey =
   | 'microwave_motherboards'
   | 'rack_screw_fire'
   | 'quiet_datacenter'
-  | 'metaverse_liquidation';
+  | 'metaverse_liquidation'
+  | 'solar_siesta_surplus'
+  | 'gpu_scalper_crash'
+  | 'silicon_tariff_war'
+  | 'black_friday_hype';
 
 export type WorldEventCategory =
   | 'energy_drop'
@@ -706,4 +714,20 @@ export interface ContractsConfig {
   readonly severeBreachMinTicks: number;
   readonly terminationPenaltyRatio: number;
   readonly starterContractId: ContractTemplateId;
+}
+
+export type OnboardingStepId =
+  | 'step_inspect_rack'
+  | 'step_order_install'
+  | 'step_power_oc'
+  | 'step_news_contract'
+  | 'step_ssh_debug';
+
+export interface OnboardingStepDefinition {
+  readonly id: OnboardingStepId;
+  readonly index: number;
+  readonly title: string;
+  readonly copy: string;
+  readonly targetHint: string;
+  readonly ctaLabel: string;
 }

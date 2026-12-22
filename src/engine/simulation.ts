@@ -38,6 +38,10 @@ import {
   isHardwareInstalled,
   syncRacksUsage,
 } from './modifiers.ts';
+import {
+  createInitialOnboardingState,
+  markOnboardingStepCompleted,
+} from './onboarding.ts';
 import { simulatePowerStep } from './power.ts';
 import { DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 import { simulateThermalStep } from './thermal.ts';
@@ -440,6 +444,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     hasColdAisleContainment: false,
     activeWorldEvent,
     worldEventHistory: [],
+    onboarding: createInitialOnboardingState(false),
     logs: initialLog.logs,
     recentFeedback: [],
     lastActionResult: null,
@@ -560,6 +565,9 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   nextLogId = engineerRes.nextLogId;
   recentFeedback = engineerRes.recentFeedback;
   nextFeedbackId = engineerRes.nextFeedbackId;
+  const onboarding = engineerRes.completedInstall
+    ? markOnboardingStepCompleted(state.onboarding, 'step_order_install')
+    : state.onboarding;
 
   const racks = syncRacksUsage(state.racks, hardware, pendingDeliveries);
 
@@ -1138,6 +1146,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     hasColdAisleContainment: room.hasColdAisleContainment,
     activeWorldEvent,
     worldEventHistory,
+    onboarding,
     logs,
     recentFeedback,
   };

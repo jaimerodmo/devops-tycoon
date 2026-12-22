@@ -17,8 +17,8 @@ export const WORLD_EVENTS_CONFIG: WorldEventsConfig = {
 } as const;
 
 /**
- * Catalog of 12 satirical tech/economic news events driving live electricity multipliers
- * and hardware shop price fluctuations.
+ * Catalog of 16 satirical tech/economic news events driving live electricity multipliers,
+ * hardware shop price fluctuations, and optional traffic spikes.
  */
 export const WORLD_EVENTS: readonly WorldEventDefinition[] = [
   {
@@ -140,6 +140,47 @@ export const WORLD_EVENTS: readonly WorldEventDefinition[] = [
     illustrationKey: 'metaverse_liquidation',
     electricityMultiplier: 0.9,
     hardwarePriceMultiplier: 0.82,
+  },
+  {
+    id: 'evt_solar_siesta_surplus',
+    category: 'energy_drop',
+    headline: 'Exceso solar tras siesta ibérica sincronizada: el kilovatio cae en picado',
+    subheadline:
+      'Millones de persianas bajadas a la vez y placas al 100% desploman la factura eléctrica.',
+    illustrationKey: 'solar_siesta_surplus',
+    electricityMultiplier: 0.55,
+    hardwarePriceMultiplier: 1.0,
+  },
+  {
+    id: 'evt_gpu_scalper_crash',
+    category: 'hardware_shift',
+    headline: 'Especuladores de GPUs liquidan stock en Wallapop por pánico bursátil',
+    subheadline:
+      'Trasteros llenos de silicio sin abrir inundan el mercado: servidores y piezas al -22% en tienda.',
+    illustrationKey: 'gpu_scalper_crash',
+    electricityMultiplier: 0.9,
+    hardwarePriceMultiplier: 0.78,
+  },
+  {
+    id: 'evt_silicon_tariff_war',
+    category: 'hardware_shift',
+    headline: 'Aranceles al silicio tras disputa diplomática por un cable HDMI',
+    subheadline:
+      'Aduanas retiene contenedores enteros mientras miden conectores con lupa; el hardware se encarece.',
+    illustrationKey: 'silicon_tariff_war',
+    electricityMultiplier: 1.12,
+    hardwarePriceMultiplier: 1.2,
+  },
+  {
+    id: 'evt_black_friday_hype',
+    category: 'energy_spike',
+    headline: 'Black Friday de freidoras smart satura la red eléctrica e Internet',
+    subheadline:
+      'Picos de +25% en peticiones web y tarifa eléctrica disparada mientras medio país caza chollos Wi-Fi.',
+    illustrationKey: 'black_friday_hype',
+    electricityMultiplier: 1.65,
+    hardwarePriceMultiplier: 0.95,
+    trafficMultiplier: 1.25,
   },
 ] as const;
 

@@ -1,5 +1,10 @@
-import { useEffect } from 'react';
-import type { GameState } from '../engine/index.ts';
+import { useEffect, useState } from 'react';
+import { WORLD_EVENTS_BY_ID } from '../data/index.ts';
+import type {
+  ActiveWorldEvent,
+  GameState,
+  WorldEventHistoryEntry,
+} from '../engine/index.ts';
 import { NewsEngravingSvg } from './NewsEngravingSvg.tsx';
 import {
   formatMarketMultiplier,
@@ -14,14 +19,77 @@ interface WorldNewsModalProps {
   readonly onClose: () => void;
 }
 
+function historyEntryToDisplayEvent(
+  entry: WorldEventHistoryEntry,
+): Pick<
+  ActiveWorldEvent,
+  | 'id'
+  | 'headline'
+  | 'subheadline'
+  | 'illustrationKey'
+  | 'electricityMultiplier'
+  | 'hardwarePriceMultiplier'
+  | 'trafficMultiplier'
+  | 'totalTicks'
+> {
+  const fallbackDef = WORLD_EVENTS_BY_ID[entry.id];
+  return {
+    id: entry.id,
+    headline: entry.headline || fallbackDef?.headline || 'Edición de archivo',
+    subheadline:
+      entry.subheadline ||
+      fallbackDef?.subheadline ||
+      'Crónica recuperada de la hemeroteca técnica.',
+    illustrationKey:
+      entry.illustrationKey ||
+      fallbackDef?.illustrationKey ||
+      'quiet_datacenter',
+    electricityMultiplier: entry.electricityMultiplier,
+    hardwarePriceMultiplier: entry.hardwarePriceMultiplier,
+    trafficMultiplier: entry.trafficMultiplier ?? fallbackDef?.trafficMultiplier,
+    totalTicks: entry.totalTicks,
+  };
+}
+
 export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
   const { activeWorldEvent, worldEventHistory, tick, currentEra } = gameState;
-  const category = getWorldEventCategory(activeWorldEvent);
+  const [selectedArchiveOffset, setSelectedArchiveOffset] = useState<
+    number | null
+  >(null);
+
+  // Newest-first interactive archive up to 10 past editions
+  const archiveEntries = [...worldEventHistory]
+    .slice(-10)
+    .reverse()
+    .map((entry, idx) => ({
+      entry,
+      editionNumber: Math.max(1, worldEventHistory.length - idx),
+    }));
+
+  const selectedArchived =
+    selectedArchiveOffset !== null
+      ? archiveEntries[selectedArchiveOffset] ?? null
+      : null;
+  const isViewingArchive = selectedArchived !== null;
+
+  const displayedEvent = selectedArchived
+    ? historyEntryToDisplayEvent(selectedArchived.entry)
+    : activeWorldEvent;
+
+  const category = getWorldEventCategory(displayedEvent);
   const sectionKicker = getNewsSectionKicker(category);
-  const elec = formatMarketMultiplier(activeWorldEvent.electricityMultiplier);
-  const hw = formatMarketMultiplier(activeWorldEvent.hardwarePriceMultiplier);
-  const editionNumber = worldEventHistory.length + 1;
-  const secondColumnCopy = getNewspaperSecondColumnCopy(activeWorldEvent);
+  const elec = formatMarketMultiplier(displayedEvent.electricityMultiplier);
+  const hw = formatMarketMultiplier(displayedEvent.hardwarePriceMultiplier);
+  const trafficMult = displayedEvent.trafficMultiplier ?? 1.0;
+  const trafficDeltaPct = Math.round((trafficMult - 1) * 100);
+  const hasTrafficModifier = trafficDeltaPct !== 0;
+
+  const currentEditionNumber = worldEventHistory.length + 1;
+  const displayedEditionNumber = selectedArchived
+    ? selectedArchived.editionNumber
+    : currentEditionNumber;
+  const secondColumnCopy = getNewspaperSecondColumnCopy(displayedEvent);
+
   const remainingPct = Math.max(
     0,
     Math.min(
@@ -33,19 +101,22 @@ export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
       ),
     ),
   );
-  const recentArchive = [...worldEventHistory].slice(-3).reverse();
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        if (selectedArchiveOffset !== null) {
+          setSelectedArchiveOffset(null);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, selectedArchiveOffset]);
 
   return (
     <div
@@ -80,34 +151,58 @@ export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
           <h1 className="news-masthead-title">EL DIARIO DEL SILICIO</h1>
 
           <div className="news-edition-bar">
-            <span>EDICIÓN Nº {editionNumber}</span>
             <span>
-              ERA {currentEra} · TICK {String(tick).padStart(4, '0')}
+              {isViewingArchive
+                ? `ARCHIVO · EDICIÓN Nº ${displayedEditionNumber}`
+                : `EDICIÓN Nº ${displayedEditionNumber}`}
+            </span>
+            <span>
+              {selectedArchived
+                ? `TICKS ${String(selectedArchived.entry.startedAtTick).padStart(4, '0')}–${String(selectedArchived.entry.endedAtTick).padStart(4, '0')}`
+                : `ERA ${currentEra} · TICK ${String(tick).padStart(4, '0')}`}
             </span>
             <span>2 BITS</span>
           </div>
         </header>
 
         <div className="news-scroll-body">
+          {/* Archive Banner when reading a past edition */}
+          {isViewingArchive ? (
+            <div className="news-archive-banner">
+              <span className="news-archive-stamp">
+                ARCHIVO · EDICIÓN Nº {displayedEditionNumber}
+              </span>
+              <button
+                type="button"
+                className="news-back-today-btn"
+                onClick={() => setSelectedArchiveOffset(null)}
+              >
+                ← Volver a Hoy
+              </button>
+            </div>
+          ) : null}
+
           {/* Section Kicker */}
           <div className="news-kicker-row">
             <span className="news-kicker-stamp">{sectionKicker}</span>
             <span className="news-kicker-ticks">
-              Restan {activeWorldEvent.remainingTicks}t
+              {selectedArchived
+                ? `Duración ${selectedArchived.entry.totalTicks}t`
+                : `Restan ${activeWorldEvent.remainingTicks}t`}
             </span>
           </div>
 
           {/* Main Serif Headline */}
           <h2 id="news-paper-headline" className="news-headline">
-            {activeWorldEvent.headline}
+            {displayedEvent.headline}
           </h2>
 
           {/* Monochrome Engraving Illustration */}
-          <NewsEngravingSvg illustrationKey={activeWorldEvent.illustrationKey} />
+          <NewsEngravingSvg illustrationKey={displayedEvent.illustrationKey} />
 
           {/* Two-Column Printed Newspaper Article Body */}
           <div className="news-columns">
-            <p className="news-lead-para">{activeWorldEvent.subheadline}</p>
+            <p className="news-lead-para">{displayedEvent.subheadline}</p>
             <p className="news-body-para">{secondColumnCopy}</p>
           </div>
 
@@ -117,14 +212,21 @@ export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
             aria-label="Impacto activo en el mercado"
           >
             <div className="news-impact-heading">
-              <span>IMPACTO EN EL MERCADO</span>
+              <span>
+                {isViewingArchive
+                  ? 'IMPACTO REGISTRADO EN ARCHIVO'
+                  : 'IMPACTO EN EL MERCADO'}
+              </span>
               <span className="news-impact-remaining">
-                {activeWorldEvent.remainingTicks} / {activeWorldEvent.totalTicks}{' '}
-                ticks restantes
+                {selectedArchived
+                  ? `Edición cerrada (${selectedArchived.entry.totalTicks}t)`
+                  : `${activeWorldEvent.remainingTicks} / ${activeWorldEvent.totalTicks} ticks restantes`}
               </span>
             </div>
 
-            <div className="news-impact-grid">
+            <div
+              className={`news-impact-grid ${hasTrafficModifier ? 'news-impact-grid-three' : ''}`}
+            >
               <div className={`news-impact-card news-impact-card-${elec.tone}`}>
                 <span className="news-impact-label">⚡ Coste Eléctrico</span>
                 <strong className="news-impact-value">
@@ -152,43 +254,79 @@ export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
                       : 'Catálogo estándar'}
                 </span>
               </div>
+
+              {hasTrafficModifier ? (
+                <div className="news-impact-card news-impact-card-surge">
+                  <span className="news-impact-label">📈 Tráfico Web</span>
+                  <strong className="news-impact-value">
+                    x{trafficMult.toFixed(2)} (
+                    {trafficDeltaPct > 0
+                      ? `+${trafficDeltaPct}%`
+                      : `${trafficDeltaPct}%`}
+                    )
+                  </strong>
+                  <span className="news-impact-tag">
+                    Oleada de demanda global
+                  </span>
+                </div>
+              ) : null}
             </div>
 
-            <div
-              className="news-duration-bar"
-              aria-label={`Vigencia restante: ${activeWorldEvent.remainingTicks} de ${activeWorldEvent.totalTicks} ticks`}
-            >
+            {!isViewingArchive ? (
               <div
-                className="news-duration-fill"
-                style={{ width: `${remainingPct}%` }}
-              />
-            </div>
+                className="news-duration-bar"
+                aria-label={`Vigencia restante: ${activeWorldEvent.remainingTicks} de ${activeWorldEvent.totalTicks} ticks`}
+              >
+                <div
+                  className="news-duration-fill"
+                  style={{ width: `${remainingPct}%` }}
+                />
+              </div>
+            ) : null}
           </section>
 
-          {/* Compact Recent Archive */}
-          {recentArchive.length > 0 ? (
+          {/* Interactive Hemeroteca (up to 10 past editions) */}
+          {archiveEntries.length > 0 ? (
             <section className="news-archive" aria-label="Ediciones anteriores">
-              <h3 className="news-archive-title">HEMEROTECA RECIENTE</h3>
+              <div className="news-archive-header">
+                <h3 className="news-archive-title">
+                  HEMEROTECA RECIENTE ({archiveEntries.length})
+                </h3>
+                <span className="news-archive-hint">
+                  Toca una edición para releerla
+                </span>
+              </div>
               <ul className="news-archive-list">
-                {recentArchive.map((entry, idx) => {
+                {archiveEntries.map(({ entry, editionNumber }, idx) => {
                   const eInfo = formatMarketMultiplier(
                     entry.electricityMultiplier,
                   );
                   const hInfo = formatMarketMultiplier(
                     entry.hardwarePriceMultiplier,
                   );
+                  const isActiveItem = selectedArchiveOffset === idx;
                   return (
                     <li
                       key={`${entry.id}-${entry.endedAtTick}-${idx}`}
-                      className="news-archive-item"
+                      className="news-archive-item-li"
                     >
-                      <span className="news-archive-headline">
-                        T:{String(entry.startedAtTick).padStart(4, '0')} ·{' '}
-                        {entry.headline}
-                      </span>
-                      <span className="news-archive-meta">
-                        ⚡ {eInfo.percentText} · 🛒 {hInfo.percentText}
-                      </span>
+                      <button
+                        type="button"
+                        className={`news-archive-item ${isActiveItem ? 'news-archive-item-active' : ''}`}
+                        aria-pressed={isActiveItem}
+                        onClick={() =>
+                          setSelectedArchiveOffset(isActiveItem ? null : idx)
+                        }
+                      >
+                        <span className="news-archive-headline">
+                          <strong>Nº{editionNumber}</strong> · T:
+                          {String(entry.startedAtTick).padStart(4, '0')} ·{' '}
+                          {entry.headline}
+                        </span>
+                        <span className="news-archive-meta">
+                          ⚡ {eInfo.percentText} · 🛒 {hInfo.percentText}
+                        </span>
+                      </button>
                     </li>
                   );
                 })}
