@@ -141,3 +141,15 @@ Capa dedicada `tacticalOverlayLayer` activada por botón táctil (`>= 44px`), si
 1. **Easing Cinematográfico de Cámara:** Al abrir `DebugTerminalModal`, seleccionar un Rack o volver a vista general, la interpolación usa `easeInOutCubic` (`0.38 s`) con encuadre calibrado para no quedar tapado por el teclado/modal en `375x812`.
 2. **Camera Shake Sutil (Trauma Amortiguado):** Desplazamiento máximo `±6 px` con decaimiento exponencial (`0.35 s`) disparado solo en **apagón (`isBreakerTripped`)**, **explosión de PSU** y **avance de Era**; se desactiva automáticamente si `window.matchMedia('(prefers-reduced-motion: reduce)').matches`.
 3. **Números Flotantes Económicos y de Hito:** Extensión del pool pre-asignado `floatingTexts` (`MAX_FLOATING_TEXTS = 6`) para mostrar ingresos de ciclo (`+$380`), pagos de contrato (`+$1,400`), reparaciones (`-4 Burnout`) y compras (`-$480`) con tipografía nítida `#f8fafc` sobre pill `#0f172a`, evitando saturación visual.
+
+---
+
+## 4. Ciclo 2 · Fase 3: Paisaje Sonoro Adaptativo "Lo-Fi Ops", Ducking y Háptica Móvil (`IN-4`)
+
+- **Bus Musical (`musicBus → musicFilter → compressor`):** Progresión cálida de piano eléctrico procedural (`Cmaj9 → Am9 → Fmaj9 → G6/9`) con pulso grave sutil cuando `avgCpuLoadRatio >= 0.65`.
+- **Control Estricto de Voces:** Toda nota musical usa `trackVoice()` y cede prioridad si `activeVoices >= MAX_CONCURRENT_VOICES - 2`, garantizando siempre **`<= 8` voces concurrentes** y margen para alertas críticas.
+- **Ducking en Modales (`setModalDucking(ducked)`):** Atenúa ganancia musical (`× 0.42`) y cierra filtro paso bajo (`2400 Hz → 720 Hz`) cuando se abren paneles de lectura o decisión.
+- **Silencio Limpio:** Detiene el secuenciador y pone `musicBus` a silencio inmediato en `muted`, `!musicEnabled`, `isPaused`, `!pageVisible`, `isBreakerTripped` o `dispose()`.
+- **Nuevos SFX Fase 3:** `runbook_trigger` (arpegio suave), `crew_hire` (tríada ascendente cálida) y `postmortem_complete` (acorde resolutivo); estéreo opcional cuando `createStereoPanner` esté disponible.
+- **Háptica Móvil Opcional:** `navigator.vibrate` encapsulado y desactivable (`hapticsEnabled`, `muted`) en conmutaciones de energía, overclock, apagón/rearme, contratación, postmortem e hitos.
+

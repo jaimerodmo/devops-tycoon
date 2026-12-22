@@ -1,9 +1,13 @@
 import {
   ACHIEVEMENTS_BY_ID,
   ALL_ACHIEVEMENTS,
+  ALL_CREW_ROLE_IDS,
+  ALL_RUNBOOK_IDS,
   BURNOUT_CONFIG,
+  CLIENT_TRUST_CONFIG,
   CONTRACTS_BY_ID,
   CONTRACTS_CONFIG,
+  CREW_ROLES_BY_ID,
   DEFAULT_DIFFICULTY_ID,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
@@ -11,8 +15,12 @@ import {
   INCIDENTS_BY_ID,
   ONBOARDING_STEP_ORDER,
   ONBOARDING_VETERAN_MIGRATION_TICK_THRESHOLD,
+  POSTMORTEM_CONFIG,
+  POSTMORTEM_TEMPLATES_BY_TRIGGER,
   POWER_CONFIG,
   RACK_CABINETS_BY_ID,
+  RUNBOOKS_BY_ID,
+  RUNBOOKS_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
   TELEMETRY_CONFIG,
@@ -24,6 +32,8 @@ import type {
   AchievementId,
   BurnoutStateId,
   ContractTemplateId,
+  CrewRoleId,
+  CrewShiftMode,
   DiagnosticCommand,
   DifficultyId,
   ElectricityTariffPeriod,
@@ -34,8 +44,11 @@ import type {
   IncidentRootCause,
   OnboardingStepId,
   OverclockTier,
+  PostmortemTakeawayId,
+  PostmortemTriggerKind,
   RackCabinetId,
   RoomTier,
+  RunbookRuleId,
   SlaTierId,
   TechId,
   ThermalStateId,
@@ -45,6 +58,7 @@ import {
   createInitialAchievementCounters,
   createInitialAchievementsState,
 } from './achievements.ts';
+import { createInitialCrewState } from './crew.ts';
 import {
   computeEraProgress,
   computeRoomResourceUsage,
@@ -55,7 +69,9 @@ import {
   syncRacksUsage,
 } from './modifiers.ts';
 import { createInitialOnboardingState } from './onboarding.ts';
+import { createInitialPostmortemsState } from './postmortems.ts';
 import { computeThermalPue, getGridTierDefinition } from './power.ts';
+import { createInitialAutomationState } from './runbooks.ts';
 import { createInitialState } from './simulation.ts';
 import { CURRENT_SAVE_VERSION } from './types.ts';
 import type {
@@ -65,8 +81,12 @@ import type {
   ActiveIncident,
   ActiveResearch,
   ActiveWorldEvent,
+  AutomationState,
   ContractOffer,
   ContractsState,
+  CrewMemberInstance,
+  CrewState,
+  CrewTaskKind,
   DeliveryStatus,
   EconomyState,
   EngineerState,
@@ -86,8 +106,11 @@ import type {
   MaintenanceFeedback,
   OnboardingState,
   PendingDelivery,
+  PostmortemRecord,
+  PostmortemsState,
   RackCabinetInstance,
   RoomState,
+  RunbookExecutionLog,
   SimulationSpeed,
   SlaState,
   TelemetrySample,
@@ -106,6 +129,20 @@ import {
 const VALID_ACHIEVEMENT_IDS = new Set<AchievementId>(
   ALL_ACHIEVEMENTS.map((a) => a.id),
 );
+const VALID_RUNBOOK_IDS = new Set<RunbookRuleId>(ALL_RUNBOOK_IDS);
+const VALID_CREW_ROLE_IDS = new Set<CrewRoleId>(ALL_CREW_ROLE_IDS);
+const VALID_CREW_SHIFT_MODES = new Set<CrewShiftMode>(['active', 'rest']);
+const VALID_CREW_TASK_KINDS = new Set<CrewTaskKind>([
+  'install_delivery',
+  'clean_filter',
+  'reset_breaker',
+  'fix_incident',
+]);
+const VALID_POSTMORTEM_TAKEAWAYS = new Set<PostmortemTakeawayId>([
+  'hardening',
+  'research_boost',
+  'client_transparency',
+]);
 const VALID_DIFFICULTIES = new Set<DifficultyId>(['cozy', 'standard', 'hardcore']);
 
 const VALID_ERAS = new Set<EraId>([1, 2, 3, 4]);
@@ -916,6 +953,18 @@ function deserializeContracts(
           entry.expiresAtTick,
           tick + CONTRACTS_CONFIG.offerRefreshTicks,
         ),
+        ...(typeof entry.clientTrustLevel === 'number' &&
+        Number.isFinite(entry.clientTrustLevel)
+          ? {
+              clientTrustLevel: Math.max(
+                0,
+                Math.min(
+                  CLIENT_TRUST_CONFIG.maxLevel,
+                  Math.floor(entry.clientTrustLevel),
+                ),
+              ),
+            }
+          : {}),
       });
     }
   }
@@ -991,6 +1040,18 @@ function deserializeContracts(
         availabilitySamples,
         currentSla,
         isSurgeActive: readBoolean(entry.isSurgeActive, false),
+        ...(typeof entry.clientTrustLevel === 'number' &&
+        Number.isFinite(entry.clientTrustLevel)
+          ? {
+              clientTrustLevel: Math.max(
+                0,
+                Math.min(
+                  CLIENT_TRUST_CONFIG.maxLevel,
+                  Math.floor(entry.clientTrustLevel),
+                ),
+              ),
+            }
+          : {}),
       });
     }
   }
@@ -999,6 +1060,18 @@ function deserializeContracts(
   const hasStarter = activeContracts.some((c) => c.isStarterBaseline);
   if (!hasStarter && defaults.activeContracts.length > 0) {
     activeContracts.unshift(defaults.activeContracts[0]);
+  }
+
+  const clientTrust: Record<string, number> = {};
+  if (isRecord(raw.clientTrust)) {
+    for (const [key, val] of Object.entries(raw.clientTrust)) {
+      if (Object.prototype.hasOwnProperty.call(CONTRACTS_BY_ID, key)) {
+        clientTrust[key] = Math.max(
+          0,
+          Math.min(CLIENT_TRUST_CONFIG.maxLevel, readNonNegInt(val, 0)),
+        );
+      }
+    }
   }
 
   return {
@@ -1011,6 +1084,7 @@ function deserializeContracts(
       raw.nextOfferRefreshTick,
       tick + CONTRACTS_CONFIG.offerRefreshTicks,
     ),
+    clientTrust,
   };
 }
 
@@ -1357,6 +1431,10 @@ function deserializeEconomy(
     lastTickElectricity,
     lastTickVariableElectricity,
     lastTickGridFixedCost,
+    lastTickCrewSalaries: readNonNegNumber(
+      src.lastTickCrewSalaries,
+      defaults.lastTickCrewSalaries,
+    ),
     energyCostPerTick: readNonNegNumber(
       src.energyCostPerTick,
       lastTickElectricity > 0 ? lastTickElectricity : computedEnergyCostPerTick,
@@ -1805,8 +1883,191 @@ function deserializeUpcomingWorldEvent(
   };
 }
 
+function deserializeAutomation(raw: unknown): AutomationState {
+  const defaults = createInitialAutomationState();
+  if (!isRecord(raw)) return defaults;
+
+  const enabledSet = new Set<RunbookRuleId>();
+  const enabledRuleIds: RunbookRuleId[] = [];
+  if (Array.isArray(raw.enabledRuleIds)) {
+    for (const item of raw.enabledRuleIds) {
+      if (
+        typeof item === 'string' &&
+        VALID_RUNBOOK_IDS.has(item as RunbookRuleId) &&
+        !enabledSet.has(item as RunbookRuleId)
+      ) {
+        const id = item as RunbookRuleId;
+        enabledSet.add(id);
+        enabledRuleIds.push(id);
+      }
+    }
+  }
+
+  const orderSeen = new Set<RunbookRuleId>();
+  const rulePriorityOrder: RunbookRuleId[] = [];
+  if (Array.isArray(raw.rulePriorityOrder)) {
+    for (const item of raw.rulePriorityOrder) {
+      if (
+        typeof item === 'string' &&
+        VALID_RUNBOOK_IDS.has(item as RunbookRuleId) &&
+        !orderSeen.has(item as RunbookRuleId)
+      ) {
+        const id = item as RunbookRuleId;
+        orderSeen.add(id);
+        rulePriorityOrder.push(id);
+      }
+    }
+  }
+  for (const id of ALL_RUNBOOK_IDS) {
+    if (!orderSeen.has(id)) rulePriorityOrder.push(id);
+  }
+
+  const cooldownsByRule: Record<RunbookRuleId, number> = {
+    ...defaults.cooldownsByRule,
+  };
+  if (isRecord(raw.cooldownsByRule)) {
+    for (const id of ALL_RUNBOOK_IDS) {
+      cooldownsByRule[id] = readNonNegInt(raw.cooldownsByRule[id], 0);
+    }
+  }
+
+  const executionLog: RunbookExecutionLog[] = [];
+  if (Array.isArray(raw.executionLog)) {
+    for (const item of raw.executionLog.slice(0, RUNBOOKS_CONFIG.maxLogEntries)) {
+      if (!isRecord(item)) continue;
+      if (
+        typeof item.ruleId !== 'string' ||
+        !VALID_RUNBOOK_IDS.has(item.ruleId as RunbookRuleId)
+      ) {
+        continue;
+      }
+      const def = RUNBOOKS_BY_ID[item.ruleId as RunbookRuleId];
+      executionLog.push({
+        tick: readNonNegInt(item.tick, 0),
+        ruleId: def.id,
+        summary: readString(item.summary, def.actionLabel),
+      });
+    }
+  }
+
+  return {
+    enabledRuleIds,
+    rulePriorityOrder,
+    cooldownsByRule,
+    totalAutoExecutions: readNonNegInt(raw.totalAutoExecutions, 0),
+    executionLog,
+  };
+}
+
+function deserializeCrew(raw: unknown): CrewState {
+  const defaults = createInitialCrewState();
+  if (!isRecord(raw)) return defaults;
+
+  const members: CrewMemberInstance[] = [];
+  const seenRoles = new Set<CrewRoleId>();
+  if (Array.isArray(raw.members)) {
+    for (const item of raw.members) {
+      if (!isRecord(item)) continue;
+      if (
+        typeof item.roleId !== 'string' ||
+        !VALID_CREW_ROLE_IDS.has(item.roleId as CrewRoleId)
+      ) {
+        continue;
+      }
+      const roleId = item.roleId as CrewRoleId;
+      if (seenRoles.has(roleId)) continue;
+      seenRoles.add(roleId);
+      const def = CREW_ROLES_BY_ID[roleId];
+      const shiftMode =
+        typeof item.shiftMode === 'string' &&
+        VALID_CREW_SHIFT_MODES.has(item.shiftMode as CrewShiftMode)
+          ? (item.shiftMode as CrewShiftMode)
+          : 'active';
+      const activeTaskKind =
+        typeof item.activeTaskKind === 'string' &&
+        VALID_CREW_TASK_KINDS.has(item.activeTaskKind as CrewTaskKind)
+          ? (item.activeTaskKind as CrewTaskKind)
+          : null;
+      members.push({
+        id: readString(item.id, `crew_${roleId}`),
+        roleId,
+        name: readString(item.name, def.defaultName),
+        hiredAtTick: readNonNegInt(item.hiredAtTick, 0),
+        shiftMode,
+        fatigue: readClampedNumber(item.fatigue, 0, 0, 100),
+        onBreakTicks: readNonNegInt(item.onBreakTicks, 0),
+        activeTaskKind,
+        activeTaskLabel:
+          typeof item.activeTaskLabel === 'string' ? item.activeTaskLabel : null,
+        taskRemainingTicks: readNonNegInt(item.taskRemainingTicks, 0),
+        targetHardwareId:
+          typeof item.targetHardwareId === 'string' ? item.targetHardwareId : null,
+      });
+    }
+  }
+
+  return {
+    members,
+    totalSalariesPaid: readNonNegNumber(raw.totalSalariesPaid, 0),
+  };
+}
+
+function deserializePostmortemRecord(raw: unknown): PostmortemRecord | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.triggerKind !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(
+      POSTMORTEM_TEMPLATES_BY_TRIGGER,
+      raw.triggerKind,
+    )
+  ) {
+    return null;
+  }
+  const triggerKind = raw.triggerKind as PostmortemTriggerKind;
+  const tpl = POSTMORTEM_TEMPLATES_BY_TRIGGER[triggerKind];
+  const chosenTakeawayId =
+    typeof raw.chosenTakeawayId === 'string' &&
+    VALID_POSTMORTEM_TAKEAWAYS.has(raw.chosenTakeawayId as PostmortemTakeawayId)
+      ? (raw.chosenTakeawayId as PostmortemTakeawayId)
+      : null;
+  return {
+    id: readString(raw.id, `pm_${triggerKind}_0`),
+    triggerKind,
+    title: readString(raw.title, tpl.title),
+    summary: readString(raw.summary, tpl.summary),
+    satiricalQuote: readString(raw.satiricalQuote, tpl.satiricalQuote),
+    sourceLabel: readString(raw.sourceLabel, 'CPD'),
+    createdAtTick: readNonNegInt(raw.createdAtTick, 0),
+    chosenTakeawayId,
+  };
+}
+
+function deserializePostmortems(raw: unknown): PostmortemsState {
+  const defaults = createInitialPostmortemsState();
+  if (!isRecord(raw)) return defaults;
+  const pending = deserializePostmortemRecord(raw.pending);
+  const history: PostmortemRecord[] = [];
+  if (Array.isArray(raw.history)) {
+    for (const item of raw.history.slice(0, POSTMORTEM_CONFIG.maxHistoryEntries)) {
+      const rec = deserializePostmortemRecord(item);
+      if (rec) history.push(rec);
+    }
+  }
+  return {
+    pending,
+    history,
+    resilienceBonus: readClampedNumber(
+      raw.resilienceBonus,
+      0,
+      0,
+      POSTMORTEM_CONFIG.maxResilienceBonus,
+    ),
+    lastGeneratedAtTick: readNullableNonNegInt(raw.lastGeneratedAtTick, null),
+  };
+}
+
 /**
- * Runs explicit step-by-step schema migrations from legacy saveVersion (v0..v9) up to CURRENT_SAVE_VERSION (v10).
+ * Runs explicit step-by-step schema migrations from legacy saveVersion (v0..v10) up to CURRENT_SAVE_VERSION (v11).
  */
 function migrateRawSaveToCurrent(
   raw: Record<string, unknown>,
@@ -1840,6 +2101,34 @@ function migrateRawSaveToCurrent(
         : { active: false, triggeredAtTick: null, vcMilestone: null },
       upcomingWorldEvent: migrated.upcomingWorldEvent ?? null,
       saveVersion: 10,
+    };
+  }
+
+  // v10 -> v11: add IF-THEN Runbooks (automation), DevOps Crew (crew),
+  // Blameless Postmortems (postmortems), economy.lastTickCrewSalaries, and contracts.clientTrust.
+  if (version < 11) {
+    const rawEconomy = isRecord(migrated.economy) ? { ...migrated.economy } : {};
+    if (typeof rawEconomy.lastTickCrewSalaries !== 'number') {
+      rawEconomy.lastTickCrewSalaries = 0;
+    }
+    const rawContracts = isRecord(migrated.contracts)
+      ? { ...migrated.contracts }
+      : {};
+    if (!isRecord(rawContracts.clientTrust)) {
+      rawContracts.clientTrust = {};
+    }
+    migrated = {
+      ...migrated,
+      economy: rawEconomy,
+      contracts: rawContracts,
+      automation: isRecord(migrated.automation)
+        ? migrated.automation
+        : createInitialAutomationState(),
+      crew: isRecord(migrated.crew) ? migrated.crew : createInitialCrewState(),
+      postmortems: isRecord(migrated.postmortems)
+        ? migrated.postmortems
+        : createInitialPostmortemsState(),
+      saveVersion: 11,
     };
   }
 
@@ -2137,6 +2426,9 @@ export function deserializeGameState(raw: unknown): GameState {
     worldEventHistory,
     onboarding,
     achievements,
+    automation: deserializeAutomation(migrated.automation),
+    crew: deserializeCrew(migrated.crew),
+    postmortems: deserializePostmortems(migrated.postmortems),
     logs,
     recentFeedback,
     lastActionResult,

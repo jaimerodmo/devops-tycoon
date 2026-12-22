@@ -432,6 +432,9 @@ describe('Phase 3 — Procedural Web Audio Engine (08-audio-juice)', () => {
       masterVolume: 0.4,
       sfxVolume: 0.9,
       ambienceVolume: 0.25,
+      musicVolume: 0.38,
+      musicEnabled: true,
+      hapticsEnabled: true,
     });
     engineB.dispose();
   });
@@ -542,5 +545,85 @@ describe('Phase 3 — Procedural Web Audio Engine (08-audio-juice)', () => {
       curr = next;
     }
     expect(sawDoorBell).toBe(true);
+  });
+
+  it('plays Lo-Fi Ops adaptive music with modal ducking, strict voice cap headroom, clean pause/blackout stop, and optional haptics', () => {
+    const mock = createMockAudioContext();
+    const vibrate = vi.fn(() => true);
+    let fakeNow = 1000;
+    const engine = new AudioEngine({
+      createAudioContext: () => mock.ctx,
+      storage: null,
+      now: () => fakeNow,
+      vibrate,
+    });
+
+    expect(engine.unlock()).toBe(true);
+
+    // Running state triggers Lo-Fi step and respects haptics on power_toggle_on
+    const baseTel = extractAudioAmbienceTelemetry(createInitialState(), false);
+    engine.updateAmbience(baseTel);
+    expect(engine.playLoFiStep()).toBe(true);
+    expect(engine.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_VOICES);
+
+    // High CPU load adapts chord voicing (still strictly bounded)
+    engine.updateAmbience({ ...baseTel, avgCpuLoadRatio: 0.85 });
+    expect(engine.playLoFiStep()).toBe(true);
+    expect(engine.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_VOICES);
+
+    // Modal ducking toggles cleanly
+    engine.setModalDucking(true);
+    expect(engine.isModalDucked()).toBe(true);
+    engine.setModalDucking(false);
+    expect(engine.isModalDucked()).toBe(false);
+
+    // Burst SFX never exceed MAX_CONCURRENT_VOICES and music yields headroom
+    for (const sfx of ALL_SOUND_EFFECT_IDS) {
+      fakeNow += 2000;
+      engine.playSfx(sfx);
+      expect(engine.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_VOICES);
+    }
+    expect(vibrate).toHaveBeenCalled();
+
+    // Music stops cleanly on pause, blackout, tab-hide, and mute/musicEnabled=false
+    engine.updateAmbience({ ...baseTel, isPaused: true });
+    expect(engine.playLoFiStep()).toBe(false);
+    expect(engine.isLoFiLoopRunning()).toBe(false);
+
+    engine.updateAmbience({ ...baseTel, isBreakerTripped: true });
+    expect(engine.playLoFiStep()).toBe(false);
+
+    engine.updateAmbience(baseTel);
+    engine.setPageVisible(false);
+    expect(engine.playLoFiStep()).toBe(false);
+    engine.setPageVisible(true);
+
+    vibrate.mockClear();
+    engine.updateSettings({ hapticsEnabled: false, musicEnabled: false });
+    expect(engine.triggerHaptic(20)).toBe(false);
+    expect(engine.playLoFiStep()).toBe(false);
+    expect(vibrate).not.toHaveBeenCalled();
+
+    // Phase 3 bridge mappings
+    const s0 = createInitialState({ initialBudget: 5000 });
+    const sHired = applyAction(s0, { type: 'HIRE_CREW_MEMBER', roleId: 'junior_ops' });
+    expect(
+      detectActionAudio({ type: 'HIRE_CREW_MEMBER', roleId: 'junior_ops' }, s0, sHired)?.id,
+    ).toBe('crew_hire');
+
+    const sAutoNext: GameState = {
+      ...s0,
+      tick: s0.tick + 1,
+      automation: {
+        ...s0.automation,
+        totalAutoExecutions: s0.automation.totalAutoExecutions + 1,
+      },
+    };
+    expect(
+      detectStateTransitionAudio(s0, sAutoNext).some((t) => t.id === 'runbook_trigger'),
+    ).toBe(true);
+
+    engine.dispose();
+    expect(engine.isLoFiLoopRunning()).toBe(false);
   });
 });

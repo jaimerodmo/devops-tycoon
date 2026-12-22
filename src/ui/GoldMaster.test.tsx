@@ -135,6 +135,9 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
       './errorBoundary.css',
       './techTreePanel.css',
       './financialCrisisModal.css',
+      './runbooksPanel.css',
+      './crewPanel.css',
+      './postmortemModal.css',
       '../canvas/pixiCanvas.css',
     ];
     for (const cssFile of cssFiles) {

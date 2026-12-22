@@ -817,3 +817,123 @@ export interface DevOpsRankDefinition {
   readonly minPoints: number;
 }
 
+// =============================================================================
+// Phase 3 (v2.0): Runbooks IF-THEN, DevOps Crew, Postmortems & Client Trust
+// =============================================================================
+
+export type RunbookRuleId =
+  | 'rb_temp_ac_turbo'
+  | 'rb_tariff_eco_shield'
+  | 'rb_disk_auto_clean'
+  | 'rb_oom_auto_restart'
+  | 'rb_filter_preventive'
+  | 'rb_surge_rate_limit';
+
+export interface RunbookDefinition {
+  readonly id: RunbookRuleId;
+  readonly name: string;
+  readonly conditionLabel: string;
+  readonly actionLabel: string;
+  readonly description: string;
+  readonly minEra: EraId;
+  readonly requiredTechId: TechId | null;
+  readonly cooldownTicks: number;
+  readonly defaultEnabled: boolean;
+}
+
+export interface RunbooksConfig {
+  readonly maxLogEntries: number;
+  readonly tempTurboOnC: number;
+  readonly tempTurboOffC: number;
+  readonly tariffEcoOnMultiplier: number;
+  readonly tariffEcoOffMultiplier: number;
+  readonly diskCleanThresholdRatio: number;
+  readonly filterMaintainThreshold: number;
+  readonly filterMaintainCost: number;
+  readonly surgeDropRatioThreshold: number;
+}
+
+export type CrewRoleId =
+  | 'junior_ops'
+  | 'sre_oncall'
+  | 'thermal_hw_eng'
+  | 'cloud_architect';
+
+export type CrewShiftMode = 'active' | 'rest';
+
+export interface CrewRoleDefinition {
+  readonly id: CrewRoleId;
+  readonly title: string;
+  readonly defaultName: string;
+  readonly bio: string;
+  readonly specialtySummary: string;
+  readonly minEra: EraId;
+  readonly hireCost: number;
+  readonly salaryPerTick: number;
+  readonly accentColorHex: number;
+  readonly hoodieColorHex: number;
+  readonly hoodieLightColorHex: number;
+  readonly workTicksBeforeBreak: number;
+  readonly breakDurationTicks: number;
+}
+
+export interface CrewConfig {
+  readonly maxCrewByRoomTier: Readonly<Record<RoomTier, number>>;
+  readonly fatiguePerWorkTick: number;
+  readonly fatigueRecoveryPerRestTick: number;
+  readonly restSalaryMultiplier: number;
+  readonly juniorInstallDurationTicks: number;
+  readonly juniorFilterCleanThreshold: number;
+  readonly juniorFilterCleanDurationTicks: number;
+  readonly sreBreakerResetTicks: number;
+  readonly sreIncidentFixTicks: number;
+  readonly thermalEngCoolingBonus: number;
+  readonly thermalEngFilterWearMultiplier: number;
+  readonly thermalEngFaultRepairTicks: number;
+  readonly cloudArchitectResearchEveryTicks: number;
+  readonly cloudArchitectSlaPenaltyMultiplier: number;
+}
+
+export type PostmortemTakeawayId =
+  | 'hardening'
+  | 'research_boost'
+  | 'client_transparency';
+
+export type PostmortemTriggerKind =
+  | 'inc_psu_burnout'
+  | 'inc_memory_leak_hang'
+  | 'inc_disk_full_logs'
+  | 'inc_traffic_spike'
+  | 'blackout_recovery';
+
+export interface PostmortemTakeawayOption {
+  readonly id: PostmortemTakeawayId;
+  readonly label: string;
+  readonly effectLabel: string;
+}
+
+export interface PostmortemTemplate {
+  readonly triggerKind: PostmortemTriggerKind;
+  readonly title: string;
+  readonly summary: string;
+  readonly satiricalQuote: string;
+  readonly takeaways: readonly PostmortemTakeawayOption[];
+}
+
+export interface PostmortemConfig {
+  readonly cooldownTicks: number;
+  readonly maxHistoryEntries: number;
+  readonly resilienceBonusPerHardening: number;
+  readonly maxResilienceBonus: number;
+  readonly researchBoostTicks: number;
+  readonly researchFallbackCredit: number;
+  readonly transparencyReputationBonus: number;
+}
+
+export interface ClientTrustConfig {
+  readonly maxLevel: number;
+  readonly payoutBonusPerLevel: number;
+  readonly completionBonusPerLevel: number;
+}
+
+

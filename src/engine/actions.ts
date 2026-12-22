@@ -1,10 +1,12 @@
 import {
   ACHIEVEMENTS_BY_ID,
+  ALL_RUNBOOK_IDS,
   BAILOUT_CONFIG,
   BURNOUT_CONFIG,
   COMPUTE_RESOURCE_CONFIG,
   CONTRACTS_BY_ID,
   CONTRACTS_CONFIG,
+  CREW_ROLES_BY_ID,
   DEFAULT_DIFFICULTY_ID,
   DIFFICULTY_PROFILES_BY_ID,
   ECONOMY_CONFIG,
@@ -21,17 +23,23 @@ import {
   POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
+  RUNBOOKS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
-import type { IncidentId, RoomTier } from '../data/index.ts';
+import type {
+  IncidentId,
+  PostmortemTriggerKind,
+  RoomTier,
+} from '../data/index.ts';
 import { evaluateAchievementsStep } from './achievements.ts';
 import {
   createActiveContractFromTemplate,
   rollContractOffers,
 } from './contracts.ts';
+import { getMaxCrewSlots } from './crew.ts';
 import {
   appendFeedback,
   appendLog,
@@ -53,11 +61,16 @@ import {
 } from './modifiers.ts';
 import { markOnboardingStepCompleted } from './onboarding.ts';
 import {
+  maybeQueuePostmortem,
+  resolvePostmortemTakeaway,
+} from './postmortems.ts';
+import {
   getGridTierDefinition,
   getNextGridTierDefinition,
   isServerInEcoMode,
 } from './power.ts';
 import { nextPrngStep } from './prng.ts';
+import { isRunbookUnlocked } from './runbooks.ts';
 import type {
   ActiveIncident,
   ActiveWorldEvent,
@@ -2015,6 +2028,13 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         'Main electrical breaker reset — power restored to CPD.',
       );
 
+      const nextPostmortems = maybeQueuePostmortem({
+        postmortems: state.postmortems,
+        tick: state.tick,
+        triggerKind: 'blackout_recovery',
+        sourceLabel: 'Cuadro Eléctrico',
+      });
+
       return acceptAction(
         {
           ...state,
@@ -2028,6 +2048,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
             ...state.economy,
             energyCostPerTick: usage.energyCostPerTick,
           },
+          postmortems: nextPostmortems,
           logs: logRes.logs,
           nextLogId: logRes.nextLogId,
         },
@@ -2698,6 +2719,22 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         remainingCount > 0 ? 'warning' : 'success',
       );
 
+      const pmTrigger: PostmortemTriggerKind | null =
+        matchedIncident.incidentId === 'inc_psu_burnout' ||
+        matchedIncident.incidentId === 'inc_memory_leak_hang' ||
+        matchedIncident.incidentId === 'inc_disk_full_logs' ||
+        matchedIncident.incidentId === 'inc_traffic_spike'
+          ? matchedIncident.incidentId
+          : null;
+      const nextPostmortems = pmTrigger
+        ? maybeQueuePostmortem({
+            postmortems: state.postmortems,
+            tick: state.tick,
+            triggerKind: pmTrigger,
+            sourceLabel: targetUnit?.hostname ?? 'CPD',
+          })
+        : state.postmortems;
+
       return acceptAction(
         {
           ...state,
@@ -2716,6 +2753,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
             totalOpexSpent: state.economy.totalOpexSpent + moneyCost,
           },
           engineer: nextEngineer,
+          postmortems: nextPostmortems,
           onboarding: markOnboardingStepCompleted(
             state.onboarding,
             'step_ssh_debug',
@@ -3639,11 +3677,17 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         return step.value;
       };
 
-      const newContract = createActiveContractFromTemplate(
+      const baseContract = createActiveContractFromTemplate(
         template,
         `ctr_${state.nextEntitySeq}`,
         state.tick,
       );
+      const newContract = {
+        ...baseContract,
+        payoutPerTick: offer.payoutPerTick,
+        completionBonus: offer.completionBonus,
+        clientTrustLevel: offer.clientTrustLevel ?? state.contracts.clientTrust[offer.templateId] ?? 0,
+      };
       const nextActiveContracts = [
         ...state.contracts.activeContracts,
         newContract,
@@ -3657,6 +3701,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         reputation: state.sla.reputation,
         activeContracts: nextActiveContracts,
         existingOffers: remainingOffers,
+        clientTrust: state.contracts.clientTrust,
         nextEntitySeq: state.nextEntitySeq + 1,
         rng,
       });
@@ -4473,6 +4518,283 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
           nextFeedbackId: fbRes.nextFeedbackId,
         },
         action,
+      );
+    }
+
+    case 'TOGGLE_RUNBOOK_RULE': {
+      const def = RUNBOOKS_BY_ID[action.ruleId];
+      if (!def) {
+        return rejectAction(state, action, `Runbook desconocido: ${action.ruleId}`);
+      }
+      if (
+        !isRunbookUnlocked(
+          action.ruleId,
+          state.currentEra,
+          state.research.completedTechIds,
+        )
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Runbook bloqueado: requiere investigar ${def.requiredTechId ?? `Era ${def.minEra}`}`,
+        );
+      }
+      const currentlyEnabled = state.automation.enabledRuleIds.includes(
+        action.ruleId,
+      );
+      const nextEnabled =
+        action.enabled !== undefined ? action.enabled : !currentlyEnabled;
+      const nextEnabledIds = nextEnabled
+        ? Array.from(new Set([...state.automation.enabledRuleIds, action.ruleId]))
+        : state.automation.enabledRuleIds.filter((id) => id !== action.ruleId);
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'runbook',
+        `Runbook "${def.name}" ${nextEnabled ? 'ACTIVADO' : 'PAUSADO'}.`,
+      );
+      return acceptAction(
+        {
+          ...state,
+          automation: {
+            ...state.automation,
+            enabledRuleIds: nextEnabledIds,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'REORDER_RUNBOOK_RULE': {
+      const currentOrder =
+        state.automation.rulePriorityOrder.length > 0
+          ? [...state.automation.rulePriorityOrder]
+          : [...ALL_RUNBOOK_IDS];
+      const idx = currentOrder.indexOf(action.ruleId);
+      if (idx < 0) {
+        return rejectAction(state, action, `Runbook no encontrado: ${action.ruleId}`);
+      }
+      const targetIdx = action.direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= currentOrder.length) {
+        return rejectAction(state, action, 'Ya está en el límite de prioridad.');
+      }
+      const [moved] = currentOrder.splice(idx, 1);
+      currentOrder.splice(targetIdx, 0, moved);
+      return acceptAction(
+        {
+          ...state,
+          automation: {
+            ...state.automation,
+            rulePriorityOrder: currentOrder,
+          },
+        },
+        action,
+      );
+    }
+
+    case 'HIRE_CREW_MEMBER': {
+      const roleDef = CREW_ROLES_BY_ID[action.roleId];
+      if (!roleDef) {
+        return rejectAction(state, action, `Rol desconocido: ${action.roleId}`);
+      }
+      if (state.currentEra < roleDef.minEra) {
+        return rejectAction(
+          state,
+          action,
+          `${roleDef.title} disponible desde Era ${roleDef.minEra}.`,
+        );
+      }
+      if (state.crew.members.some((m) => m.roleId === action.roleId)) {
+        return rejectAction(
+          state,
+          action,
+          `${roleDef.title} ya está en tu equipo.`,
+        );
+      }
+      const maxSlots = getMaxCrewSlots(state.room.roomTier);
+      if (state.crew.members.length >= maxSlots) {
+        return rejectAction(
+          state,
+          action,
+          `Equipo lleno (${state.crew.members.length}/${maxSlots} plazas en Tier ${state.room.roomTier}).`,
+        );
+      }
+      if (state.money < roleDef.hireCost) {
+        return rejectAction(
+          state,
+          action,
+          `Fondos insuficientes para contratar a ${roleDef.defaultName} ($${roleDef.hireCost}).`,
+        );
+      }
+
+      const member = {
+        id: `crew_${state.nextEntitySeq}`,
+        roleId: roleDef.id,
+        name: roleDef.defaultName,
+        hiredAtTick: state.tick,
+        shiftMode: 'active' as const,
+        fatigue: 0,
+        onBreakTicks: 0,
+        activeTaskKind: null,
+        activeTaskLabel: 'Incorporándose al CPD',
+        taskRemainingTicks: 0,
+        targetHardwareId: null,
+      };
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'crew',
+        `Contratado ${roleDef.defaultName} (${roleDef.title}) — -$${roleDef.hireCost} · $${roleDef.salaryPerTick.toFixed(2)}/t.`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        `+${roleDef.title}`,
+        'success',
+      );
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - roleDef.hireCost,
+          nextEntitySeq: state.nextEntitySeq + 1,
+          crew: {
+            ...state.crew,
+            members: [...state.crew.members, member],
+          },
+          economy: {
+            ...state.economy,
+            totalCapexSpent: state.economy.totalCapexSpent + roleDef.hireCost,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'FIRE_CREW_MEMBER': {
+      const target = state.crew.members.find((m) => m.id === action.memberId);
+      if (!target) {
+        return rejectAction(state, action, 'Especialista no encontrado.');
+      }
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'crew',
+        `${target.name} deja el turno en el CPD.`,
+      );
+      return acceptAction(
+        {
+          ...state,
+          crew: {
+            ...state.crew,
+            members: state.crew.members.filter((m) => m.id !== action.memberId),
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'SET_CREW_SHIFT': {
+      const target = state.crew.members.find((m) => m.id === action.memberId);
+      if (!target) {
+        return rejectAction(state, action, 'Especialista no encontrado.');
+      }
+      return acceptAction(
+        {
+          ...state,
+          crew: {
+            ...state.crew,
+            members: state.crew.members.map((m) =>
+              m.id === action.memberId
+                ? {
+                    ...m,
+                    shiftMode: action.shiftMode,
+                    activeTaskKind:
+                      action.shiftMode === 'rest' ? null : m.activeTaskKind,
+                    activeTaskLabel:
+                      action.shiftMode === 'rest'
+                        ? 'En descanso (50% salario)'
+                        : 'Retomando guardia',
+                    taskRemainingTicks:
+                      action.shiftMode === 'rest' ? 0 : m.taskRemainingTicks,
+                    targetHardwareId:
+                      action.shiftMode === 'rest' ? null : m.targetHardwareId,
+                  }
+                : m,
+            ),
+          },
+        },
+        action,
+      );
+    }
+
+    case 'COMPLETE_POSTMORTEM': {
+      const res = resolvePostmortemTakeaway({
+        postmortems: state.postmortems,
+        postmortemId: action.postmortemId,
+        takeawayId: action.takeawayId,
+        research: state.research,
+        money: state.money,
+        reputation: state.sla.reputation,
+      });
+      if (!res.accepted) {
+        return rejectAction(state, action, res.summary);
+      }
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'postmortem',
+        res.summary,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        res.summary,
+        'success',
+      );
+      return acceptAction(
+        {
+          ...state,
+          money: res.money,
+          research: res.research,
+          sla: {
+            ...state.sla,
+            reputation: res.reputation,
+          },
+          postmortems: res.postmortems,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+        res.summary,
       );
     }
   }

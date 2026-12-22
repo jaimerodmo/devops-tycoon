@@ -2,12 +2,15 @@ import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import type { Application } from 'pixi.js';
 import type { SoundEffectId } from '../audio/index.ts';
 import {
+  CREW_ROLES,
   HARDWARE_BY_ID,
   ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
 } from '../data/index.ts';
+import type { CrewRoleId } from '../data/index.ts';
 import type {
   DeliveryStatus,
+  EngineerState,
   FeedbackTone,
   GameState,
   MaintenanceFeedback,
@@ -151,6 +154,48 @@ const MAX_FLOATING_TEXTS = 6;
 const MAX_TACTICAL_FLOW_DOTS = 10;
 const MAX_UPS_BLACKOUT_BEACONS = 4;
 
+// Pre-allocated distinct walkable aisle loops for the 4 specialized Crew roles
+const CREW_PATROL_LOOPS: readonly (readonly GridPoint[])[] = [
+  [
+    { gx: 1, gy: 4 },
+    { gx: 2, gy: 4 },
+    { gx: 2, gy: 2 },
+    { gx: 1, gy: 2 },
+  ],
+  [
+    { gx: 4, gy: 1 },
+    { gx: 5, gy: 1 },
+    { gx: 5, gy: 3 },
+    { gx: 3, gy: 3 },
+  ],
+  [
+    { gx: 5, gy: 5 },
+    { gx: 6, gy: 5 },
+    { gx: 6, gy: 3 },
+    { gx: 4, gy: 5 },
+  ],
+  [
+    { gx: 2, gy: 6 },
+    { gx: 4, gy: 6 },
+    { gx: 2, gy: 5 },
+    { gx: 2, gy: 3 },
+  ],
+];
+
+const CREW_SYNTHETIC_ENGINEER: EngineerState = {
+  burnout: 10,
+  stateId: 'fresh',
+  lastManualActionTick: null,
+  lockoutRemainingTicks: 0,
+  microBreakCooldownRemaining: 0,
+  deskRestCooldownRemaining: 0,
+  activeTask: null,
+};
+
+const CREW_NOOP_REPAIR_COMPLETE = (): void => {
+  // Visual-only patrol/task completion callback; authoritative state lives in engine/crew.ts
+};
+
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 1.85;
 const DRAG_THRESHOLD_PX = 10;
@@ -267,6 +312,27 @@ export class ServerRoomScene {
 
   // Persistent animated characters & staged delivery install overlays
   private readonly engineerSprite = new DevOpsEngineerSprite();
+  private readonly crewSprites: readonly {
+    readonly roleId: CrewRoleId;
+    readonly sprite: DevOpsEngineerSprite;
+    readonly patrolStart: GridPoint;
+  }[] = CREW_ROLES.map((role, idx) => {
+    const startPts: readonly GridPoint[] = [
+      { gx: 1, gy: 4 },
+      { gx: 4, gy: 1 },
+      { gx: 5, gy: 5 },
+      { gx: 2, gy: 6 },
+    ];
+    const sprite = new DevOpsEngineerSprite({
+      hoodieColor: role.hoodieColorHex,
+      hoodieLightColor: role.hoodieLightColorHex,
+      accentColor: role.accentColorHex,
+    });
+    const pt = startPts[idx % startPts.length];
+    sprite.setGridPosition(pt.gx, pt.gy);
+    sprite.container.visible = false;
+    return { roleId: role.id, sprite, patrolStart: pt };
+  });
   private readonly courierSprite = new CourierSprite();
   private readonly stagedInstallCrate = new Container();
   private readonly installProgressContainer = new Container();
@@ -518,6 +584,7 @@ export class ServerRoomScene {
       this.engineerSprite.container,
       this.courierSprite.container,
       this.stagedInstallCrate,
+      ...this.crewSprites.map((c) => c.sprite.container),
     );
 
     this.tacticalFloorLayer.eventMode = 'none';
@@ -3577,7 +3644,8 @@ export class ServerRoomScene {
       (child) =>
         child !== this.engineerSprite.container &&
         child !== this.courierSprite.container &&
-        child !== this.stagedInstallCrate,
+        child !== this.stagedInstallCrate &&
+        !this.crewSprites.some((c) => c.sprite.container === child),
     );
     for (const child of toRemove) {
       this.sortableLayer.removeChild(child);
@@ -5182,6 +5250,61 @@ export class ServerRoomScene {
       onRepairComplete: this.triggerRepairCheckmark,
       onDeliveryStageChange: this.handleDeliveryStageChange,
     });
+
+    // 8b. Update hired DevOps Crew sprites (pre-allocated pool, 0 per-frame allocations)
+    const crewMembers = this.state.crew.members;
+    for (let i = 0; i < this.crewSprites.length; i++) {
+      const slot = this.crewSprites[i];
+      let hiredMember = null;
+      for (let j = 0; j < crewMembers.length; j++) {
+        if (crewMembers[j].roleId === slot.roleId) {
+          hiredMember = crewMembers[j];
+          break;
+        }
+      }
+      if (!hiredMember) {
+        slot.sprite.container.visible = false;
+        continue;
+      }
+      slot.sprite.container.visible = true;
+      const targetMeta =
+        hiredMember.targetHardwareId !== null
+          ? this.machineById.get(hiredMember.targetHardwareId) ?? null
+          : null;
+      const standTile = targetMeta
+        ? findAdjacentWalkableTile(
+            targetMeta.gx,
+            targetMeta.gy,
+            this.blockedTiles,
+          )
+        : null;
+      const faceTile = targetMeta
+        ? { gx: targetMeta.gx, gy: targetMeta.gy }
+        : null;
+      const tool: EngineerTool | null =
+        hiredMember.activeTaskKind !== null
+          ? hiredMember.roleId === 'sre_oncall'
+            ? 'laptop'
+            : 'wrench'
+          : null;
+      slot.sprite.update({
+        dt,
+        engineer: CREW_SYNTHETIC_ENGINEER,
+        blockedTiles: this.blockedTiles,
+        taskStandTile: standTile,
+        taskFaceTile: faceTile,
+        taskTool: tool,
+        deliveryInstall: null,
+        debugAtDesk: false,
+        patrolTiles: CREW_PATROL_LOOPS[i],
+        isPaused:
+          isPaused ||
+          hiredMember.shiftMode === 'rest' ||
+          hiredMember.onBreakTicks > 0,
+        onEmitFx: this.emitEngineerFx,
+        onRepairComplete: CREW_NOOP_REPAIR_COMPLETE,
+      });
+    }
 
     // 9. Update staged installation crate & chunky progress bar above destination while mounting
     const engDelivery = this.engineerSprite.getDeliveryInstallStatus();

@@ -120,6 +120,21 @@ export function ContractsPanel({ gameState, onDispatch }: ContractsPanelProps) {
                       >
                         {ARCHETYPE_BADGE_LABEL[contract.archetype]}
                       </span>
+                      {(() => {
+                        const trust =
+                          contract.clientTrustLevel ??
+                          contracts.clientTrust?.[contract.templateId] ??
+                          0;
+                        if (trust < 1) return null;
+                        return (
+                          <span
+                            className="contract-arch-badge"
+                            data-testid="contract-vip-badge"
+                          >
+                            {'★'.repeat(trust)} +{trust * 8}% VIP
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="contract-metrics-row">
                       <span>+{contract.demandRps} RPS</span>
@@ -221,6 +236,10 @@ export function ContractsPanel({ gameState, onDispatch }: ContractsPanelProps) {
           <div className="contracts-list">
             {contracts.availableOffers.map((offer) => {
               const hasSurge = offer.surgeMultiplier > 1.01;
+              const offerTrust =
+                offer.clientTrustLevel ??
+                contracts.clientTrust?.[offer.templateId] ??
+                0;
               return (
                 <article
                   key={offer.offerId}
@@ -242,6 +261,14 @@ export function ContractsPanel({ gameState, onDispatch }: ContractsPanelProps) {
                         >
                           {ARCHETYPE_BADGE_LABEL[offer.archetype]}
                         </span>
+                        {offerTrust >= 1 ? (
+                          <span
+                            className="contract-arch-badge"
+                            data-testid="offer-vip-badge"
+                          >
+                            {'★'.repeat(offerTrust)} +{offerTrust * 8}% VIP
+                          </span>
+                        ) : null}
                       </div>
                       <p className="contract-tagline">“{offer.tagline}”</p>
                     </div>

@@ -1,5 +1,6 @@
 import {
   CLIENT_CONTRACTS,
+  CLIENT_TRUST_CONFIG,
   CONTRACTS_BY_ID,
   CONTRACTS_CONFIG,
   SLA_CONFIG,
@@ -59,6 +60,7 @@ export function rollContractOffers(params: {
   readonly reputation: number;
   readonly activeContracts: readonly ActiveContract[];
   readonly existingOffers?: readonly ContractOffer[];
+  readonly clientTrust?: Readonly<Record<string, number>>;
   readonly nextEntitySeq: number;
   readonly rng: Rng;
   readonly targetCount?: number;
@@ -72,6 +74,7 @@ export function rollContractOffers(params: {
     reputation,
     activeContracts,
     existingOffers = [],
+    clientTrust = {},
     rng,
   } = params;
   const targetCount = params.targetCount ?? CONTRACTS_CONFIG.offerBoardSize;
@@ -121,6 +124,14 @@ export function rollContractOffers(params: {
       pool.splice(poolIdx, 1);
     }
 
+    const trustLevel = Math.max(
+      0,
+      Math.min(CLIENT_TRUST_CONFIG.maxLevel, Math.floor(clientTrust[chosen.id] ?? 0)),
+    );
+    const payoutMult = 1 + trustLevel * CLIENT_TRUST_CONFIG.payoutBonusPerLevel;
+    const bonusMult =
+      1 + trustLevel * CLIENT_TRUST_CONFIG.completionBonusPerLevel;
+
     offers.push({
       offerId: `offer_${nextEntitySeq++}`,
       templateId: chosen.id,
@@ -133,13 +144,14 @@ export function rollContractOffers(params: {
       surgeIntervalTicks: chosen.surgeIntervalTicks,
       targetSla: chosen.targetSla,
       durationTicks: chosen.durationTicks,
-      payoutPerTick: chosen.payoutPerTick,
-      completionBonus: chosen.completionBonus,
+      payoutPerTick: Math.round(chosen.payoutPerTick * payoutMult * 100) / 100,
+      completionBonus: Math.round(chosen.completionBonus * bonusMult),
       breachPenalty: chosen.breachPenalty,
       reputationSuccess: chosen.reputationSuccess,
       reputationFailure: chosen.reputationFailure,
       offeredAtTick: tick,
       expiresAtTick: tick + CONTRACTS_CONFIG.offerRefreshTicks,
+      clientTrustLevel: trustLevel,
     });
   }
 
@@ -173,6 +185,7 @@ export function createInitialContractsState(params: {
     currentEra: params.currentEra,
     reputation: params.reputation,
     activeContracts,
+    clientTrust: {},
     nextEntitySeq,
     rng: params.rng,
   });
@@ -184,6 +197,7 @@ export function createInitialContractsState(params: {
       completedCount: 0,
       breachedCount: 0,
       nextOfferRefreshTick: params.tick + CONTRACTS_CONFIG.offerRefreshTicks,
+      clientTrust: {},
     },
     nextEntitySeq: rolled.nextEntitySeq,
   };
@@ -299,6 +313,9 @@ export function settleContractsStep(params: {
   let reputationDelta = 0;
   let completedCount = params.contracts.completedCount;
   let breachedCount = params.contracts.breachedCount;
+  const nextClientTrust: Record<string, number> = {
+    ...(params.contracts.clientTrust ?? {}),
+  };
 
   const survivingContracts: ActiveContract[] = [];
 
@@ -339,6 +356,10 @@ export function settleContractsStep(params: {
       breachedCount += 1;
       contractPenalties += scaledPenalty;
       reputationDelta += contract.reputationFailure;
+      nextClientTrust[contract.templateId] = Math.max(
+        0,
+        (nextClientTrust[contract.templateId] ?? 0) - 1,
+      );
 
       const logRes = appendLog(
         logs,
@@ -375,6 +396,10 @@ export function settleContractsStep(params: {
         completedCount += 1;
         contractBonuses += contract.completionBonus;
         reputationDelta += contract.reputationSuccess;
+        nextClientTrust[contract.templateId] = Math.min(
+          CLIENT_TRUST_CONFIG.maxLevel,
+          (nextClientTrust[contract.templateId] ?? 0) + 1,
+        );
 
         const logRes = appendLog(
           logs,
@@ -437,6 +462,10 @@ export function settleContractsStep(params: {
         breachedCount += 1;
         contractPenalties += scaledPenalty;
         reputationDelta += contract.reputationFailure;
+        nextClientTrust[contract.templateId] = Math.max(
+          0,
+          (nextClientTrust[contract.templateId] ?? 0) - 1,
+        );
 
         const logRes = appendLog(
           logs,
@@ -488,6 +517,7 @@ export function settleContractsStep(params: {
       currentEra,
       reputation: projectedRep,
       activeContracts: survivingContracts,
+      clientTrust: nextClientTrust,
       nextEntitySeq,
       rng,
     });
@@ -503,6 +533,7 @@ export function settleContractsStep(params: {
       completedCount,
       breachedCount,
       nextOfferRefreshTick,
+      clientTrust: nextClientTrust,
     },
     tickContractRevenue,
     contractBonuses,

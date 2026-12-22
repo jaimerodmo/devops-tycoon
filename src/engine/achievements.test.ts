@@ -268,7 +268,7 @@ describe('Phase 4 Gold Master — 12 DevOps Achievements, Multi-Incident Edge Ca
   it('migrates v8 saves cleanly to v10 and round-trips unlocked achievements & counters losslessly', () => {
     let state = createInitialState({ seed: 2026, initialBudget: 10_000 });
     expect(state.saveVersion).toBe(CURRENT_SAVE_VERSION);
-    expect(CURRENT_SAVE_VERSION).toBe(10);
+    expect(CURRENT_SAVE_VERSION).toBe(11);
 
     state = applyAction(state, { type: 'BUY_RACK_CABINET' });
     for (let i = 0; i < 10; i++) {
@@ -290,7 +290,7 @@ describe('Phase 4 Gold Master — 12 DevOps Achievements, Multi-Incident Edge Ca
     delete v8Legacy.achievements;
 
     const migrated = deserializeGameState(v8Legacy);
-    expect(migrated.saveVersion).toBe(10);
+    expect(migrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
     expect(migrated.achievements.unlocked).toEqual([]);
     expect(migrated.achievements.counters.peakServedRps).toBeGreaterThanOrEqual(
       0,

@@ -78,6 +78,12 @@ export function resolveIsoFacing(from: GridPoint, to: GridPoint): IsoFacingResul
   return { facingX, facingBack };
 }
 
+export interface DevOpsEngineerStyleOptions {
+  readonly hoodieColor?: number;
+  readonly hoodieLightColor?: number;
+  readonly accentColor?: number;
+}
+
 /**
  * Modular, articulated Jetpack Joyride-style cartoon DevOps Engineer in PixiJS 8.
  * Features sharp #0f172a outlines, flat 2-tone shading, hierarchical limb/joint pivots,
@@ -87,6 +93,9 @@ export function resolveIsoFacing(from: GridPoint, to: GridPoint): IsoFacingResul
  */
 export class DevOpsEngineerSprite {
   public readonly container = new Container();
+  private readonly hoodieColor: number;
+  private readonly hoodieLightColor: number;
+  private readonly accentColor: number;
 
   // Dynamic ground shadow
   private readonly shadow = new Graphics();
@@ -199,10 +208,21 @@ export class DevOpsEngineerSprite {
   private codeCooldown = 0;
   private steamCooldown = 0;
 
-  constructor() {
+  constructor(style: DevOpsEngineerStyleOptions = {}) {
+    this.hoodieColor = style.hoodieColor ?? PALETTE.hoodie;
+    this.hoodieLightColor = style.hoodieLightColor ?? PALETTE.hoodieLight;
+    this.accentColor = style.accentColor ?? PALETTE.compute;
     this.buildCharacterRig();
     this.applyFacingVisibility();
     this.container.addChild(this.shadow, this.rig, this.successBadge);
+    this.syncScreenTransform();
+  }
+
+  public setGridPosition(gx: number, gy: number): void {
+    this.gx = gx;
+    this.gy = gy;
+    this.activePath = [];
+    this.pathGoalKey = '';
     this.syncScreenTransform();
   }
 
@@ -352,18 +372,18 @@ export class DevOpsEngineerSprite {
     // Cyan hoodie collar resting behind neck
     torsoG
       .roundRect(-9.4, -21.5, 15.6, 6.0, 3)
-      .fill({ color: PALETTE.hoodie })
+      .fill({ color: this.hoodieColor })
       .stroke({ color: PALETTE.outline, width: OUTLINE_CHAR });
 
-    // Base cyan-blue hoodie silhouette
+    // Base hoodie silhouette (distinct role color for Crew specialists)
     torsoG
       .roundRect(-9.0, -19.2, 18.8, 20.0, 6.0)
-      .fill({ color: PALETTE.hoodie })
+      .fill({ color: this.hoodieColor })
       .stroke({ color: PALETTE.outline, width: 2.4 });
-    // Cyan top shoulder highlight
+    // Top shoulder highlight
     torsoG
       .roundRect(-2.5, -18.2, 10.4, 5.4, 2.6)
-      .fill({ color: PALETTE.hoodieLight, alpha: 0.65 });
+      .fill({ color: this.hoodieLightColor, alpha: 0.65 });
 
     // Structured dark-slate technical vest panel worn over hoodie
     torsoG
@@ -374,11 +394,11 @@ export class DevOpsEngineerSprite {
     torsoG
       .roundRect(-0.8, -16.8, 8.4, 13.0, 2.6)
       .fill({ color: 0x334155 });
-    // Crisp vertical cyan zipper seam & collar V-piping
+    // Crisp vertical role-accent zipper seam & collar V-piping
     torsoG
       .moveTo(-0.8, -16.8)
       .lineTo(-0.8, -3.6)
-      .stroke({ color: PALETTE.compute, width: 1.5 });
+      .stroke({ color: this.accentColor, width: 1.5 });
     torsoG
       .moveTo(-3.4, -18.2)
       .lineTo(-0.8, -15.4)

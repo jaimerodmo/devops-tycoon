@@ -56,6 +56,7 @@ export function extractAudioAmbienceTelemetry(
     powerOverloadActive: state.room.powerOverloadActive,
     isBreakerTripped: state.room.isBreakerTripped,
     isPaused: isAutoPaused || state.status !== 'running' || state.speed === 0,
+    activeIncidentCount: state.activeIncidents.length,
   };
 }
 
@@ -81,6 +82,10 @@ export function detectStateTransitionAudio(
   const prevIncIds = new Set(prev.activeIncidents.map((i) => i.id));
   if (next.activeIncidents.some((i) => !prevIncIds.has(i.id))) {
     triggers.push({ id: 'alarm_incident' });
+  }
+
+  if (next.automation.totalAutoExecutions > prev.automation.totalAutoExecutions) {
+    triggers.push({ id: 'runbook_trigger' });
   }
 
   const prevDoorIds = new Set(
@@ -151,6 +156,10 @@ export function detectActionAudio(
       );
       return { id: stillOpen ? 'ssh_error' : 'ssh_ok' };
     }
+    case 'HIRE_CREW_MEMBER':
+      return { id: 'crew_hire' };
+    case 'COMPLETE_POSTMORTEM':
+      return { id: 'postmortem_complete' };
     case 'ADVANCE_ERA':
     case 'ACCEPT_CONTRACT':
     case 'RESOLVE_FINANCIAL_CRISIS':
@@ -169,6 +178,10 @@ export function detectActionAudio(
     case 'MAINTAIN_RACK':
     case 'TAKE_MICRO_BREAK':
     case 'SET_DIFFICULTY':
+    case 'TOGGLE_RUNBOOK_RULE':
+    case 'REORDER_RUNBOOK_RULE':
+    case 'SET_CREW_SHIFT':
+    case 'FIRE_CREW_MEMBER':
       return { id: 'ui_click' };
     default:
       return null;

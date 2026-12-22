@@ -275,3 +275,25 @@ export function IconLeaf(props: DevOpsIconProps) {
     </SvgBase>
   );
 }
+
+export function IconAutomation(props: DevOpsIconProps) {
+  return (
+    <SvgBase name="automation" {...props}>
+      <rect x="2.5" y="3" width="6" height="5" rx="1.2" />
+      <rect x="11.5" y="12" width="6" height="5" rx="1.2" />
+      <path d="M8.5 5.5h4a2 2 0 0 1 2 2V12" />
+      <path d="m12.5 10 2 2 2-2" />
+    </SvgBase>
+  );
+}
+
+export function IconCrew(props: DevOpsIconProps) {
+  return (
+    <SvgBase name="crew" {...props}>
+      <circle cx="7.2" cy="7" r="2.6" />
+      <path d="M2.5 16.2a4.7 4.7 0 0 1 9.4 0" />
+      <circle cx="13.8" cy="7.8" r="2" />
+      <path d="M12.4 16.2a3.7 3.7 0 0 1 5.1-2.5" />
+    </SvgBase>
+  );
+}

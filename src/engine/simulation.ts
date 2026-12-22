@@ -2,6 +2,7 @@ import {
   ACHIEVEMENTS_BY_ID,
   BAILOUT_CONFIG,
   BURNOUT_CONFIG,
+  CREW_CONFIG,
   DEFAULT_DIFFICULTY_ID,
   DIFFICULTY_PROFILES_BY_ID,
   ECONOMY_CONFIG,
@@ -28,6 +29,11 @@ import {
   createInitialContractsState,
   settleContractsStep,
 } from './contracts.ts';
+import {
+  computeCrewPassiveBonuses,
+  createInitialCrewState,
+  stepCrewMembers,
+} from './crew.ts';
 import { evaluateIncidentsStep } from './incidents.ts';
 import {
   appendLog,
@@ -50,8 +56,16 @@ import {
   createInitialOnboardingState,
   markOnboardingStepCompleted,
 } from './onboarding.ts';
+import {
+  createInitialPostmortemsState,
+  maybeQueuePostmortem,
+} from './postmortems.ts';
 import { simulatePowerStep } from './power.ts';
 import { DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
+import {
+  createInitialAutomationState,
+  evaluateRunbooksStep,
+} from './runbooks.ts';
 import { simulateThermalStep } from './thermal.ts';
 import {
   computeBaseTrafficRps,
@@ -432,6 +446,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       lastTickElectricity: 0,
       lastTickVariableElectricity: 0,
       lastTickGridFixedCost: usage.gridFixedCostPerTick,
+      lastTickCrewSalaries: 0,
       energyCostPerTick: usage.energyCostPerTick,
       lastTickOpex: 0,
       lastTickNetIncome: 0,
@@ -474,6 +489,9 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     worldEventHistory: [],
     onboarding: createInitialOnboardingState(false),
     achievements: createInitialAchievementsState(),
+    automation: createInitialAutomationState(),
+    crew: createInitialCrewState(),
+    postmortems: createInitialPostmortemsState(),
     logs: initialLog.logs,
     recentFeedback: [],
     lastActionResult: null,
@@ -529,6 +547,10 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   let completedTechIds = [...state.research.completedTechIds];
   let activeResearch = state.research.activeResearch;
   const currentEra = state.currentEra;
+  const crewBonuses = computeCrewPassiveBonuses(state.crew);
+  let automation = state.automation;
+  let crew = state.crew;
+  let postmortems = state.postmortems;
 
   // =========================================================================
   // STEP 1: Pending hardware deliveries, engineer tasks & research progression
@@ -659,7 +681,12 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     BURNOUT_CONFIG.lockoutPausesResearch &&
     (wasLockedOut || engineer.lockoutRemainingTicks > 0);
   if (activeResearch !== null && !researchPausedByLockout) {
-    const remainingTicks = activeResearch.remainingTicks - 1;
+    const researchStep =
+      crewBonuses.researchBonusActive &&
+      nextTick % CREW_CONFIG.cloudArchitectResearchEveryTicks === 0
+        ? 2
+        : 1;
+    const remainingTicks = activeResearch.remainingTicks - researchStep;
     if (remainingTicks <= 0) {
       const finishedNode = TECH_BY_ID[activeResearch.techId];
       completedTechIds = [...completedTechIds, activeResearch.techId];
@@ -760,13 +787,30 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   // =========================================================================
   // STEP 4: Room thermodynamics (temperature, cooling, shutdown hysteresis)
   // =========================================================================
+  const thermalModifiers =
+    crewBonuses.coolingCapacityBonus > 0
+      ? {
+          ...modifiers,
+          coolingCapacityMultiplier:
+            modifiers.coolingCapacityMultiplier *
+            (1 + crewBonuses.coolingCapacityBonus),
+        }
+      : modifiers;
+  const preThermalFilters =
+    crewBonuses.filterWearMultiplier < 1
+      ? new Map(
+          hardware
+            .filter((u) => u.category === 'cooling')
+            .map((u) => [u.id, u.filterHealth]),
+        )
+      : null;
   const thermalRes = simulateThermalStep({
     tick: nextTick,
     room,
     racks,
     hardware,
     activeIncidents,
-    modifiers,
+    modifiers: thermalModifiers,
     hasColdAisleContainment:
       state.hasColdAisleContainment ||
       room.hasColdAisleContainment ||
@@ -777,6 +821,16 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   });
   room = thermalRes.room;
   hardware = [...thermalRes.hardware];
+  if (preThermalFilters !== null) {
+    hardware = hardware.map((u) => {
+      if (u.category !== 'cooling') return u;
+      const before = preThermalFilters.get(u.id);
+      if (before === undefined || u.filterHealth >= before) return u;
+      const wear = before - u.filterHealth;
+      const reducedWear = wear * crewBonuses.filterWearMultiplier;
+      return { ...u, filterHealth: Math.max(0, before - reducedWear) };
+    });
+  }
   const currentThermalBand = thermalRes.thermalBand;
   logs = thermalRes.logs;
   nextLogId = thermalRes.nextLogId;
@@ -847,7 +901,9 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     reputation,
     tickAvailability: traffic.tickAvailability,
     modifiers,
-    incidentProbMultiplier: difficultyProfile.incidentProbMultiplier,
+    incidentProbMultiplier:
+      difficultyProfile.incidentProbMultiplier *
+      Math.max(0.1, 1 - postmortems.resilienceBonus),
     incidentCooldownMultiplier: difficultyProfile.incidentCooldownMultiplier,
     nextEntitySeq,
     logs,
@@ -868,6 +924,72 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       SLA_CONFIG.minReputation,
       Math.min(SLA_CONFIG.maxReputation, reputation + incidentRes.reputationDelta),
     );
+  }
+
+  // Step 6b: Declarative IF-THEN Runbooks evaluation (zero engineer burnout)
+  const runbooksRes = evaluateRunbooksStep({
+    tick: nextTick,
+    currentEra,
+    completedTechIds,
+    automation,
+    hardware,
+    room,
+    traffic,
+    activeIncidents,
+    tariffMultiplier: activeWorldEvent.electricityMultiplier,
+    money,
+    overdraftLimit: difficultyProfile.overdraftLimit,
+    logs,
+    nextLogId,
+    maxLogEntries,
+    recentFeedback,
+    nextFeedbackId,
+  });
+  automation = runbooksRes.automation;
+  hardware = [...runbooksRes.hardware];
+  room = runbooksRes.room;
+  traffic = runbooksRes.traffic;
+  activeIncidents = [...runbooksRes.activeIncidents];
+  money = runbooksRes.money;
+  logs = runbooksRes.logs;
+  nextLogId = runbooksRes.nextLogId;
+  recentFeedback = runbooksRes.recentFeedback;
+  nextFeedbackId = runbooksRes.nextFeedbackId;
+
+  // Step 6c: DevOps Crew parallel specialist tasks & salaries
+  const crewRes = stepCrewMembers({
+    tick: nextTick,
+    crew,
+    racks: prePowerRacks,
+    hardware,
+    pendingDeliveries,
+    activeIncidents,
+    room,
+    nextEntitySeq,
+    logs,
+    nextLogId,
+    maxLogEntries,
+    recentFeedback,
+    nextFeedbackId,
+  });
+  crew = crewRes.crew;
+  hardware = [...crewRes.hardware];
+  pendingDeliveries = [...crewRes.pendingDeliveries];
+  activeIncidents = [...crewRes.activeIncidents];
+  room = crewRes.room;
+  nextEntitySeq = crewRes.nextEntitySeq;
+  const lastTickCrewSalaries = crewRes.lastTickCrewSalary;
+  logs = crewRes.logs;
+  nextLogId = crewRes.nextLogId;
+  recentFeedback = crewRes.recentFeedback;
+  nextFeedbackId = crewRes.nextFeedbackId;
+  for (const trig of crewRes.triggeredPostmortems) {
+    postmortems = maybeQueuePostmortem({
+      postmortems,
+      tick: nextTick,
+      triggerKind: trig.triggerKind,
+      sourceLabel: trig.sourceLabel,
+    });
   }
 
   const syncedRacks = syncRacksUsage(prePowerRacks, hardware, pendingDeliveries);
@@ -921,7 +1043,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     reputation,
     tickAvailability: traffic.tickAvailability,
     slaTrafficMultiplier: state.sla.trafficMultiplier,
-    slaPenaltyMultiplier: difficultyProfile.slaPenaltyMultiplier,
+    slaPenaltyMultiplier:
+      difficultyProfile.slaPenaltyMultiplier * crewBonuses.slaPenaltyMultiplier,
     contracts: contractsWithDemand,
     nextEntitySeq,
     logs,
@@ -973,7 +1096,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     }
   }
 
-  const tickOpex = tickMaintenance + tickElectricity;
+  const tickOpex = tickMaintenance + tickElectricity + lastTickCrewSalaries;
   let tickNetIncome =
     tickRevenue +
     contractsRes.contractBonuses -
@@ -1302,6 +1425,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       lastTickElectricity: tickElectricity,
       lastTickVariableElectricity: tickVariableElectricity,
       lastTickGridFixedCost: tickGridFixedCost,
+      lastTickCrewSalaries,
       energyCostPerTick: tickElectricity,
       lastTickOpex: tickOpex,
       lastTickNetIncome: tickNetIncome,
@@ -1340,6 +1464,9 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     worldEventHistory,
     onboarding,
     achievements: state.achievements,
+    automation,
+    crew,
+    postmortems,
     logs,
     recentFeedback,
   };

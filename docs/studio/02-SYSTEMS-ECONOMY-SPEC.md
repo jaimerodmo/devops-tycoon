@@ -153,3 +153,36 @@ Se mantienen los **12 eventos actuales** en `src/data/worldEvents.ts` (rotación
 2. **Operador Táctico con Overclock:** Demuestra mayor ROI en noticias normales/baratas usando OC T1 vs comprar CapEx prematuro, y mejora margen al apagar OC durante picos `>= 1.9x`.
 3. **Operador que Abusa de OC T2 Permanente:** Sufre mayor tasa de fallos PSU/OOM, sobrecostes térmicos/eléctricos en olas de calor y peor estabilidad de SLA que el operador táctico.
 4. **Operador Descuidado / Pasivo:** Sufre penalizaciones de SLA/contratos, caída de reputación y/o bancarrota demostrable (el juego castiga la negligencia).
+
+---
+
+## 7. Ciclo 2 · Fase 3 (`CURRENT_SAVE_VERSION: 10 → 11`): Runbooks, Equipo DevOps, Postmortems y Confianza de Clientes
+
+### 7.1 Motor de Runbooks IF-THEN (`src/data/runbooks.ts`, `src/engine/runbooks.ts`)
+- 6 reglas declarativas desbloqueables por I+D, todas `defaultEnabled: false` para preservar el balance baseline sin automatización:
+  | ID | Condición (IF) | Acción (THEN) | Prerrequisito | Cooldown |
+  | :--- | :--- | :--- | :--- | :-: |
+  | `rb_temp_ac_turbo` | `tempC >= 30°C` (y apaga `<= 25°C`) | Conmuta A/C Turbo | Inicial (Era 1) | `6t` |
+  | `rb_tariff_eco_shield` | Tarifa `>= 1.45x` (y libera `<= 1.15x`) | Modo Eco + `OC 0` | `tech_basic_monitoring` | `10t` |
+  | `rb_disk_auto_clean` | Disco `>= 80%` | Limpia `/var/log` sin burnout | `tech_bash_logrotate` | `8t` |
+  | `rb_oom_auto_restart` | Incidente OOM abierto | Reinicia worker / resuelve OOM | `tech_watchdog_daemon` | `10t` |
+  | `rb_filter_preventive` | Filtro A/C `< 40%` | Limpieza preventiva (`$8`) | `tech_basic_monitoring` | `12t` |
+  | `rb_surge_rate_limit` | Descarte `>= 15%` RPS | Activa Rate Limiting | `tech_gigabit_networking` | `15t` |
+
+### 7.2 Equipo DevOps y Turnos (`src/data/crew.ts`, `src/engine/crew.ts`)
+- Cupos por `roomTier`: Tier 1 → `2`, Tier 2 → `3`, Tier 3 → `4`, Tier 4 → `4`.
+- Salario reducido al `50%` en turno `rest`. Descanso automático breve al llegar `fatigue >= 100` (cero *lockout* destructivo).
+  | Role ID | Nombre | Era | CapEx | Salario / t | Especialidad |
+  | :--- | :--- | :-: | ---: | ---: | :--- |
+  | `junior_ops` | Alex "Ctrl+C" Vega | `1` | `$280` | `$0.45` | Auto-instala entregas en puerta (`3t`) y limpia filtros `< 65%` |
+  | `sre_oncall` | Nadia "Five-Nines" K. | `1` | `$480` | `$0.85` | Rearma cuadro eléctrico (`4t`) y resuelve L1 (`4t`) |
+  | `thermal_hw_eng` | Rafa "Noctua" Morales | `1` | `$420` | `$0.70` | `+12%` refrigeración pasiva, `-20%` desgaste filtros y repara PSU/fallos térmicos (`6t`) |
+  | `cloud_architect` | Sofía "Terraform" Lin | `2` | `$650` | `$1.05` | `+50%` velocidad I+D (`+1t` cada `2t`) y `-15%` penalizaciones SLA |
+
+### 7.3 Postmortems Blameless y Confianza de Clientes (`src/data/postmortems.ts`, `src/engine/postmortems.ts`)
+- **Postmortem Blameless** tras incidentes graves o recuperación de apagón (`cooldownTicks: 30`), eligiendo 1 aprendizaje:
+  - `hardening`: `+4%` resiliencia permanente (tope `+20%`, reduce probabilidad de incidentes).
+  - `research_boost`: `-12t` en I+D activa (o subvención `+$80` si no hay investigación en curso).
+  - `client_transparency`: `+3` reputación.
+- **Confianza de Clientes (`clientTrust` 0..3):** `+1` nivel al cumplir contrato, `-1` al incumplir; cada nivel aporta **`+8%` payout/tick y `+8%` completionBonus** (hasta `+24%` VIP).
+

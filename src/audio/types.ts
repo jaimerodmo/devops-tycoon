@@ -18,7 +18,10 @@ export type SoundEffectId =
   | 'door_bell'
   | 'door_slide'
   | 'newspaper_rustle'
-  | 'milestone_chime';
+  | 'milestone_chime'
+  | 'runbook_trigger'
+  | 'crew_hire'
+  | 'postmortem_complete';
 
 /**
  * Persistent user audio preferences stored in localStorage (`devops_tycoon_audio_v1`).
@@ -28,10 +31,13 @@ export interface AudioSettings {
   readonly masterVolume: number;
   readonly sfxVolume: number;
   readonly ambienceVolume: number;
+  readonly musicVolume: number;
+  readonly musicEnabled: boolean;
+  readonly hapticsEnabled: boolean;
 }
 
 /**
- * Lightweight telemetry snapshot driving continuous procedural room ambience.
+ * Lightweight telemetry snapshot driving continuous procedural room ambience and Lo-Fi Ops music.
  */
 export interface AudioAmbienceTelemetry {
   readonly poweredComputeCount: number;
@@ -42,6 +48,7 @@ export interface AudioAmbienceTelemetry {
   readonly powerOverloadActive: boolean;
   readonly isBreakerTripped: boolean;
   readonly isPaused: boolean;
+  readonly activeIncidentCount?: number;
 }
 
 export interface PlaySfxOptions {
@@ -57,6 +64,9 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   masterVolume: 0.7,
   sfxVolume: 0.85,
   ambienceVolume: 0.55,
+  musicVolume: 0.38,
+  musicEnabled: true,
+  hapticsEnabled: true,
 } as const;
 
 export const ALL_SOUND_EFFECT_IDS: readonly SoundEffectId[] = [
@@ -75,6 +85,9 @@ export const ALL_SOUND_EFFECT_IDS: readonly SoundEffectId[] = [
   'door_slide',
   'newspaper_rustle',
   'milestone_chime',
+  'runbook_trigger',
+  'crew_hire',
+  'postmortem_complete',
 ] as const;
 
 export const SFX_COOLDOWN_MS: Readonly<Record<SoundEffectId, number>> = {
@@ -93,4 +106,7 @@ export const SFX_COOLDOWN_MS: Readonly<Record<SoundEffectId, number>> = {
   door_slide: 300,
   newspaper_rustle: 200,
   milestone_chime: 500,
+  runbook_trigger: 350,
+  crew_hire: 300,
+  postmortem_complete: 300,
 } as const;
