@@ -7,8 +7,10 @@ import {
   ALL_TECH_TREE,
   ERA1_RACK_CABINETS,
   HARDWARE_BY_ID,
+  IAC_BLUEPRINT_CONFIG,
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
+  RACK_CABINETS_BY_ID,
   ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
   TECH_BY_ID,
@@ -24,10 +26,8 @@ import type {
 } from '../engine/index.ts';
 import { ContractsPanel } from './ContractsPanel.tsx';
 import { CrewPanel } from './CrewPanel.tsx';
-import {
-  DebugTerminalModal,
-  isServerHostDown,
-} from './DebugTerminalModal.tsx';
+import { DebugTerminalModal } from './DebugTerminalModal.tsx';
+import { isServerHostDown } from './debugTerminalHelpers.ts';
 import {
   IconAlert,
   IconAutomation,
@@ -61,6 +61,8 @@ import {
 } from './ProfileSheet.tsx';
 import { RackFrontView } from './RackFrontView.tsx';
 import { RunbooksPanel } from './RunbooksPanel.tsx';
+import { ShiftHandoverModal } from './ShiftHandoverModal.tsx';
+import { SprintOkrCard } from './SprintOkrCard.tsx';
 import { TechTreePanel } from './TechTreePanel.tsx';
 import { TelemetryCharts } from './TelemetryCharts.tsx';
 import type { UxPreferences } from './uxPreferences.ts';
@@ -268,8 +270,11 @@ export function HudOverlay({
     return () => window.clearTimeout(timer);
   }, [newsToast]);
 
-  // Automatically open the interactive front view when the user taps any rack or floor/wall equipment on the canvas
-  useEffect(() => {
+  // Automatically open the interactive front view or power sheet when nonce advances (no setState inside useEffect)
+  const [prevNodeInspectNonce, setPrevNodeInspectNonce] =
+    useState(nodeInspectNonce);
+  if (nodeInspectNonce !== prevNodeInspectNonce) {
+    setPrevNodeInspectNonce(nodeInspectNonce);
     if (
       debugSession === null &&
       nodeInspectNonce > 0 &&
@@ -277,14 +282,16 @@ export function HudOverlay({
     ) {
       setOpenTab('node');
     }
-  }, [debugSession, nodeInspectNonce, selectedRackId, selectedHardwareId]);
+  }
 
-  // Open the Power & Electrical Panel Bottom Sheet when the user taps the wall electrical cabinet
-  useEffect(() => {
+  const [prevPowerPanelNonce, setPrevPowerPanelNonce] =
+    useState(powerPanelNonce);
+  if (powerPanelNonce !== prevPowerPanelNonce) {
+    setPrevPowerPanelNonce(powerPanelNonce);
     if (debugSession === null && powerPanelNonce > 0) {
       setOpenTab('power');
     }
-  }, [debugSession, powerPanelNonce]);
+  }
 
   // Notify App.tsx when a reading/decision overlay is open so Smart Auto-Pause can pause simulation cleanly
   useEffect(() => {
@@ -293,6 +300,7 @@ export function HudOverlay({
       newsOpen ||
       postmortemOpen ||
       profileOpen ||
+      gameState.offlineHandover.pendingReport !== null ||
       debugSession !== null ||
       openTab === 'shop' ||
       openTab === 'tech' ||
@@ -302,6 +310,7 @@ export function HudOverlay({
     onOverlayBlockingChange(isReadingOrDecisionOverlay);
   }, [
     debugSession,
+    gameState.offlineHandover.pendingReport,
     newsOpen,
     onOverlayBlockingChange,
     openTab,
@@ -1703,6 +1712,10 @@ export function HudOverlay({
 
                 {opsSubTab === 'traffic' ? (
                   <div className="hud-list">
+                    <SprintOkrCard
+                      okrs={gameState.okrs}
+                      onDispatch={onDispatch}
+                    />
                     <div className="hud-card">
                       <div className="hud-card-meta">
                         <span className="hud-card-title">Demanda Exterior</span>
@@ -2154,6 +2167,108 @@ export function HudOverlay({
                     );
                   })}
 
+                  {(gameState.currentEra >= 3 ||
+                    gameState.research.completedTechIds.includes(
+                      'tech_iac_blueprints',
+                    )) ? (
+                    <>
+                      <h3 className="hud-section-title">
+                        Blueprints IaC (1 Toque · -10% dto. · Envío 2x)
+                      </h3>
+                      {(
+                        [
+                          {
+                            preset: 'k8s_pod_rack',
+                            title: 'Blueprint Rack K8s (5U Completo)',
+                            nodeId: 'hw_k8s_worker_node',
+                            sub: 'Armario 5U + Switch ToR GbE + 2x Nodo Worker K8s (1.800 RPS)',
+                          },
+                          {
+                            preset: 'ai_gpu_rack',
+                            title: 'Blueprint Rack GPU/IA (5U Completo)',
+                            nodeId: 'hw_gpu_ai_cluster',
+                            sub: 'Armario 5U + Switch ToR GbE + 2x Rack GPU Tensor AI (3.700 RPS)',
+                          },
+                        ] as const
+                      ).map((bp) => {
+                        const bpUnlocked =
+                          gameState.research.completedTechIds.includes(
+                            'tech_iac_blueprints',
+                          );
+                        const nodeSpec = HARDWARE_BY_ID[bp.nodeId];
+                        const nodeTechOk =
+                          nodeSpec.requiredTechId === null ||
+                          gameState.research.completedTechIds.includes(
+                            nodeSpec.requiredTechId,
+                          );
+                        const rawCost =
+                          getEffectiveHardwarePrice(
+                            RACK_CABINETS_BY_ID.hw_rack_cabinet_5u.purchaseCost,
+                            gameState.activeWorldEvent,
+                          ) +
+                          getEffectiveHardwarePrice(
+                            HARDWARE_BY_ID.hw_switch_gigabit.purchaseCost,
+                            gameState.activeWorldEvent,
+                          ) +
+                          getEffectiveHardwarePrice(
+                            nodeSpec.purchaseCost,
+                            gameState.activeWorldEvent,
+                          ) *
+                            2;
+                        const bpCost = Math.round(
+                          rawCost * (1 - IAC_BLUEPRINT_CONFIG.discountRatio),
+                        );
+                        const atCap =
+                          gameState.racks.length >= roomTierConfig.maxCabinets;
+                        const canDeploy =
+                          bpUnlocked &&
+                          nodeTechOk &&
+                          !atCap &&
+                          gameState.money >= bpCost;
+                        return (
+                          <div key={bp.preset} className="hud-card">
+                            <div className="hud-card-meta">
+                              <span className="hud-card-title">{bp.title}</span>
+                              <div className="hud-badge-row">
+                                <span className="hud-badge hud-badge-eff">
+                                  IaC -10%
+                                </span>
+                                <span className="hud-badge">Envío 2x</span>
+                                <span className="hud-badge">${bpCost}</span>
+                              </div>
+                              <span className="hud-card-sub">{bp.sub}</span>
+                              {!bpUnlocked ? (
+                                <span className="hud-badge hud-badge-warn">
+                                  Requiere I+D: Blueprints IaC
+                                </span>
+                              ) : !nodeTechOk && nodeSpec.requiredTechId ? (
+                                <span className="hud-badge hud-badge-warn">
+                                  Requiere I+D:{' '}
+                                  {TECH_BY_ID[nodeSpec.requiredTechId].name}
+                                </span>
+                              ) : null}
+                            </div>
+                            <button
+                              type="button"
+                              className="hud-btn hud-btn-active"
+                              disabled={!canDeploy}
+                              data-testid={`iac-blueprint-${bp.preset}`}
+                              onClick={() =>
+                                onDispatch({
+                                  type: 'DEPLOY_IAC_BLUEPRINT',
+                                  preset: bp.preset,
+                                })
+                              }
+                            >
+                              {atCap
+                                ? 'Sala llena'
+                                : `Desplegar ($${bpCost})`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </>
+                  ) : null}
                     </>
                   ) : null}
 
@@ -2337,6 +2452,16 @@ export function HudOverlay({
                             {isBlade ? (
                               <span className="hud-badge hud-badge-eff">
                                 ★ Era 2 Hipervisor
+                              </span>
+                            ) : null}
+                            {item.id === 'hw_k8s_worker_node' ? (
+                              <span className="hud-badge hud-badge-eff">
+                                ★ Era 3 Kubernetes
+                              </span>
+                            ) : null}
+                            {item.id === 'hw_gpu_ai_cluster' ? (
+                              <span className="hud-badge hud-badge-eff">
+                                ★ Era 4 GPU/IA
                               </span>
                             ) : null}
                             {renderPriceBadge(item.purchaseCost, effectiveCost)}
@@ -2885,6 +3010,13 @@ export function HudOverlay({
           onReset();
         }}
       />
+
+      {gameState.offlineHandover.pendingReport !== null ? (
+        <ShiftHandoverModal
+          report={gameState.offlineHandover.pendingReport}
+          onDismiss={() => onDispatch({ type: 'DISMISS_OFFLINE_HANDOVER' })}
+        />
+      ) : null}
     </div>
   );
 }

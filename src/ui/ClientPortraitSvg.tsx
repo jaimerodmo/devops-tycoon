@@ -1,5 +1,6 @@
 import type { ContractArchetype } from '../data/index.ts';
-import { EngravingDefs, useEngravingPatternIds } from './EngravingDefs.tsx';
+import { EngravingDefs } from './EngravingDefs.tsx';
+import { useEngravingPatternIds } from './useEngravingPatternIds.ts';
 
 interface ClientPortraitSvgProps {
   readonly archetype: ContractArchetype;

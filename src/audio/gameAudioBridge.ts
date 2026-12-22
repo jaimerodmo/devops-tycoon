@@ -163,6 +163,9 @@ export function detectActionAudio(
     case 'ADVANCE_ERA':
     case 'ACCEPT_CONTRACT':
     case 'RESOLVE_FINANCIAL_CRISIS':
+    case 'DEPLOY_IAC_BLUEPRINT':
+    case 'PRESTIGE_NEW_CAMPUS':
+    case 'CLAIM_OKR_REWARD':
       return { id: 'milestone_chime' };
     case 'BUY_HARDWARE':
     case 'BUY_SERVER':
@@ -182,6 +185,9 @@ export function detectActionAudio(
     case 'REORDER_RUNBOOK_RULE':
     case 'SET_CREW_SHIFT':
     case 'FIRE_CREW_MEMBER':
+    case 'APPLY_OFFLINE_HANDOVER':
+    case 'DISMISS_OFFLINE_HANDOVER':
+    case 'SKIP_OKR':
       return { id: 'ui_click' };
     default:
       return null;

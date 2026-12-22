@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { SoundEffectId } from '../audio/index.ts';
 import { HARDWARE_BY_ID, INCIDENT_CONFIG } from '../data/index.ts';
 import type {
-  ActiveIncident,
   DiagnosticCommand,
   GameAction,
   GameState,
   HardwareInstance,
   IncidentFixType,
 } from '../engine/index.ts';
+import { isServerHostDown } from './debugTerminalHelpers.ts';
 import './debugTerminal.css';
 
 export interface DebugTerminalModalProps {
@@ -82,21 +82,6 @@ const FIX_ACTIONS: readonly {
     cost: INCIDENT_CONFIG.replacePartMoneyCost,
   },
 ];
-
-export function isServerHostDown(
-  incident: ActiveIncident | null,
-  unit: HardwareInstance | null,
-): boolean {
-  if (incident?.isPowerOff) return true;
-  if (!unit) return false;
-  return (
-    unit.status === 'OFFLINE_FAULT' ||
-    unit.status === 'OFFLINE_BROKEN' ||
-    unit.status === 'THERMAL_SHUTDOWN' ||
-    unit.status === 'OFFLINE_MANUAL' ||
-    unit.status === 'POWER_OUTAGE'
-  );
-}
 
 function buildDiskBar(pct: number): string {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
@@ -227,7 +212,6 @@ export function DebugTerminalModal({
   const lastProcessedResultRef = useRef(gameState.lastActionResult);
   const outputEndRef = useRef<HTMLDivElement | null>(null);
 
-  const [resolvedExternally, setResolvedExternally] = useState(false);
   const [resolvedByFix, setResolvedByFix] = useState(false);
   const [entries, setEntries] = useState<readonly ConsoleEntry[]>(() => {
     const initialLines = hostDown
@@ -373,39 +357,13 @@ export function DebugTerminalModal({
     targetUnit,
   ]);
 
-  // Detect if all incidents on this node cleared externally (e.g. target hardware was sold/removed)
-  useEffect(() => {
-    if (
-      nodeIncidents.length === 0 &&
-      incident === null &&
-      !resolvedByFix &&
-      !resolvedExternally
-    ) {
-      setResolvedExternally(true);
-      const nextId = ++entryIdRef.current;
-      setEntries((prev) => [
-        ...prev,
-        {
-          id: nextId,
-          tone: 'ok',
-          lines: [
-            `[INFO] Incidente en ${hostname} resuelto — el nodo vuelve a estado operativo.`,
-          ],
-        },
-      ]);
-    }
-  }, [
-    incident,
-    nodeIncidents.length,
-    resolvedByFix,
-    resolvedExternally,
-    hostname,
-  ]);
+  const resolvedExternally =
+    nodeIncidents.length === 0 && incident === null && !resolvedByFix;
 
   // Auto-scroll console log to latest line
   useEffect(() => {
     outputEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
-  }, [entries.length]);
+  }, [entries.length, resolvedExternally]);
 
   const isResolved =
     nodeIncidents.length === 0 &&
@@ -518,6 +476,15 @@ export function DebugTerminalModal({
             </div>
           </div>
         ))}
+        {resolvedExternally ? (
+          <div className="dbg-entry">
+            <div className="dbg-entry-lines dbg-tone-ok">
+              <div className="dbg-line">
+                [INFO] Incidente en {hostname} resuelto — el nodo vuelve a estado operativo.
+              </div>
+            </div>
+          </div>
+        ) : null}
         {engineerLockedOut ? (
           <div className="dbg-entry">
             <div className="dbg-entry-lines dbg-tone-warn">

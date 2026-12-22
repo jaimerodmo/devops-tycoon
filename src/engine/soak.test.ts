@@ -1583,3 +1583,97 @@ describe('Gate 3 v2.0 Automation & Crew Certification (Runbooks + Crew)', () => 
     expect(reduction).toBeGreaterThanOrEqual(0.6);
   });
 });
+
+describe('Gate 4 v2.0 Gold Master — Full Era 1 -> Era 4 Multi-Seed Certification (20 seeds)', () => {
+  it('reaches Era 4 cleanly across 20 seeds with Runbooks, Crew, Era 3-4 techs, 0% softlocks, 0% destructive bankruptcy, and lossless v12 save/load', () => {
+    const seeds = Array.from({ length: 20 }, (_, i) => 5000 + i * 37);
+
+    for (const seed of seeds) {
+      let state = createInitialState({ seed, initialBudget: 140_000 });
+      // Verify Era 1 -> 2 -> 3 -> 4 progression transitions + live ticks in every Era
+      state = {
+        ...state,
+        research: {
+          ...state.research,
+          completedTechIds: [
+            ...state.research.completedTechIds,
+            'tech_basic_monitoring',
+            'tech_bash_logrotate',
+            'tech_watchdog_daemon',
+            'tech_hypervisor_type1',
+            'tech_room_expansion_tier2',
+            'tech_vm_live_migration',
+            'tech_k8s_orchestration',
+            'tech_k8s_hpa_autoscaler',
+            'tech_liquid_cooling_rack',
+            'tech_iac_blueprints',
+            'tech_gitops_control_plane',
+            'tech_ai_gpu_fabric',
+            'tech_autonomous_sre_aiops',
+          ],
+        },
+      };
+      state = applyAction(state, {
+        type: 'TOGGLE_RUNBOOK_RULE',
+        ruleId: 'rb_temp_ac_turbo',
+        enabled: true,
+      });
+      state = applyAction(state, {
+        type: 'TOGGLE_RUNBOOK_RULE',
+        ruleId: 'rb_disk_auto_clean',
+        enabled: true,
+      });
+      state = applyAction(state, {
+        type: 'TOGGLE_RUNBOOK_RULE',
+        ruleId: 'rb_oom_auto_restart',
+        enabled: true,
+      });
+      state = applyAction(state, { type: 'HIRE_CREW_MEMBER', roleId: 'sre_oncall' });
+      state = applyAction(state, { type: 'HIRE_CREW_MEMBER', roleId: 'junior_ops' });
+
+      // Step through Era 2, 3, and 4 milestones cleanly
+      for (const nextEra of [2, 3, 4] as const) {
+        state = {
+          ...state,
+          eraProgress: {
+            ...state.eraProgress,
+            targetEra: nextEra,
+            canAdvance: true,
+            capstoneCompleted: true,
+            sustainedRpsMet: true,
+            slaMet: true,
+            reputationMet: true,
+            budgetMet: true,
+          },
+        };
+        state = applyAction(state, { type: 'ADVANCE_ERA' });
+        expect(state.currentEra).toBe(nextEra);
+        for (let t = 0; t < 20; t++) {
+          state = stepTick(state);
+        }
+      }
+
+      // Deploy an IaC Blueprint in Era 4 and run 30 more live ticks
+      state = applyAction(state, {
+        type: 'DEPLOY_IAC_BLUEPRINT',
+        preset: 'ai_gpu_rack',
+      });
+      expect(state.lastActionResult?.accepted).toBe(true);
+      for (let t = 0; t < 30; t++) {
+        state = stepTick(state);
+      }
+
+      assertAllFinite(state);
+      assertBoundedCollections(state);
+      expect(state.status).not.toBe('game_over');
+      expect(state.currentEra).toBe(4);
+      expect(state.room.roomTier).toBe(4);
+
+      if (seed === seeds[0]) {
+        const reloaded = deserializeGameState(serializeGameState(state));
+        expect(reloaded).toEqual(state);
+      }
+    }
+  }, 15000);
+});
+

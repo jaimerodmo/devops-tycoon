@@ -138,6 +138,8 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
       './runbooksPanel.css',
       './crewPanel.css',
       './postmortemModal.css',
+      './shiftHandoverModal.css',
+      './sprintOkrCard.css',
       '../canvas/pixiCanvas.css',
     ];
     for (const cssFile of cssFiles) {
@@ -148,7 +150,7 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
       );
     }
 
-    // 6. 100% pure engine & data (zero React, PixiJS, DOM, or Web Audio imports)
+    // 6. 100% pure engine & data (zero React, PixiJS, DOM, Web Audio, Math.random, Date.now, or new Date)
     const forbiddenImports = [
       /from\s+['"]react['"]/,
       /from\s+['"]react-dom['"]/,
@@ -156,6 +158,9 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
       /\bwindow\./,
       /\bdocument\./,
       /\bAudioContext\b/,
+      /\bMath\.random\s*\(/,
+      /\bDate\.now\s*\(/,
+      /\bnew\s+Date\s*\(/,
     ];
     for (const dir of ['../engine/', '../data/']) {
       const files = await listTsFiles(dir);

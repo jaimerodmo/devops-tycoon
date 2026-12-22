@@ -268,7 +268,7 @@ describe('Phase 4 Gold Master — 12 DevOps Achievements, Multi-Incident Edge Ca
   it('migrates v8 saves cleanly to v10 and round-trips unlocked achievements & counters losslessly', () => {
     let state = createInitialState({ seed: 2026, initialBudget: 10_000 });
     expect(state.saveVersion).toBe(CURRENT_SAVE_VERSION);
-    expect(CURRENT_SAVE_VERSION).toBe(11);
+    expect(CURRENT_SAVE_VERSION).toBe(12);
 
     state = applyAction(state, { type: 'BUY_RACK_CABINET' });
     for (let i = 0; i < 10; i++) {

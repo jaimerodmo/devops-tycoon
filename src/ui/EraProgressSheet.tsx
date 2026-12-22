@@ -49,7 +49,12 @@ export function EraProgressSheet({
   const capstoneTech = nextReq ? TECH_BY_ID[nextReq.requiredTechId] : null;
   const isResearchingCapstone =
     nextReq !== null && research.activeResearch?.techId === nextReq.requiredTechId;
-  const milestoneBonus = eraProgress.targetEra === 2 ? 1500 : 3500;
+  const milestoneBonus =
+    eraProgress.targetEra === 2
+      ? 2000
+      : eraProgress.targetEra === 3
+        ? 5000
+        : 8000;
 
   const unlockedById = new Map(
     achievements.unlocked.map((entry) => [entry.id, entry.unlockedAtTick]),
@@ -173,8 +178,14 @@ export function EraProgressSheet({
                         {ach.icon}
                       </span>
                       <div className="ach-head-text">
-                        <strong className="ach-title">{ach.title}</strong>
+                        <strong className="ach-title">
+                          {ach.title}
+                          {ach.cosmeticBadge ? ` [${ach.cosmeticBadge}]` : ''}
+                        </strong>
                         <span className="ach-desc">{ach.description}</span>
+                        {ach.rewardLabel ? (
+                          <span className="ach-desc">{ach.rewardLabel}</span>
+                        ) : null}
                       </div>
                       <span
                         className={`ach-pts-badge ${isUnlocked ? 'ach-pts-unlocked' : ''}`}
@@ -364,13 +375,25 @@ export function EraProgressSheet({
                 </button>
               </div>
             ) : (
-              <div className="era-max-card">
-                <strong>🏛 Máxima Era Implementada Alcanzada</strong>
+              <div className="era-max-card" data-testid="prestige-panel">
+                <strong>🏛 Campus Hyperscaler (Era 4 · Prestigio #{gameState.prestige.campusCount})</strong>
                 <p>
-                  Tu CPD opera en la cumbre tecnológica actual. Sigue
-                  optimizando contratos SLA, refrigeración y eficiencia
-                  eléctrica.
+                  Tu CPD opera en la cumbre tecnológica (IaC, GitOps &amp; IA).
+                  Puedes inaugurar un Nuevo Campus para obtener{' '}
+                  <strong>+10% ingresos y velocidad I+D permanente</strong>{' '}
+                  (máx. +50%) conservando todos tus logros.
                 </p>
+                <button
+                  type="button"
+                  className="era-advance-cta era-advance-ready"
+                  data-testid="prestige-new-campus-btn"
+                  onClick={() => {
+                    onDispatch({ type: 'PRESTIGE_NEW_CAMPUS' });
+                    onClose();
+                  }}
+                >
+                  🚀 Nuevo Campus (Prestigio +10%)
+                </button>
               </div>
             )}
           </>

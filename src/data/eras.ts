@@ -1,4 +1,9 @@
-import type { EraDefinition, EraUnlockRequirement } from './types.ts';
+import type {
+  EraDefinition,
+  EraUnlockRequirement,
+  IacBlueprintConfig,
+  PrestigeConfig,
+} from './types.ts';
 
 /**
  * Quantified unlock milestones required to transition from Era 1 (Bare Metal)
@@ -31,6 +36,39 @@ export const ERA3_UNLOCK_REQUIREMENT: EraUnlockRequirement = {
 } as const;
 
 /**
+ * Quantified unlock milestones required to transition from Era 3 (Kubernetes)
+ * to Era 4 (IaC, GitOps & Hyperscale AI Campus).
+ */
+export const ERA4_UNLOCK_REQUIREMENT: EraUnlockRequirement = {
+  targetEra: 4,
+  sustainedRpsThreshold: 1200,
+  sustainedTicks: 240,
+  minRollingSla: 0.993,
+  minReputation: 88,
+  minBudget: 45000,
+  requiredTechId: 'tech_gitops_control_plane',
+} as const;
+
+/**
+ * IaC Blueprint bulk deployment discounts and expedited provisioning speeds.
+ */
+export const IAC_BLUEPRINT_CONFIG: IacBlueprintConfig = {
+  discountRatio: 0.1,
+  deliverySpeedMultiplier: 0.5,
+} as const;
+
+/**
+ * Prestige ("Nuevo Campus") permanent compounding bonuses across runs.
+ */
+export const PRESTIGE_CONFIG: PrestigeConfig = {
+  revenueBonusPerCampus: 0.1,
+  researchSpeedBonusPerCampus: 0.1,
+  maxCampusBonus: 0.5,
+  startingBudgetBonusPerCampus: 0.25,
+  maxStartingBudgetBonus: 2000,
+} as const;
+
+/**
  * Era progression metadata for DevOps Tycoon (Eras 1-4).
  */
 export const ERAS: readonly EraDefinition[] = [
@@ -55,7 +93,7 @@ export const ERAS: readonly EraDefinition[] = [
     code: 'kubernetes',
     name: 'Era 3: Kubernetes',
     summary:
-      'Orquestación de contenedores en Data Center Tier-III (8 armarios, 4 A/C, 4 contratos simultáneos), autoescalado y resiliencia de clúster.',
+      'Orquestación de contenedores en Data Center Tier-III (8 armarios, 4 A/C, 4 contratos simultáneos), autoescalado y refrigeración líquida.',
     unlockRequirement: ERA3_UNLOCK_REQUIREMENT,
   },
   {
@@ -63,8 +101,8 @@ export const ERAS: readonly EraDefinition[] = [
     code: 'iac_gitops',
     name: 'Era 4: IaC & GitOps',
     summary:
-      'Infraestructura declarativa, observabilidad distribuida, SLOs, error budgets y operación autónoma Five Nines (99.999%).',
-    unlockRequirement: null,
+      'Infraestructura declarativa, clústeres GPU/IA, blueprints IaC en 1 toque, AIOps autónomo y modo Prestigio (Nuevo Campus).',
+    unlockRequirement: ERA4_UNLOCK_REQUIREMENT,
   },
 ] as const;
 

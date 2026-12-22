@@ -1,5 +1,6 @@
 import type { WorldEventIllustrationKey } from '../data/index.ts';
-import { EngravingDefs, useEngravingPatternIds } from './EngravingDefs.tsx';
+import { EngravingDefs } from './EngravingDefs.tsx';
+import { useEngravingPatternIds } from './useEngravingPatternIds.ts';
 import { getEngravingCaption } from './worldNewsHelpers.ts';
 
 interface NewsEngravingSvgProps {

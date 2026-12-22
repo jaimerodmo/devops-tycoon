@@ -394,3 +394,13 @@ Para completar la Era 1 e iniciar **Era 2 (Virtualización)**, deben cumplirse s
 | Reputación | `minReputation` | `>= 75` | `81 – 87` en cierre |
 | Capital de migración | `minBudget` | `>= $9,500` (cubre `$9,000` de Capstone) | Cumplido alrededor de `t ≈ 840 – 890` |
 | Investigación Capstone | `requiredTechId` | Completar `tech_hypervisor_type1` (`$9,000`, `90 ticks`) | Completada en **`t ≈ 920 – 980` (`15.3 – 16.3 min`)** |
+
+---
+
+## Sincronización v2.0 Gold Master (`CURRENT_SAVE_VERSION = 12`)
+
+- **Especificación viva completa:** [`docs/studio/02-SYSTEMS-ECONOMY-SPEC.md`](./studio/02-SYSTEMS-ECONOMY-SPEC.md) (§7–§8).
+- **Endgame Eras 3–4:** `ERA4_UNLOCK_REQUIREMENT` (`1.200 RPS` sostenidos `240t`, SLA `>= 99.3%`, rep `>= 88`, `$45.000`, `tech_gitops_control_plane`), contratos `ctr_cloudmesh_global`, `ctr_neuronet_inference`, `ctr_hyperscale_llm` y Blueprints IaC (`-10%` coste en lote, `50%` tiempo de entrega).
+- **Offline Shift Handover:** tope `8h` (`28.800s` / `480` ticks), eficiencia `0.45..0.70`, progreso I+D `50%` y `0` pérdidas/catástrofes offline.
+- **Prestigio (*Nuevo Campus*):** `+10%` ingresos e I+D por campus (máx. `+50%`) y `+$250` presupuesto inicial por campus (máx. `+$2.000`).
+

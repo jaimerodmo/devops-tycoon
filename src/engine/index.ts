@@ -6,6 +6,7 @@ export {
   getDerivedModifiers,
   getEffectiveOverclockTier,
   getOverclockProfile,
+  getPrestigeBonuses,
   getRoomTierConfig,
   getSlaBand,
   getThermalBand,
@@ -59,10 +60,12 @@ export {
   createInitialAchievementCounters,
   createInitialAchievementsState,
   evaluateAchievementsStep,
+  getAchievementPassiveBonuses,
   getAchievementProgress,
 } from './achievements.ts';
 export type {
   AchievementEvalResult,
+  AchievementPassiveBonuses,
   AchievementProgressView,
 } from './achievements.ts';
 export {
@@ -81,3 +84,12 @@ export {
   maybeQueuePostmortem,
   resolvePostmortemTakeaway,
 } from './postmortems.ts';
+export {
+  computeOfflineHandover,
+  createInitialOfflineHandoverState,
+} from './offline.ts';
+export {
+  createInitialOkrsState,
+  pickNextOkr,
+  stepSprintOkr,
+} from './okrs.ts';

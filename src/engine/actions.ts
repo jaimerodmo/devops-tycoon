@@ -12,8 +12,10 @@ import {
   ECONOMY_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   ERA3_UNLOCK_REQUIREMENT,
+  ERA4_UNLOCK_REQUIREMENT,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
+  IAC_BLUEPRINT_CONFIG,
   INCIDENT_CONFIG,
   INCIDENT_FIX_BY_ROOT_CAUSE,
   INCIDENTS_BY_ID,
@@ -26,10 +28,12 @@ import {
   RUNBOOKS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
+  SPRINT_OKRS_BY_ID,
   TECH_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type {
+  HardwareId,
   IncidentId,
   PostmortemTriggerKind,
   RoomTier,
@@ -54,11 +58,14 @@ import {
   getBurnoutBand,
   getDerivedModifiers,
   getOverclockProfile,
+  getPrestigeBonuses,
   getRoomTierConfig,
   getThermalBand,
   isHardwareOperational,
   syncRacksUsage,
 } from './modifiers.ts';
+import { computeOfflineHandover } from './offline.ts';
+import { pickNextOkr } from './okrs.ts';
 import { markOnboardingStepCompleted } from './onboarding.ts';
 import {
   maybeQueuePostmortem,
@@ -71,6 +78,7 @@ import {
 } from './power.ts';
 import { nextPrngStep } from './prng.ts';
 import { isRunbookUnlocked } from './runbooks.ts';
+import { createInitialState } from './simulation.ts';
 import type {
   ActiveIncident,
   ActiveWorldEvent,
@@ -3208,6 +3216,45 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         }
       }
 
+      // Capstone Era 4 research requires being in Era 3 and meeting Era 4 milestones
+      if (node.id === ERA4_UNLOCK_REQUIREMENT.requiredTechId) {
+        if (state.currentEra < 3) {
+          return rejectAction(
+            state,
+            action,
+            'Avanza a Era 3 (ADVANCE_ERA) antes de investigar el Capstone de Era 4',
+          );
+        }
+        if (!state.eraProgress.sustainedRpsMet) {
+          return rejectAction(
+            state,
+            action,
+            `Requires >= ${ERA4_UNLOCK_REQUIREMENT.sustainedRpsThreshold} req/s sustained for ${ERA4_UNLOCK_REQUIREMENT.sustainedTicks} ticks`,
+          );
+        }
+        if (!state.eraProgress.slaMet) {
+          return rejectAction(
+            state,
+            action,
+            `Requires rolling SLA >= ${(ERA4_UNLOCK_REQUIREMENT.minRollingSla * 100).toFixed(1)}%`,
+          );
+        }
+        if (!state.eraProgress.reputationMet) {
+          return rejectAction(
+            state,
+            action,
+            `Requires reputation >= ${ERA4_UNLOCK_REQUIREMENT.minReputation}`,
+          );
+        }
+        if (state.money < ERA4_UNLOCK_REQUIREMENT.minBudget) {
+          return rejectAction(
+            state,
+            action,
+            `Requires migration capital >= $${ERA4_UNLOCK_REQUIREMENT.minBudget}`,
+          );
+        }
+      }
+
       if (state.money < node.moneyCost) {
         return rejectAction(
           state,
@@ -3890,6 +3937,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         currentEra: nextEra,
         reputation: state.sla.reputation,
         activeContracts: state.contracts.activeContracts,
+        clientTrust: state.contracts.clientTrust,
         nextEntitySeq: state.nextEntitySeq,
         rng,
       });
@@ -4795,6 +4843,308 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         },
         action,
         res.summary,
+      );
+    }
+
+    case 'DEPLOY_IAC_BLUEPRINT': {
+      if (!modifiers.iacBlueprintUnlocked) {
+        return rejectAction(
+          state,
+          action,
+          'Investiga "Blueprints IaC" (Era 3) para desplegar plantillas en 1 toque',
+        );
+      }
+      const presetNodeId: HardwareId =
+        action.preset === 'ai_gpu_rack'
+          ? 'hw_gpu_ai_cluster'
+          : 'hw_k8s_worker_node';
+      const nodeSpec = HARDWARE_BY_ID[presetNodeId];
+      if (
+        nodeSpec.requiredTechId !== null &&
+        !state.research.completedTechIds.includes(nodeSpec.requiredTechId)
+      ) {
+        return rejectAction(
+          state,
+          action,
+          `Investiga ${TECH_BY_ID[nodeSpec.requiredTechId]?.name ?? nodeSpec.requiredTechId} para este Blueprint`,
+        );
+      }
+      const roomTierCfg = getRoomTierConfig(
+        state.room.roomTier,
+        state.currentEra,
+        modifiers.minRoomTier,
+      );
+      if (state.racks.length >= roomTierCfg.maxCabinets) {
+        return rejectAction(
+          state,
+          action,
+          `Límite de armarios alcanzado (${roomTierCfg.maxCabinets})`,
+        );
+      }
+
+      const cabSpec = RACK_CABINETS_BY_ID.hw_rack_cabinet_5u;
+      const torSpec = HARDWARE_BY_ID.hw_switch_gigabit;
+      const rawTotal =
+        getEffectiveHardwarePrice(cabSpec.purchaseCost, state.activeWorldEvent) +
+        getEffectiveHardwarePrice(torSpec.purchaseCost, state.activeWorldEvent) +
+        getEffectiveHardwarePrice(nodeSpec.purchaseCost, state.activeWorldEvent) *
+          2;
+      const totalCost = Math.round(
+        rawTotal * (1 - IAC_BLUEPRINT_CONFIG.discountRatio),
+      );
+
+      if (state.money < totalCost) {
+        return rejectAction(
+          state,
+          action,
+          `Fondos insuficientes para Blueprint IaC ($${totalCost.toLocaleString()})`,
+        );
+      }
+
+      let nextEntitySeq = state.nextEntitySeq;
+      const newRack = createRackCabinetInstance(
+        'hw_rack_cabinet_5u',
+        nextEntitySeq++,
+        state.tick,
+      );
+      const makeDelivery = (hardwareId: HardwareId): PendingDelivery => {
+        const spec = HARDWARE_BY_ID[hardwareId];
+        const fastTicks = Math.max(
+          2,
+          Math.round(spec.deliveryTicks * IAC_BLUEPRINT_CONFIG.deliverySpeedMultiplier),
+        );
+        return {
+          id: `deliv_${nextEntitySeq++}`,
+          hardwareId,
+          status: 'IN_TRANSIT',
+          targetRackId: newRack.id,
+          orderedAtTick: state.tick,
+          totalDeliveryTicks: fastTicks,
+          remainingTicks: fastTicks,
+          totalInstallTicks: Math.max(1, spec.installTicks),
+          remainingInstallTicks: Math.max(1, spec.installTicks),
+        };
+      };
+
+      const newDeliveries: PendingDelivery[] = [
+        makeDelivery('hw_switch_gigabit'),
+        makeDelivery(presetNodeId),
+        makeDelivery(presetNodeId),
+      ];
+      const nextRacks = syncRacksUsage(
+        [...state.racks, newRack],
+        state.hardware,
+        [...state.pendingDeliveries, ...newDeliveries],
+      );
+      const usage = computeRoomResourceUsage(
+        state.hardware,
+        [...state.pendingDeliveries, ...newDeliveries],
+        modifiers,
+        state.activeIncidents,
+        nextRacks,
+        buildUsageOptions(state.room, state.activeWorldEvent),
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'iac',
+        `Blueprint IaC desplegado (${action.preset}): ${newRack.id} + ToR GbE + 2x ${nodeSpec.name} (-$${totalCost}, 10% dto., envío 2x).`,
+      );
+      return acceptAction(
+        {
+          ...state,
+          money: Math.round((state.money - totalCost) * 100) / 100,
+          nextEntitySeq,
+          racks: nextRacks,
+          pendingDeliveries: [...state.pendingDeliveries, ...newDeliveries],
+          totalPowerWatts: usage.currentPowerWatts,
+          maxPowerWatts: usage.contractedGridWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          room: applyUsageToRoom(state.room, usage, state.activeWorldEvent),
+          economy: {
+            ...state.economy,
+            totalCapexSpent: state.economy.totalCapexSpent + totalCost,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+        `Blueprint IaC ${action.preset} en marcha (-$${totalCost})`,
+      );
+    }
+
+    case 'PRESTIGE_NEW_CAMPUS': {
+      if (state.currentEra < 4) {
+        return rejectAction(
+          state,
+          action,
+          'Alcanza la Era 4 (IaC & GitOps) para inaugurar un Nuevo Campus (Prestigio)',
+        );
+      }
+      const nextCampusCount = state.prestige.campusCount + 1;
+      const nextPrestige = {
+        campusCount: nextCampusCount,
+        totalLifetimeErasCompleted:
+          state.prestige.totalLifetimeErasCompleted + 3,
+      };
+      const bonuses = getPrestigeBonuses(nextPrestige);
+      const fresh = createInitialState({
+        seed: (state.rngState ^ (nextCampusCount * 7919)) >>> 0,
+        difficulty: state.difficulty,
+        saveEpoch: state.saveEpoch + 1,
+        initialBudget: ECONOMY_CONFIG.initialBudget + bonuses.startingBudgetBonus,
+      });
+      const logRes = appendLog(
+        fresh.logs,
+        fresh.nextLogId,
+        fresh.maxLogEntries,
+        0,
+        'INFO',
+        'prestige',
+        `Nuevo Campus #${nextCampusCount} inaugurado — +${Math.round((bonuses.revenueMultiplier - 1) * 100)}% ingresos y velocidad I+D permanente.`,
+      );
+      return acceptAction(
+        {
+          ...fresh,
+          achievements: state.achievements,
+          prestige: nextPrestige,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+        `Nuevo Campus #${nextCampusCount} iniciado`,
+      );
+    }
+
+    case 'APPLY_OFFLINE_HANDOVER': {
+      const updated = computeOfflineHandover(state, action.elapsedSeconds);
+      if (!updated || !updated.offlineHandover.pendingReport) {
+        return rejectAction(
+          state,
+          action,
+          'No hay suficiente tiempo offline para generar un parte de relevo',
+        );
+      }
+      const rep = updated.offlineHandover.pendingReport;
+      const logRes = appendLog(
+        updated.logs,
+        updated.nextLogId,
+        updated.maxLogEntries,
+        updated.tick,
+        'ECON',
+        'shift',
+        `Parte de Cambio de Turno: +$${rep.moneyEarned.toFixed(0)} en ${rep.shiftTicks}t de guardia (${Math.round(rep.efficiencyRatio * 100)}% ef., 0 incidentes).`,
+      );
+      return acceptAction(
+        {
+          ...updated,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+        `Relevo aplicado (+$${rep.moneyEarned.toFixed(0)})`,
+      );
+    }
+
+    case 'DISMISS_OFFLINE_HANDOVER': {
+      return acceptAction(
+        {
+          ...state,
+          offlineHandover: {
+            ...state.offlineHandover,
+            pendingReport: null,
+          },
+        },
+        action,
+        'Turno asumido',
+      );
+    }
+
+    case 'CLAIM_OKR_REWARD': {
+      const activeOkr = state.okrs.activeOkr;
+      if (!activeOkr || !activeOkr.completed) {
+        return rejectAction(
+          state,
+          action,
+          'El OKR de Sprint actual aún no se ha completado',
+        );
+      }
+      const def = SPRINT_OKRS_BY_ID[activeOkr.okrId];
+      const nextCompletedIds = state.okrs.completedIds.includes(def.id)
+        ? state.okrs.completedIds
+        : [...state.okrs.completedIds, def.id];
+      const nextRep = Math.max(
+        SLA_CONFIG.minReputation,
+        Math.min(SLA_CONFIG.maxReputation, state.sla.reputation + def.rewardReputation),
+      );
+      const nextOkr = pickNextOkr({
+        currentEra: state.currentEra,
+        completedIds: nextCompletedIds,
+        currentOkrId: def.id,
+        tick: state.tick + 1,
+        contractsCompleted: state.contracts.completedCount,
+        totalAutoExecutions: state.automation.totalAutoExecutions,
+        totalIncidentsResolved: state.achievements.counters.totalIncidentsResolved,
+        totalRevenue: state.economy.totalRevenueEarned,
+        completedTechCount: state.research.completedTechIds.length,
+      });
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'okr',
+        `OKR completado: "${def.title}" (+$${def.rewardMoney}, +${def.rewardReputation} rep).`,
+      );
+      return acceptAction(
+        {
+          ...state,
+          money: Math.round((state.money + def.rewardMoney) * 100) / 100,
+          sla: { ...state.sla, reputation: nextRep },
+          economy: {
+            ...state.economy,
+            totalRevenueEarned: state.economy.totalRevenueEarned + def.rewardMoney,
+          },
+          okrs: {
+            activeOkr: nextOkr,
+            completedCount: state.okrs.completedCount + 1,
+            completedIds: nextCompletedIds,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+        `OKR "${def.title}" cobrado (+$${def.rewardMoney})`,
+      );
+    }
+
+    case 'SKIP_OKR': {
+      const prevId = state.okrs.activeOkr?.okrId ?? null;
+      const nextOkr = pickNextOkr({
+        currentEra: state.currentEra,
+        completedIds: state.okrs.completedIds,
+        currentOkrId: prevId,
+        tick: state.tick + 3,
+        contractsCompleted: state.contracts.completedCount,
+        totalAutoExecutions: state.automation.totalAutoExecutions,
+        totalIncidentsResolved: state.achievements.counters.totalIncidentsResolved,
+        totalRevenue: state.economy.totalRevenueEarned,
+        completedTechCount: state.research.completedTechIds.length,
+      });
+      return acceptAction(
+        {
+          ...state,
+          okrs: {
+            ...state.okrs,
+            activeOkr: nextOkr,
+          },
+        },
+        action,
+        'OKR cambiado sin penalización',
       );
     }
   }

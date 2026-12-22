@@ -164,7 +164,7 @@ Se mantienen los **12 eventos actuales** en `src/data/worldEvents.ts` (rotación
   | :--- | :--- | :--- | :--- | :-: |
   | `rb_temp_ac_turbo` | `tempC >= 30°C` (y apaga `<= 25°C`) | Conmuta A/C Turbo | Inicial (Era 1) | `6t` |
   | `rb_tariff_eco_shield` | Tarifa `>= 1.45x` (y libera `<= 1.15x`) | Modo Eco + `OC 0` | `tech_basic_monitoring` | `10t` |
-  | `rb_disk_auto_clean` | Disco `>= 80%` | Limpia `/var/log` sin burnout | `tech_bash_logrotate` | `8t` |
+  | `rb_disk_auto_clean` | Disco `>= 72%` | Limpia `/var/log` sin burnout | `tech_bash_logrotate` | `8t` |
   | `rb_oom_auto_restart` | Incidente OOM abierto | Reinicia worker / resuelve OOM | `tech_watchdog_daemon` | `10t` |
   | `rb_filter_preventive` | Filtro A/C `< 40%` | Limpieza preventiva (`$8`) | `tech_basic_monitoring` | `12t` |
   | `rb_surge_rate_limit` | Descarte `>= 15%` RPS | Activa Rate Limiting | `tech_gigabit_networking` | `15t` |
@@ -176,7 +176,7 @@ Se mantienen los **12 eventos actuales** en `src/data/worldEvents.ts` (rotación
   | :--- | :--- | :-: | ---: | ---: | :--- |
   | `junior_ops` | Alex "Ctrl+C" Vega | `1` | `$280` | `$0.45` | Auto-instala entregas en puerta (`3t`) y limpia filtros `< 65%` |
   | `sre_oncall` | Nadia "Five-Nines" K. | `1` | `$480` | `$0.85` | Rearma cuadro eléctrico (`4t`) y resuelve L1 (`4t`) |
-  | `thermal_hw_eng` | Rafa "Noctua" Morales | `1` | `$420` | `$0.70` | `+12%` refrigeración pasiva, `-20%` desgaste filtros y repara PSU/fallos térmicos (`6t`) |
+  | `thermal_hw_eng` | Rafa "Noctua" Morales | `1` | `$420` | `$0.70` | `+12%` refrigeración pasiva, `-20%` desgaste filtros y repara PSU/térmicos (`6t`) |
   | `cloud_architect` | Sofía "Terraform" Lin | `2` | `$650` | `$1.05` | `+50%` velocidad I+D (`+1t` cada `2t`) y `-15%` penalizaciones SLA |
 
 ### 7.3 Postmortems Blameless y Confianza de Clientes (`src/data/postmortems.ts`, `src/engine/postmortems.ts`)
@@ -186,3 +186,26 @@ Se mantienen los **12 eventos actuales** en `src/data/worldEvents.ts` (rotación
   - `client_transparency`: `+3` reputación.
 - **Confianza de Clientes (`clientTrust` 0..3):** `+1` nivel al cumplir contrato, `-1` al incumplir; cada nivel aporta **`+8%` payout/tick y `+8%` completionBonus** (hasta `+24%` VIP).
 
+---
+
+## 8. Ciclo 2 · Fase 4 (`CURRENT_SAVE_VERSION: 11 → 12`): Endgame Eras 3–4, Shift Handover Offline, OKRs, Recompensas de Logros y Prestigio
+
+### 8.1 Arco Endgame Eras 3–4 (`IN-5`)
+- **`ERA4_UNLOCK_REQUIREMENT`:** `1.200` RPS sostenidos (`240t`), SLA rolling `>= 99.3%`, reputación `>= 88`, caja `>= $45.000`, tech `tech_gitops_control_plane`.
+- **Hardware nuevo:**
+  - `hw_k8s_worker_node` (Era 3, `2U`, `900 RPS`, `480W`, `$11.500`, req. `tech_k8s_orchestration`).
+  - `hw_cooling_liquid_loop` (Era 3, `wall_ac`, `48` uds frío, `680W` / idle `180W`, `$9.200`, req. `tech_liquid_cooling_rack`).
+  - `hw_gpu_ai_cluster` (Era 4, `2U`, `1.850 RPS`, `820W`, `$24.000`, req. `tech_ai_gpu_fabric`).
+- **Tecnologías nuevas (6):** `tech_k8s_hpa_autoscaler`, `tech_liquid_cooling_rack`, `tech_iac_blueprints` (habilita `automation.iacBlueprintUnlocked`), `tech_gitops_control_plane` (salto a Era 4), `tech_ai_gpu_fabric`, `tech_autonomous_sre_aiops`.
+- **Contratos Enterprise/AI globales (3):** `ctr_cloudmesh_global` (Era 3), `ctr_neuronet_inference` (Era 3), `ctr_hyperscale_llm` (Era 4).
+- **Blueprints IaC (`DEPLOY_IAC_BLUEPRINT`):** presets `k8s_pod_rack` y `ai_gpu_rack` con **`10%` descuento en lote** y **`50%` tiempo de entrega**.
+- **Prestigio (*Nuevo Campus*, `PRESTIGE_NEW_CAMPUS`):** disponible desde Era 4; reinicia a Era 1 conservando logros y perfil de dificultad, otorgando `+10%` ingresos y `+10%` velocidad I+D por campus (tope `+50%`) y `+25%` presupuesto inicial (tope `+$2.000`).
+
+### 8.2 Progreso Offline Respetuoso ("Parte de Cambio de Turno", `IN-6`)
+- `minAwaySeconds: 120`, `maxAwaySeconds: 28.800` (8h), `secondsPerShiftTick: 60` (`480` ticks máx. de relevo).
+- Eficiencia base `0.45` (`+0.10` con Runbooks activos, `+0.10` con Crew activo, tope `0.70`), progreso I+D al `50%`.
+- **Garantía absoluta:** `0` incidentes, `0` apagones, `0` pérdidas de SLA y `>= $0` ingresos netos offline.
+
+### 8.3 OKRs de Sprint y Recompensas Reales de Logros (`IN-8`)
+- **10 OKRs de Sprint rotativos y opcionales** (`src/data/okrs.ts`, `src/engine/okrs.ts`), sin penalización por omitir (`SKIP_OKR`), con recompensas en caja y reputación al completar (`CLAIM_OKR_REWARD`).
+- **Recompensas de Logros (`src/data/achievements.ts`, `getAchievementPassiveBonuses`):** insignias cosméticas y bonos pasivos modestos acotados (`revenueBonus <= +4%`, `incidentRiskReduction <= 6%`, `coolingEfficiencyBonus <= +4%`), garantizando `0` impacto en tick 0 sin logros desbloqueados.

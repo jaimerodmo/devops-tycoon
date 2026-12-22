@@ -1,0 +1,110 @@
+.shift-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  background: rgba(10, 14, 22, 0.8);
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+.shift-modal {
+  width: 100%;
+  max-width: 440px;
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+  background: var(--dt-bg-surface, #1a2230);
+  color: var(--dt-text-primary, #f1f5f9);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  border-radius: 16px;
+  padding: 18px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shift-kicker {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #34d399;
+  font-weight: 700;
+}
+
+.shift-title {
+  margin: 4px 0 0;
+  font-size: 1.2rem;
+  line-height: 1.25;
+}
+
+.shift-sub {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.shift-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.shift-stat-card {
+  background: rgba(19, 24, 34, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shift-stat-label {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.shift-stat-value {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.shift-stat-value-ok {
+  color: #34d399;
+}
+
+.shift-guarantee {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  font-size: 0.84rem;
+  color: #d1fae5;
+  line-height: 1.35;
+}
+
+.shift-cta {
+  min-height: 48px;
+  width: 100%;
+  border: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #062118;
+  font-weight: 800;
+  font-size: 0.96rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.shift-cta:active {
+  transform: scale(0.98);
+}

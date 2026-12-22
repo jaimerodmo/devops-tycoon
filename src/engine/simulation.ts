@@ -22,6 +22,7 @@ import type { IncidentId, RoomTier, TechId } from '../data/index.ts';
 import {
   createInitialAchievementsState,
   evaluateAchievementsStep,
+  getAchievementPassiveBonuses,
 } from './achievements.ts';
 import { advanceEngineerStep } from './actions.ts';
 import {
@@ -47,11 +48,14 @@ import {
   getBurnoutBand,
   getDerivedModifiers,
   getNextEraRequirement,
+  getPrestigeBonuses,
   getSlaBand,
   getThermalBand,
   isHardwareInstalled,
   syncRacksUsage,
 } from './modifiers.ts';
+import { createInitialOfflineHandoverState } from './offline.ts';
+import { createInitialOkrsState, stepSprintOkr } from './okrs.ts';
 import {
   createInitialOnboardingState,
   markOnboardingStepCompleted,
@@ -492,6 +496,9 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     automation: createInitialAutomationState(),
     crew: createInitialCrewState(),
     postmortems: createInitialPostmortemsState(),
+    okrs: createInitialOkrsState(1, 0),
+    prestige: { campusCount: 0, totalLifetimeErasCompleted: 0 },
+    offlineHandover: createInitialOfflineHandoverState(),
     logs: initialLog.logs,
     recentFeedback: [],
     lastActionResult: null,
@@ -681,11 +688,23 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     BURNOUT_CONFIG.lockoutPausesResearch &&
     (wasLockedOut || engineer.lockoutRemainingTicks > 0);
   if (activeResearch !== null && !researchPausedByLockout) {
-    const researchStep =
+    const prestigeBonuses = getPrestigeBonuses(state.prestige);
+    const extraPrestigeTick =
+      prestigeBonuses.researchSpeedMultiplier > 1 &&
+      nextTick %
+        Math.max(
+          2,
+          Math.round(1 / (prestigeBonuses.researchSpeedMultiplier - 1)),
+        ) ===
+        0
+        ? 1
+        : 0;
+    const crewBonusTick =
       crewBonuses.researchBonusActive &&
       nextTick % CREW_CONFIG.cloudArchitectResearchEveryTicks === 0
-        ? 2
-        : 1;
+        ? 1
+        : 0;
+    const researchStep = 1 + crewBonusTick + extraPrestigeTick;
     const remainingTicks = activeResearch.remainingTicks - researchStep;
     if (remainingTicks <= 0) {
       const finishedNode = TECH_BY_ID[activeResearch.techId];
@@ -787,13 +806,17 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   // =========================================================================
   // STEP 4: Room thermodynamics (temperature, cooling, shutdown hysteresis)
   // =========================================================================
+  const achievementBonuses = getAchievementPassiveBonuses(
+    state.achievements.unlocked,
+  );
+  const totalCoolingBonus =
+    crewBonuses.coolingCapacityBonus + achievementBonuses.coolingEfficiencyBonus;
   const thermalModifiers =
-    crewBonuses.coolingCapacityBonus > 0
+    totalCoolingBonus > 0
       ? {
           ...modifiers,
           coolingCapacityMultiplier:
-            modifiers.coolingCapacityMultiplier *
-            (1 + crewBonuses.coolingCapacityBonus),
+            modifiers.coolingCapacityMultiplier * (1 + totalCoolingBonus),
         }
       : modifiers;
   const preThermalFilters =
@@ -903,7 +926,10 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     modifiers,
     incidentProbMultiplier:
       difficultyProfile.incidentProbMultiplier *
-      Math.max(0.1, 1 - postmortems.resilienceBonus),
+      Math.max(
+        0.1,
+        1 - postmortems.resilienceBonus - achievementBonuses.incidentRiskReduction,
+      ),
     incidentCooldownMultiplier: difficultyProfile.incidentCooldownMultiplier,
     nextEntitySeq,
     logs,
@@ -1083,8 +1109,13 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       traffic.slaTrafficMultiplier +
       traffic.servedRps * ECONOMY_CONFIG.revenuePerRequest) *
     repRevenueMultiplier;
-  const tickContractRevenue = contractsRes.tickContractRevenue;
-  const tickRevenue = organicRevenue + tickContractRevenue;
+  const prestigeBonusesForRev = getPrestigeBonuses(state.prestige);
+  const revenueBonusMult =
+    prestigeBonusesForRev.revenueMultiplier *
+    (1 + achievementBonuses.revenueBonus);
+  const tickContractRevenue =
+    Math.round(contractsRes.tickContractRevenue * revenueBonusMult * 100) / 100;
+  const tickRevenue = organicRevenue * revenueBonusMult + tickContractRevenue;
 
   let tickMaintenance = 0;
   for (const rack of syncedRacks) {
@@ -1487,10 +1518,14 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     nextLogId = logRes.nextLogId;
   }
 
-  return {
+  const stateWithAch: GameState = {
     ...draftNextState,
     achievements: achRes.achievements,
     logs,
     nextLogId,
+  };
+  return {
+    ...stateWithAch,
+    okrs: stepSprintOkr(stateWithAch),
   };
 }
