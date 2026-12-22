@@ -349,7 +349,7 @@ export function PowerPanelSheet({
           </div>
         </div>
 
-        {/* 2. Botón rápido "🌿 Modo Eco" */}
+        {/* 2. Botón rápido "🌿 Modo Eco" + Protección Auto-Sobrecarga y Reset OC Global */}
         <button
           type="button"
           className={`hud-eco-toggle ${room.ecoModeActive ? 'hud-eco-toggle-on' : ''}`}
@@ -377,6 +377,30 @@ export function PowerPanelSheet({
             </span>
           </div>
         </button>
+
+        <div className="hud-power-bulk-row">
+          <button
+            type="button"
+            className={`hud-btn hud-power-bulk-btn ${
+              room.autoLoadSheddingEnabled ? 'hud-btn-active' : ''
+            }`}
+            aria-pressed={room.autoLoadSheddingEnabled}
+            onClick={() => onDispatch({ type: 'TOGGLE_AUTO_LOAD_SHEDDING' })}
+          >
+            🛡 Auto Load-Shedding: {room.autoLoadSheddingEnabled ? 'ON' : 'OFF'}
+          </button>
+          {gameState.hardware.some(
+            (u) => u.category === 'compute' && u.overclockTier > 0,
+          ) ? (
+            <button
+              type="button"
+              className="hud-btn hud-power-bulk-btn"
+              onClick={() => onDispatch({ type: 'RESET_ALL_OVERCLOCK' })}
+            >
+              ⚡ OC 1.0x Global
+            </button>
+          ) : null}
+        </div>
 
         {/* 3. Noticia Económica Activa (pulsable para abrir El Diario del Silicio) */}
         <button
@@ -411,6 +435,20 @@ export function PowerPanelSheet({
               ⏳ {activeWorldEvent.remainingTicks}t restantes
             </span>
           </div>
+          {gameState.upcomingWorldEvent ? (
+            <div className="hud-power-forecast-row">
+              <span>
+                🔮 Previsión en {activeWorldEvent.remainingTicks}t:{' '}
+                <strong>{gameState.upcomingWorldEvent.headline}</strong> (Luz{' '}
+                {
+                  formatMarketMultiplier(
+                    gameState.upcomingWorldEvent.electricityMultiplier,
+                  ).percentText
+                }
+                )
+              </span>
+            </div>
+          ) : null}
         </button>
 
         {/* 4. Estado de SAIs (Baterías) */}

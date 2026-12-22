@@ -102,7 +102,7 @@ describe('World News HUD Pill, Newspaper Modal, B&W Engraving SVG & Shop Modifie
     );
 
     expect(htmlSpike).toContain('hud-pill-news-bad');
-    expect(htmlSpike).toContain('+95%');
+    expect(htmlSpike).toContain('+65%');
   });
 
   it('renders classic printed newspaper modal with masthead, two-column body, B&W engraving, market cards, and ticks remaining', () => {

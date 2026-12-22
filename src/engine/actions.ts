@@ -1,9 +1,12 @@
 import {
   ACHIEVEMENTS_BY_ID,
+  BAILOUT_CONFIG,
   BURNOUT_CONFIG,
   COMPUTE_RESOURCE_CONFIG,
   CONTRACTS_BY_ID,
   CONTRACTS_CONFIG,
+  DEFAULT_DIFFICULTY_ID,
+  DIFFICULTY_PROFILES_BY_ID,
   ECONOMY_CONFIG,
   ERA2_UNLOCK_REQUIREMENT,
   ERA3_UNLOCK_REQUIREMENT,
@@ -255,6 +258,13 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
     if (state.status === 'game_over' || state.status === 'era_2_unlocked') {
       return rejectAction(state, action, `Cannot change speed in ${state.status}`);
     }
+    if (state.financialCrisis.active && action.speed > 0) {
+      return rejectAction(
+        state,
+        action,
+        'Resuelve el Comité de Crisis Financiera antes de reanudar la simulación',
+      );
+    }
     const allowed = SIMULATION_CONFIG.speedMultipliers.includes(action.speed);
     if (!allowed) {
       return rejectAction(state, action, `Unsupported speed: ${action.speed}`);
@@ -278,6 +288,13 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
   }
 
   if (action.type === 'RESUME') {
+    if (state.financialCrisis.active) {
+      return rejectAction(
+        state,
+        action,
+        'Resuelve el Comité de Crisis Financiera antes de reanudar la simulación',
+      );
+    }
     if (state.status !== 'paused') {
       return rejectAction(state, action, `Cannot resume when status is ${state.status}`);
     }
@@ -1124,7 +1141,11 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       }
 
       const item = HARDWARE_BY_ID[target.hardwareId];
-      const refund = item.purchaseCost * ECONOMY_CONFIG.salvageRefundRate;
+      const salvageRate =
+        state.economy.restructuringBoostRemainingTicks > 0
+          ? BAILOUT_CONFIG.restructuringSalvageRate
+          : ECONOMY_CONFIG.salvageRefundRate;
+      const refund = item.purchaseCost * salvageRate;
 
       // Anti-softlock guard: prevent selling the sole Perimeter FW or sole ToR switch without replacement funds
       if (item.specs.kind === 'network') {
@@ -2135,11 +2156,17 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       }
 
       const def = INCIDENTS_BY_ID[incident.incidentId];
-      if (state.money < def.resolution.moneyCost) {
+      const diffProfile =
+        DIFFICULTY_PROFILES_BY_ID[state.difficulty] ??
+        DIFFICULTY_PROFILES_BY_ID[DEFAULT_DIFFICULTY_ID];
+      if (
+        def.resolution.moneyCost > 0 &&
+        state.money - def.resolution.moneyCost < diffProfile.overdraftLimit
+      ) {
         return rejectAction(
           state,
           action,
-          `Insufficient funds for ${def.resolution.label} ($${def.resolution.moneyCost})`,
+          `Insufficient credit for ${def.resolution.label} ($${def.resolution.moneyCost})`,
         );
       }
 
@@ -3947,6 +3974,503 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
             currentStepId: null,
             completedStepIds: [...ONBOARDING_STEP_ORDER],
           },
+        },
+        action,
+      );
+    }
+
+    case 'SET_DIFFICULTY': {
+      const profile = DIFFICULTY_PROFILES_BY_ID[action.difficulty];
+      if (!profile) {
+        return rejectAction(
+          state,
+          action,
+          `Unknown difficulty profile: ${String(action.difficulty)}`,
+        );
+      }
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'system',
+        `Perfil de ritmo cambiado a ${profile.label}.`,
+      );
+      return acceptAction(
+        {
+          ...state,
+          difficulty: profile.id,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'TOGGLE_AUTO_LOAD_SHEDDING': {
+      const nextEnabled =
+        action.enabled !== undefined
+          ? action.enabled
+          : !state.room.autoLoadSheddingEnabled;
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'power',
+        nextEnabled
+          ? 'Protección Auto Load-Shedding activada (reduce OC/Eco antes de saltar el diferencial).'
+          : 'Protección Auto Load-Shedding desactivada.',
+      );
+      return acceptAction(
+        {
+          ...state,
+          room: {
+            ...state.room,
+            autoLoadSheddingEnabled: nextEnabled,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'RESET_ALL_OVERCLOCK': {
+      const hadOc = state.hardware.some(
+        (u) => u.category === 'compute' && u.overclockTier > 0,
+      );
+      if (!hadOc) {
+        return rejectAction(
+          state,
+          action,
+          'Todos los servidores ya están en frecuencia Stock (1.0x)',
+        );
+      }
+      const hardware = state.hardware.map((u) =>
+        u.category === 'compute' && u.overclockTier > 0
+          ? { ...u, overclockTier: 0 as const }
+          : u,
+      );
+      const racks = syncRacksUsage(state.racks, hardware, state.pendingDeliveries);
+      const usage = computeRoomResourceUsage(
+        hardware,
+        state.pendingDeliveries,
+        modifiers,
+        state.activeIncidents,
+        racks,
+        buildUsageOptions(state.room, state.activeWorldEvent),
+      );
+      const room = applyUsageToRoom(state.room, usage, state.activeWorldEvent);
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'power',
+        'Bulk Ops: Overclock reseteado a Stock (1.0x) en todos los servidores.',
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        'OC → 1.0x Global',
+        'info',
+      );
+      return acceptAction(
+        {
+          ...state,
+          hardware,
+          racks,
+          room,
+          totalPowerWatts: room.currentPowerWatts,
+          energyCostPerTick: usage.energyCostPerTick,
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'INSTALL_ALL_DELIVERIES': {
+      const doorDeliveries = state.pendingDeliveries.filter(
+        (d) => d.status === 'DELIVERED_AT_DOOR',
+      );
+      if (doorDeliveries.length === 0) {
+        return rejectAction(
+          state,
+          action,
+          'No hay entregas esperando en puerta para instalar',
+        );
+      }
+      if (state.engineer.lockoutRemainingTicks > 0) {
+        return rejectAction(
+          state,
+          action,
+          'El ingeniero está recuperándose de burnout; inténtalo en unos ticks',
+        );
+      }
+      // If engineer is busy with another task, simply activate the auto-install queue
+      if (state.engineer.activeTask !== null) {
+        const logRes = appendLog(
+          state.logs,
+          state.nextLogId,
+          state.maxLogEntries,
+          state.tick,
+          'INFO',
+          'logistics',
+          `Cola de instalación automática activada (${doorDeliveries.length} cajas en puerta).`,
+        );
+        return acceptAction(
+          {
+            ...state,
+            autoInstallQueueActive: true,
+            logs: logRes.logs,
+            nextLogId: logRes.nextLogId,
+          },
+          action,
+        );
+      }
+      const firstDelivery = doorDeliveries[0];
+      const item = HARDWARE_BY_ID[firstDelivery.hardwareId];
+      const band = getBurnoutBand(
+        state.engineer.burnout,
+        state.engineer.lockoutRemainingTicks,
+      );
+      const scaledTicks = Math.max(
+        1,
+        Math.ceil(item.installTicks * band.actionDurationMultiplier),
+      );
+      const pendingDeliveries = state.pendingDeliveries.map((d) =>
+        d.id === firstDelivery.id
+          ? {
+              ...d,
+              status: 'INSTALLING' as const,
+              totalInstallTicks: scaledTicks,
+              remainingInstallTicks: scaledTicks,
+            }
+          : d,
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'logistics',
+        `Instalación en lote iniciada (${doorDeliveries.length} equipos en puerta).`,
+      );
+      return acceptAction(
+        {
+          ...state,
+          autoInstallQueueActive: doorDeliveries.length > 1,
+          pendingDeliveries,
+          engineer: {
+            ...state.engineer,
+            activeTask: {
+              kind: 'install_hardware',
+              label: `Instalar ${item.name}`,
+              targetHardwareId: null,
+              targetDeliveryId: firstDelivery.id,
+              targetIncidentId: null,
+              startedAtTick: state.tick,
+              baseDurationTicks: item.installTicks,
+              totalTicks: scaledTicks,
+              remainingTicks: scaledTicks,
+              hasRetried: false,
+            },
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+        },
+        action,
+      );
+    }
+
+    case 'MAINTAIN_RACK': {
+      if (state.engineer.lockoutRemainingTicks > 0) {
+        return rejectAction(
+          state,
+          action,
+          'El ingeniero está en lockout por burnout',
+        );
+      }
+      const isCoolingSweep = action.rackId === '__cooling__';
+      const candidates = state.hardware.filter((u) => {
+        if (!isHardwareOperational(u.status) || u.maintenanceCooldownRemaining > 0) {
+          return false;
+        }
+        return isCoolingSweep ? u.category === 'cooling' : u.rackId === action.rackId;
+      });
+      if (candidates.length === 0) {
+        return rejectAction(
+          state,
+          action,
+          isCoolingSweep
+            ? 'Todas las unidades de climatización están recién mantenidas'
+            : 'No hay equipos elegibles para mantenimiento en este rack',
+        );
+      }
+      const candidateIds = new Set(candidates.map((u) => u.id));
+      let nextTempC = state.room.temperatureC;
+      const hardware = state.hardware.map((u) => {
+        if (!candidateIds.has(u.id)) return u;
+        const spec = HARDWARE_BY_ID[u.hardwareId];
+        if (u.category === 'compute' && spec.specs.kind === 'compute') {
+          const baseGb = spec.specs.diskGb * spec.specs.baseDiskUsedRatio;
+          return {
+            ...u,
+            diskUsedGb: baseGb,
+            diskUsedRatio: spec.specs.baseDiskUsedRatio,
+            diskWarningLogged: false,
+            maintenanceCooldownRemaining: MAINTENANCE_CONFIG.computeCooldownTicks,
+            maintenanceBoostRemainingTicks:
+              MAINTENANCE_CONFIG.computeBoostDurationTicks,
+          };
+        }
+        if (u.category === 'cooling') {
+          nextTempC = Math.max(
+            THERMAL_CONFIG.ambientTempC,
+            nextTempC - MAINTENANCE_CONFIG.coolingTempDropC * 0.5,
+          );
+          return {
+            ...u,
+            filterHealth: 100,
+            maintenanceCooldownRemaining: MAINTENANCE_CONFIG.coolingCooldownTicks,
+            maintenanceBoostRemainingTicks:
+              MAINTENANCE_CONFIG.coolingBoostDurationTicks,
+          };
+        }
+        if (u.category === 'network') {
+          return {
+            ...u,
+            maintenanceCooldownRemaining: MAINTENANCE_CONFIG.networkCooldownTicks,
+            maintenanceBoostRemainingTicks:
+              MAINTENANCE_CONFIG.networkBoostDurationTicks,
+          };
+        }
+        return {
+          ...u,
+          maintenanceCooldownRemaining: MAINTENANCE_CONFIG.powerCooldownTicks,
+          maintenanceBoostRemainingTicks:
+            MAINTENANCE_CONFIG.powerBoostDurationTicks,
+        };
+      });
+      const diffProfile =
+        DIFFICULTY_PROFILES_BY_ID[state.difficulty] ??
+        DIFFICULTY_PROFILES_BY_ID[DEFAULT_DIFFICULTY_ID];
+      const burnoutCost = Math.min(
+        6,
+        Math.max(1, Math.round(candidates.length * 1.5 * diffProfile.burnoutCostMultiplier)),
+      );
+      const nextBurnout = Math.min(
+        BURNOUT_CONFIG.maxBurnout - 1,
+        state.engineer.burnout + burnoutCost,
+      );
+      const nextBand = getBurnoutBand(
+        nextBurnout,
+        state.engineer.lockoutRemainingTicks,
+      );
+      const thermalBand = getThermalBand(
+        nextTempC,
+        state.room.thermalShutdownActive,
+      );
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'INFO',
+        'maintenance',
+        `Mantenimiento en lote completado (${candidates.length} equipos, +${burnoutCost} estrés).`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        `Mantenimiento lote (${candidates.length})`,
+        isCoolingSweep ? 'cooling' : 'success',
+      );
+      return acceptAction(
+        {
+          ...state,
+          hardware,
+          room: {
+            ...state.room,
+            temperatureC: nextTempC,
+            thermalState: thermalBand.id,
+          },
+          engineer: {
+            ...state.engineer,
+            burnout: nextBurnout,
+            stateId: nextBand.id,
+            lastManualActionTick: state.tick,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
+    case 'RESOLVE_FINANCIAL_CRISIS': {
+      if (!state.financialCrisis.active) {
+        return rejectAction(
+          state,
+          action,
+          'No hay ninguna crisis financiera activa que resolver',
+        );
+      }
+      const eraScale = Math.max(1, state.currentEra);
+      let nextMoney = state.money;
+      let nextLoanBalance = state.economy.activeLoanBalance;
+      let nextRestructuringTicks =
+        state.economy.restructuringBoostRemainingTicks;
+      let nextContracts = state.contracts;
+      let nextHardware = state.hardware;
+      let nextRoom = state.room;
+      let nextVcMilestone = state.financialCrisis.vcMilestone;
+      let summaryLog = '';
+      let feedbackText = '';
+
+      if (action.option === 'bridge_loan') {
+        const injection = Math.max(
+          BAILOUT_CONFIG.bridgeLoanBaseCash * eraScale,
+          Math.abs(Math.min(0, state.money)) +
+            BAILOUT_CONFIG.bridgeLoanMinHeadroom * eraScale,
+        );
+        const debtAdded = Math.round(
+          injection * BAILOUT_CONFIG.bridgeLoanInterestMultiplier,
+        );
+        nextMoney = Math.round((state.money + injection) * 100) / 100;
+        nextLoanBalance = Math.round((nextLoanBalance + debtAdded) * 100) / 100;
+        summaryLog = `Rescate aprobado — Préstamo Puente: +$${Math.round(injection)} en caja (deuda total $${Math.round(nextLoanBalance)}, amortizable solo al 20% de ticks en positivo).`;
+        feedbackText = `Préstamo +$${Math.round(injection)}`;
+      } else if (action.option === 'vc_bridge_round') {
+        const injection = Math.max(
+          BAILOUT_CONFIG.vcRoundBaseCash * eraScale,
+          Math.abs(Math.min(0, state.money)) +
+            BAILOUT_CONFIG.vcRoundMinHeadroom * eraScale,
+        );
+        nextMoney = Math.round((state.money + injection) * 100) / 100;
+        nextVcMilestone = {
+          remainingTicks: BAILOUT_CONFIG.vcMilestoneDurationTicks,
+          targetSla: BAILOUT_CONFIG.vcMilestoneTargetSla,
+          availabilitySum: 0,
+          availabilitySamples: 0,
+        };
+        summaryLog = `Rescate aprobado — Ronda Puente VC: +$${Math.round(injection)} sin deuda (hito del consejo: SLA >= ${Math.round(BAILOUT_CONFIG.vcMilestoneTargetSla * 100)}% durante ${BAILOUT_CONFIG.vcMilestoneDurationTicks}t).`;
+        feedbackText = `Ronda VC +$${Math.round(injection)}`;
+      } else if (action.option === 'restructuring') {
+        const floorTarget = BAILOUT_CONFIG.restructuringBaseFloor * eraScale;
+        nextMoney = Math.max(state.money, floorTarget);
+        nextRestructuringTicks = BAILOUT_CONFIG.restructuringBoostDurationTicks;
+        // Cancel risky non-starter commercial contracts with $0 penalty to stop OPEX/SLA bleeding
+        nextContracts = {
+          ...state.contracts,
+          activeContracts: state.contracts.activeContracts.filter(
+            (c) => c.isStarterBaseline,
+          ),
+        };
+        // Drop all OC to 0 and turn on Eco Mode to slash OPEX immediately
+        nextHardware = state.hardware.map((u) =>
+          u.category === 'compute' && u.overclockTier > 0
+            ? { ...u, overclockTier: 0 as const }
+            : u,
+        );
+        const racks = syncRacksUsage(
+          state.racks,
+          nextHardware,
+          state.pendingDeliveries,
+        );
+        const ecoRoom: RoomState = {
+          ...state.room,
+          ecoModeActive: true,
+          isBreakerTripped: false,
+          overloadTicks: 0,
+          overloadCountdownTicks: 0,
+        };
+        const usage = computeRoomResourceUsage(
+          nextHardware,
+          state.pendingDeliveries,
+          modifiers,
+          state.activeIncidents,
+          racks,
+          buildUsageOptions(ecoRoom, state.activeWorldEvent),
+        );
+        nextRoom = applyUsageToRoom(ecoRoom, usage, state.activeWorldEvent);
+        summaryLog = `Reestructuración aplicada: contratos comerciales rescindidos sin multa, caja saneada a $${Math.round(nextMoney)}, Eco activado y liquidación de hardware al 75% durante ${nextRestructuringTicks}t.`;
+        feedbackText = `Saneado: $${Math.round(nextMoney)} (75% venta)`;
+      } else {
+        return rejectAction(
+          state,
+          action,
+          `Unknown bailout option: ${String(action.option)}`,
+        );
+      }
+
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'finance',
+        summaryLog,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        feedbackText,
+        'success',
+      );
+      const nextRacks = syncRacksUsage(
+        state.racks,
+        nextHardware,
+        state.pendingDeliveries,
+      );
+
+      return acceptAction(
+        {
+          ...state,
+          status: 'running',
+          speed: state.speed === 0 ? 1 : state.speed,
+          gameOverReason: null,
+          money: nextMoney,
+          hardware: nextHardware,
+          racks: nextRacks,
+          room: nextRoom,
+          contracts: nextContracts,
+          economy: {
+            ...state.economy,
+            overdraftTicks: 0,
+            activeLoanBalance: nextLoanBalance,
+            restructuringBoostRemainingTicks: nextRestructuringTicks,
+            bailoutCount: state.economy.bailoutCount + 1,
+          },
+          financialCrisis: {
+            active: false,
+            triggeredAtTick: null,
+            vcMilestone: nextVcMilestone,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
         },
         action,
       );

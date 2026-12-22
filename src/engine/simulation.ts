@@ -1,6 +1,9 @@
 import {
   ACHIEVEMENTS_BY_ID,
+  BAILOUT_CONFIG,
   BURNOUT_CONFIG,
+  DEFAULT_DIFFICULTY_ID,
+  DIFFICULTY_PROFILES_BY_ID,
   ECONOMY_CONFIG,
   ERA1_RACK_INITIAL_SETUP,
   ERA1_TRAFFIC_CONFIG,
@@ -99,6 +102,13 @@ export function createInitialState(config?: EngineInitConfig): GameState {
   const seed = config?.seed ?? DEFAULT_RNG_SEED;
   const initialBudget = config?.initialBudget ?? ECONOMY_CONFIG.initialBudget;
   const maxLogEntries = config?.maxLogEntries ?? DEFAULT_MAX_LOG_ENTRIES;
+  const difficulty = config?.difficulty ?? DEFAULT_DIFFICULTY_ID;
+  const saveEpoch =
+    typeof config?.saveEpoch === 'number' &&
+    Number.isFinite(config.saveEpoch) &&
+    config.saveEpoch >= 1
+      ? Math.floor(config.saveEpoch)
+      : 1;
 
   let rngState = seed | 0;
   const rng: Rng = () => {
@@ -309,6 +319,8 @@ export function createInitialState(config?: EngineInitConfig): GameState {
 
   return {
     saveVersion: CURRENT_SAVE_VERSION,
+    saveEpoch,
+    difficulty,
     tick: 0,
     currentEra: 1,
     status: 'running',
@@ -323,6 +335,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     nextLogId: initialLog.nextLogId,
     maxLogEntries,
     nextFeedbackId: 1,
+    autoInstallQueueActive: false,
     racks,
     hardware,
     pendingDeliveries: [],
@@ -367,6 +380,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       overloadTicks: 0,
       overloadCountdownTicks: 0,
       isBreakerTripped: false,
+      autoLoadSheddingEnabled: true,
       gridOutageRemainingTicks: 0,
       gridOutageCooldownTicks: 0,
       tariffPeriod: deriveTariffPeriodFromMultiplier(
@@ -424,9 +438,17 @@ export function createInitialState(config?: EngineInitConfig): GameState {
       cycleRevenue: 0,
       billingCycleCount: 0,
       overdraftTicks: 0,
+      activeLoanBalance: 0,
+      restructuringBoostRemainingTicks: 0,
+      bailoutCount: 0,
       totalRevenueEarned: 0,
       totalOpexSpent: 0,
       totalCapexSpent: 0,
+    },
+    financialCrisis: {
+      active: false,
+      triggeredAtTick: null,
+      vcMilestone: null,
     },
     sla: {
       rollingSla: 1.0,
@@ -448,6 +470,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     eraProgress,
     hasColdAisleContainment: false,
     activeWorldEvent,
+    upcomingWorldEvent: null,
     worldEventHistory: [],
     onboarding: createInitialOnboardingState(false),
     achievements: createInitialAchievementsState(),
@@ -483,12 +506,16 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     });
 
   const nextTick = state.tick + 1;
+  const difficultyProfile =
+    DIFFICULTY_PROFILES_BY_ID[state.difficulty] ??
+    DIFFICULTY_PROFILES_BY_ID[DEFAULT_DIFFICULTY_ID];
   let nextEntitySeq = state.nextEntitySeq;
   let logs = state.logs;
   let nextLogId = state.nextLogId;
   const maxLogEntries = state.maxLogEntries;
   let recentFeedback = state.recentFeedback;
   let nextFeedbackId = state.nextFeedbackId;
+  let autoInstallQueueActive = state.autoInstallQueueActive;
 
   let hardware = [...state.hardware];
   let activeIncidents = [...state.activeIncidents];
@@ -575,6 +602,57 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     ? markOnboardingStepCompleted(state.onboarding, 'step_order_install')
     : state.onboarding;
 
+  // Auto-install queue continuation (triggered by INSTALL_ALL_DELIVERIES)
+  if (autoInstallQueueActive) {
+    const nextDoorIdx = pendingDeliveries.findIndex(
+      (d) => d.status === 'DELIVERED_AT_DOOR',
+    );
+    if (nextDoorIdx < 0) {
+      if (!pendingDeliveries.some((d) => d.status === 'INSTALLING')) {
+        autoInstallQueueActive = false;
+      }
+    } else if (
+      engineer.activeTask === null &&
+      engineer.lockoutRemainingTicks <= 0
+    ) {
+      const nextDelivery = pendingDeliveries[nextDoorIdx];
+      const item = HARDWARE_BY_ID[nextDelivery.hardwareId];
+      const band = getBurnoutBand(
+        engineer.burnout,
+        engineer.lockoutRemainingTicks,
+      );
+      const scaledTicks = Math.max(
+        1,
+        Math.ceil(item.installTicks * band.actionDurationMultiplier),
+      );
+      pendingDeliveries = pendingDeliveries.map((d, idx) =>
+        idx === nextDoorIdx
+          ? {
+              ...d,
+              status: 'INSTALLING',
+              totalInstallTicks: scaledTicks,
+              remainingInstallTicks: scaledTicks,
+            }
+          : d,
+      );
+      engineer = {
+        ...engineer,
+        activeTask: {
+          kind: 'install_hardware',
+          label: `Instalar ${item.name}`,
+          targetHardwareId: null,
+          targetDeliveryId: nextDelivery.id,
+          targetIncidentId: null,
+          startedAtTick: nextTick,
+          baseDurationTicks: item.installTicks,
+          totalTicks: scaledTicks,
+          remainingTicks: scaledTicks,
+          hasRetried: false,
+        },
+      };
+    }
+  }
+
   const racks = syncRacksUsage(state.racks, hardware, pendingDeliveries);
 
   const researchPausedByLockout =
@@ -621,6 +699,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   const worldEventRes = stepWorldEvent({
     tick: nextTick,
     activeWorldEvent: state.activeWorldEvent,
+    upcomingWorldEvent: state.upcomingWorldEvent,
     worldEventHistory: state.worldEventHistory,
     rng,
     logs,
@@ -628,6 +707,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     maxLogEntries,
   });
   const activeWorldEvent = worldEventRes.activeWorldEvent;
+  const upcomingWorldEvent = worldEventRes.upcomingWorldEvent;
   const worldEventHistory = worldEventRes.worldEventHistory;
   logs = worldEventRes.logs;
   nextLogId = worldEventRes.nextLogId;
@@ -702,7 +782,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   nextLogId = thermalRes.nextLogId;
 
   // =========================================================================
-  // STEP 5: Electrical grid, PUE, UPS Peak Shaving & Breaker Trip (BEFORE Incidents & Economy)
+  // STEP 5: Electrical grid, PUE, UPS Peak Shaving, Auto Load-Shedding & Breaker Trip
   // =========================================================================
   const wasBreakerTripped = room.isBreakerTripped;
   const prePowerRacks = syncRacksUsage(racks, hardware, pendingDeliveries);
@@ -718,6 +798,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     activeIncidents,
     modifiers,
     electricityMultiplier: activeWorldEvent.electricityMultiplier,
+    electricityCostMultiplier: difficultyProfile.electricityCostMultiplier,
     logs,
     nextLogId,
     maxLogEntries,
@@ -766,6 +847,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     reputation,
     tickAvailability: traffic.tickAvailability,
     modifiers,
+    incidentProbMultiplier: difficultyProfile.incidentProbMultiplier,
+    incidentCooldownMultiplier: difficultyProfile.incidentCooldownMultiplier,
     nextEntitySeq,
     logs,
     nextLogId,
@@ -813,6 +896,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
         roomEcoModeActive: room.ecoModeActive,
         gridTierId: room.gridTierId,
         tariffMultiplier: activeWorldEvent.electricityMultiplier,
+        electricityCostMultiplier: difficultyProfile.electricityCostMultiplier,
         isBreakerTripped: room.isBreakerTripped,
       },
     );
@@ -829,7 +913,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   // =========================================================================
-  // STEP 7: Client Contracts settlement, organic revenue, OPEX & 60t billing cycle
+  // STEP 7: Client Contracts settlement, organic revenue, OPEX, Loan Repayment & 60t cycle
   // =========================================================================
   const contractsRes = settleContractsStep({
     tick: nextTick,
@@ -837,6 +921,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     reputation,
     tickAvailability: traffic.tickAvailability,
     slaTrafficMultiplier: state.sla.trafficMultiplier,
+    slaPenaltyMultiplier: difficultyProfile.slaPenaltyMultiplier,
     contracts: contractsWithDemand,
     nextEntitySeq,
     logs,
@@ -889,11 +974,40 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   const tickOpex = tickMaintenance + tickElectricity;
-  const tickNetIncome =
+  let tickNetIncome =
     tickRevenue +
     contractsRes.contractBonuses -
     tickOpex -
     contractsRes.contractPenalties;
+
+  // Bridge Loan repayment: deducts up to 20% ONLY from positive net income ticks (never drives cash negative)
+  let activeLoanBalance = state.economy.activeLoanBalance;
+  if (activeLoanBalance > 0 && tickNetIncome > 0) {
+    const repayment = Math.min(
+      activeLoanBalance,
+      tickNetIncome * BAILOUT_CONFIG.bridgeLoanPositiveNetRepaymentRatio,
+    );
+    activeLoanBalance = Math.max(0, round2(activeLoanBalance - repayment));
+    tickNetIncome -= repayment;
+    if (activeLoanBalance === 0) {
+      const logRes = appendLog(
+        logs,
+        nextLogId,
+        maxLogEntries,
+        nextTick,
+        'ECON',
+        'finance',
+        'Préstamo puente liquidado al 100% — balance libre de deuda.',
+      );
+      logs = logRes.logs;
+      nextLogId = logRes.nextLogId;
+    }
+  }
+
+  const restructuringBoostRemainingTicks = Math.max(
+    0,
+    state.economy.restructuringBoostRemainingTicks - 1,
+  );
 
   money += tickNetIncome;
   let cycleRevenue = state.economy.cycleRevenue + tickRevenue;
@@ -904,6 +1018,50 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     contractsRes.contractBonuses;
   let totalOpexSpent =
     state.economy.totalOpexSpent + tickOpex + contractsRes.contractPenalties;
+
+  // VC Board Milestone tracking (if player accepted a VC Bridge Round rescue)
+  let financialCrisis = state.financialCrisis;
+  if (financialCrisis.vcMilestone !== null) {
+    const ms = financialCrisis.vcMilestone;
+    const nextAvailSum = ms.availabilitySum + traffic.tickAvailability;
+    const nextSamples = ms.availabilitySamples + 1;
+    const nextRemaining = ms.remainingTicks - 1;
+    if (nextRemaining <= 0) {
+      const avgSla = nextSamples > 0 ? nextAvailSum / nextSamples : 1.0;
+      const met = avgSla >= ms.targetSla;
+      const repDelta = met
+        ? BAILOUT_CONFIG.vcMilestoneSuccessRep
+        : BAILOUT_CONFIG.vcMilestoneFailRep;
+      reputation = Math.max(
+        SLA_CONFIG.minReputation,
+        Math.min(SLA_CONFIG.maxReputation, reputation + repDelta),
+      );
+      const logRes = appendLog(
+        logs,
+        nextLogId,
+        maxLogEntries,
+        nextTick,
+        met ? 'INFO' : 'WARN',
+        'finance',
+        met
+          ? `Hito del Consejo VC superado (SLA ${(avgSla * 100).toFixed(1)}% >= ${(ms.targetSla * 100).toFixed(0)}%, rep +${repDelta}).`
+          : `Hito del Consejo VC incumplido (SLA ${(avgSla * 100).toFixed(1)}%, rep ${repDelta}) — sin sanción de caja.`,
+      );
+      logs = logRes.logs;
+      nextLogId = logRes.nextLogId;
+      financialCrisis = { ...financialCrisis, vcMilestone: null };
+    } else {
+      financialCrisis = {
+        ...financialCrisis,
+        vcMilestone: {
+          ...ms,
+          remainingTicks: nextRemaining,
+          availabilitySum: nextAvailSum,
+          availabilitySamples: nextSamples,
+        },
+      };
+    }
+  }
 
   // Rolling SLA, Global Uptime & Dynamic SLA Traffic Multiplier
   const nextAvailHistory = [
@@ -962,7 +1120,8 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
 
     const bonus = cycleRevenue * slaBand.cycleRevenueBonusRate;
     const rawPenalty =
-      cycleRevenue * slaBand.cycleRevenuePenaltyRate + slaBand.flatFine;
+      (cycleRevenue * slaBand.cycleRevenuePenaltyRate + slaBand.flatFine) *
+      difficultyProfile.slaPenaltyMultiplier;
     const penaltyMultiplier = rateLimitUsedInCycle
       ? 1 - modifiers.rateLimitSlaPenaltyReduction
       : 1.0;
@@ -1001,30 +1160,51 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
   }
 
   // =========================================================================
-  // STEP 8: Defeat check (bankruptcy), telemetry ring buffer & continuous Era milestones
+  // STEP 8: Solvency check (Financial Crisis Committee vs Hardcore Bankruptcy),
+  // telemetry ring buffer & continuous Era milestones
   // =========================================================================
   const overdraftTicks =
-    money < ECONOMY_CONFIG.overdraftLimit
+    money < difficultyProfile.overdraftLimit
       ? state.economy.overdraftTicks + 1
       : 0;
 
   let status: GameStatus = state.status;
   let gameOverReason: GameOverReason | null = state.gameOverReason;
 
-  if (overdraftTicks >= ECONOMY_CONFIG.bankruptcyGraceTicks) {
-    status = 'game_over';
-    gameOverReason = 'bankruptcy';
-    const logRes = appendLog(
-      logs,
-      nextLogId,
-      maxLogEntries,
-      nextTick,
-      'ERR',
-      'system',
-      `GAME OVER: Bankruptcy (${overdraftTicks} ticks below $${ECONOMY_CONFIG.overdraftLimit})`,
-    );
-    logs = logRes.logs;
-    nextLogId = logRes.nextLogId;
+  if (overdraftTicks >= difficultyProfile.bankruptcyGraceTicks) {
+    if (difficultyProfile.allowFinancialRescue) {
+      status = 'paused';
+      financialCrisis = {
+        ...financialCrisis,
+        active: true,
+        triggeredAtTick: nextTick,
+      };
+      const logRes = appendLog(
+        logs,
+        nextLogId,
+        maxLogEntries,
+        nextTick,
+        'WARN',
+        'finance',
+        `COMITÉ DE CRISIS FINANCIERA: ${overdraftTicks}t por debajo de $${difficultyProfile.overdraftLimit}. Elige rescate o reestructuración sin perder tu partida.`,
+      );
+      logs = logRes.logs;
+      nextLogId = logRes.nextLogId;
+    } else {
+      status = 'game_over';
+      gameOverReason = 'bankruptcy';
+      const logRes = appendLog(
+        logs,
+        nextLogId,
+        maxLogEntries,
+        nextTick,
+        'ERR',
+        'system',
+        `GAME OVER: Bankruptcy (${overdraftTicks} ticks below $${difficultyProfile.overdraftLimit})`,
+      );
+      logs = logRes.logs;
+      nextLogId = logRes.nextLogId;
+    }
   }
 
   const era2Progress = computeEra2Progress({
@@ -1099,6 +1279,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     nextEntitySeq,
     nextLogId,
     nextFeedbackId,
+    autoInstallQueueActive,
     racks: syncedRacks,
     hardware,
     pendingDeliveries,
@@ -1127,10 +1308,14 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
       cycleRevenue,
       billingCycleCount,
       overdraftTicks,
+      activeLoanBalance,
+      restructuringBoostRemainingTicks,
+      bailoutCount: state.economy.bailoutCount,
       totalRevenueEarned,
       totalOpexSpent,
       totalCapexSpent: state.economy.totalCapexSpent,
     },
+    financialCrisis,
     sla: {
       rollingSla,
       globalUptime,
@@ -1151,6 +1336,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     eraProgress,
     hasColdAisleContainment: room.hasColdAisleContainment,
     activeWorldEvent,
+    upcomingWorldEvent,
     worldEventHistory,
     onboarding,
     achievements: state.achievements,

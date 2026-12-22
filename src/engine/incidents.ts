@@ -1,4 +1,5 @@
 import {
+  COMPUTE_RESOURCE_CONFIG,
   HARDWARE_BY_ID,
   INCIDENT_CONFIG,
   INCIDENTS_BY_ID,
@@ -40,9 +41,9 @@ export interface IncidentsStepResult {
 }
 
 /**
- * Executes Step 4: evaluates incident lifecycles (traffic spike countdown and decommissioned
- * hardware cleanup; server incidents never auto-resolve and require APPLY_INCIDENT_FIX)
- * and checks deterministic/stochastic triggers with global cooldown and hidden root causes.
+ * Executes Step 6: evaluates incident lifecycles (traffic spike countdown, Watchdog OOM auto-restart,
+ * and decommissioned hardware cleanup) and checks deterministic/stochastic triggers with global
+ * cooldown and hidden root causes.
  */
 export function evaluateIncidentsStep(params: {
   readonly tick: number;
@@ -57,6 +58,8 @@ export function evaluateIncidentsStep(params: {
   readonly reputation: number;
   readonly tickAvailability: number;
   readonly modifiers: DerivedModifiers;
+  readonly incidentProbMultiplier?: number;
+  readonly incidentCooldownMultiplier?: number;
   readonly nextEntitySeq: number;
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
@@ -75,6 +78,9 @@ export function evaluateIncidentsStep(params: {
     maxLogEntries,
     rng,
   } = params;
+  const probScale = Math.max(0.1, params.incidentProbMultiplier ?? 1.0);
+  const cdScale = Math.max(0.5, params.incidentCooldownMultiplier ?? 1.0);
+  const scaleCooldown = (base: number): number => Math.round(base * cdScale);
 
   let logs = params.logs;
   let nextLogId = params.nextLogId;
@@ -112,7 +118,7 @@ export function evaluateIncidentsStep(params: {
   let hardware = [...params.hardware];
   const survivingIncidents: ActiveIncident[] = [];
 
-  // 1. Update existing active incidents (global traffic spike countdown; server incidents persist until APPLY_INCIDENT_FIX or hardware removal)
+  // 1. Update existing active incidents (traffic spike countdown, Watchdog OOM auto-restart, decommissioned hardware cleanup)
   for (const incident of params.activeIncidents) {
     // 1a. Global traffic spike countdown and survival bonus
     if (incident.incidentId === 'inc_traffic_spike') {
@@ -154,7 +160,7 @@ export function evaluateIncidentsStep(params: {
           nextLogId = logRes.nextLogId;
         }
 
-        cooldowns.inc_traffic_spike = def.trigger.cooldownTicks;
+        cooldowns.inc_traffic_spike = scaleCooldown(def.trigger.cooldownTicks);
         continue;
       }
 
@@ -172,6 +178,43 @@ export function evaluateIncidentsStep(params: {
       incident.targetHardwareId !== null &&
       !hardware.some((unit) => unit.id === incident.targetHardwareId)
     ) {
+      continue;
+    }
+
+    // 1b. Automated Watchdog Daemon OOM restart (tech_watchdog_daemon)
+    if (
+      incident.incidentId === 'inc_memory_leak_hang' &&
+      modifiers.autoWatchdogDelayTicks !== null &&
+      tick - incident.startedAtTick >= modifiers.autoWatchdogDelayTicks
+    ) {
+      const targetIdx = hardware.findIndex(
+        (unit) => unit.id === incident.targetHardwareId,
+      );
+      if (targetIdx >= 0) {
+        const targetUnit = hardware[targetIdx];
+        hardware[targetIdx] = {
+          ...targetUnit,
+          uptimeTicks: 0,
+          memoryLeakRatio: 0,
+          ramUsedRatio: COMPUTE_RESOURCE_CONFIG.baseRamRatio,
+          ramWarningLogged: false,
+        };
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          tick,
+          'INFO',
+          targetUnit.hostname,
+          `Watchdog Daemon auto-restarted hung worker (OOM cleared automatically after ${modifiers.autoWatchdogDelayTicks}t).`,
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+      }
+      globalIncidentCooldownTicks = Math.max(
+        globalIncidentCooldownTicks,
+        scaleCooldown(INCIDENT_CONFIG.globalCooldownTicksAfterResolution),
+      );
       continue;
     }
 
@@ -367,6 +410,7 @@ export function evaluateIncidentsStep(params: {
         const prob = Math.min(
           1,
           def.trigger.baseProbPerTick *
+            probScale *
             item.failureRateMultiplier *
             wearMultiplier *
             upsMultiplier *
@@ -390,10 +434,10 @@ export function evaluateIncidentsStep(params: {
             discoveredClues: [],
             symptomText: def.symptomText,
           });
-          cooldowns.inc_psu_burnout = def.trigger.cooldownTicks;
+          cooldowns.inc_psu_burnout = scaleCooldown(def.trigger.cooldownTicks);
           globalIncidentCooldownTicks = Math.max(
             globalIncidentCooldownTicks,
-            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+            scaleCooldown(INCIDENT_CONFIG.globalCooldownTicksAfterResolution),
           );
           faultTriggeredThisTick = true;
           const logRes = appendLog(
@@ -426,7 +470,7 @@ export function evaluateIncidentsStep(params: {
         reputation >= def.trigger.highReputationThreshold
           ? (def.trigger.highReputationMultiplier ?? 1.0)
           : 1.0;
-      const prob = Math.min(1, def.trigger.baseProbPerTick * highRepMult);
+      const prob = Math.min(1, def.trigger.baseProbPerTick * probScale * highRepMult);
       if (rng() < prob) {
         const minMult = def.effects.trafficMultiplierMin ?? 1.8;
         const maxMult = def.effects.trafficMultiplierMax ?? 2.5;
@@ -521,6 +565,7 @@ export function evaluateIncidentsStep(params: {
       const prob = Math.min(
         1,
         def.trigger.baseProbPerTick *
+          probScale *
           fatigueMult *
           modifiers.networkCableProbMultiplier *
           firewallFaultMult *
@@ -559,10 +604,12 @@ export function evaluateIncidentsStep(params: {
             discoveredClues: [],
             symptomText: def.symptomText,
           });
-          cooldowns.inc_network_cable_unplugged = def.trigger.cooldownTicks;
+          cooldowns.inc_network_cable_unplugged = scaleCooldown(
+            def.trigger.cooldownTicks,
+          );
           globalIncidentCooldownTicks = Math.max(
             globalIncidentCooldownTicks,
-            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+            scaleCooldown(INCIDENT_CONFIG.globalCooldownTicksAfterResolution),
           );
           faultTriggeredThisTick = true;
           const logRes = appendLog(
@@ -583,10 +630,10 @@ export function evaluateIncidentsStep(params: {
     }
   }
 
-  // 2f. inc_memory_leak_hang (OOM: server ON, degraded/intermittent RPS; Watchdog mitigates prob & pre-captures top clue)
+  // 2f. inc_memory_leak_hang (OOM: server ON, degraded/intermittent RPS; Watchdog mitigates prob, pre-captures top clue, and auto-restarts)
   if (canTriggerFault && !faultTriggeredThisTick) {
     const def = INCIDENTS_BY_ID.inc_memory_leak_hang;
-    const minUptime = def.trigger.minUptimeTicks ?? 150;
+    const minUptime = def.trigger.minUptimeTicks ?? 240;
     const swapThreshold = def.trigger.thresholdValue ?? 0.9;
     const guaranteedThreshold = def.trigger.guaranteedThresholdValue ?? 1.0;
 
@@ -609,7 +656,10 @@ export function evaluateIncidentsStep(params: {
         ).incidentRiskMultiplier;
         const oomProb = Math.min(
           1,
-          def.trigger.baseProbPerTick * ocRiskMult * modifiers.oomProbMultiplier,
+          def.trigger.baseProbPerTick *
+            probScale *
+            ocRiskMult *
+            modifiers.oomProbMultiplier,
         );
 
         let triggered = false;
@@ -635,10 +685,12 @@ export function evaluateIncidentsStep(params: {
             discoveredClues: modifiers.watchdogPreDiagnoseOom ? ['top'] : [],
             symptomText: def.symptomText,
           });
-          cooldowns.inc_memory_leak_hang = def.trigger.cooldownTicks;
+          cooldowns.inc_memory_leak_hang = scaleCooldown(
+            def.trigger.cooldownTicks,
+          );
           globalIncidentCooldownTicks = Math.max(
             globalIncidentCooldownTicks,
-            INCIDENT_CONFIG.globalCooldownTicksAfterResolution,
+            scaleCooldown(INCIDENT_CONFIG.globalCooldownTicksAfterResolution),
           );
           faultTriggeredThisTick = true;
           const logRes = appendLog(

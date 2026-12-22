@@ -182,6 +182,7 @@ export function simulatePowerStep(params: {
   readonly activeIncidents: readonly ActiveIncident[];
   readonly modifiers: DerivedModifiers;
   readonly electricityMultiplier?: number;
+  readonly electricityCostMultiplier?: number;
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
   readonly maxLogEntries: number;
@@ -203,6 +204,7 @@ export function simulatePowerStep(params: {
   let hardware = [...params.hardware];
 
   const electricityMultiplier = Math.max(0, params.electricityMultiplier ?? 1.0);
+  const difficultyElecMult = Math.max(0.1, params.electricityCostMultiplier ?? 1.0);
   const tariffPeriod = deriveTariffPeriodFromMultiplier(electricityMultiplier);
   const gridTier = getGridTierDefinition(room.gridTierId);
   const contractedGridWatts = Math.max(
@@ -347,37 +349,84 @@ export function simulatePowerStep(params: {
     };
   }
 
-  // Compute raw IT + Cooling power draw (with Eco Mode & UPS maintenance boost)
-  let itAndCoolingWatts = 0;
-  let upsPowerBoostActive = false;
-
-  for (const rack of racks) {
-    itAndCoolingWatts += RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts;
-  }
-  for (const unit of hardware) {
-    const ecoActive = isServerInEcoMode(unit, room.ecoModeActive, racks);
-    itAndCoolingWatts += getHardwarePowerWatts(
-      unit,
-      modifiers,
-      activeIncidents,
-      ecoActive,
-    );
-    if (
-      unit.category === 'power' &&
-      isHardwareOperational(unit.status) &&
-      unit.maintenanceBoostRemainingTicks > 0
-    ) {
-      upsPowerBoostActive = true;
+  const computeRawItAndCoolingWatts = (
+    hwList: readonly HardwareInstance[],
+    ecoFlag: boolean,
+  ): number => {
+    let watts = 0;
+    let upsBoost = false;
+    for (const rack of racks) {
+      watts += RACK_CABINETS_BY_ID[rack.cabinetId].powerDrawWatts;
     }
-  }
-  if (upsPowerBoostActive) {
-    itAndCoolingWatts *= 1 - MAINTENANCE_CONFIG.powerDrawReductionRatio;
-  }
+    for (const unit of hwList) {
+      const ecoActive = isServerInEcoMode(unit, ecoFlag, racks);
+      watts += getHardwarePowerWatts(
+        unit,
+        modifiers,
+        activeIncidents,
+        ecoActive,
+        room.temperatureC,
+      );
+      if (
+        unit.category === 'power' &&
+        isHardwareOperational(unit.status) &&
+        unit.maintenanceBoostRemainingTicks > 0
+      ) {
+        upsBoost = true;
+      }
+    }
+    if (upsBoost) {
+      watts *= 1 - MAINTENANCE_CONFIG.powerDrawReductionRatio;
+    }
+    return watts;
+  };
+
+  let roomEcoModeActive = room.ecoModeActive;
+  let itAndCoolingWatts = computeRawItAndCoolingWatts(
+    hardware,
+    roomEcoModeActive,
+  );
 
   // Apply thermal PUE multiplier
-  const totalWatts = itAndCoolingWatts * pue;
+  let totalWatts = itAndCoolingWatts * pue;
   const availableGridWatts = gridOutageActiveThisTick ? 0 : contractedGridWatts;
   const whPerWattTick = POWER_CONFIG.upsWhPerWattTick;
+
+  // Auto Load-Shedding: if enabled and live grid is overloaded, automatically drop OC to 0
+  // and enable Eco Mode before allowing overload penalties or breaker countdown to start.
+  if (
+    !gridOutageActiveThisTick &&
+    room.autoLoadSheddingEnabled &&
+    totalWatts > availableGridWatts + 1e-6
+  ) {
+    const hasOverclocked = hardware.some(
+      (u) => u.category === 'compute' && u.overclockTier > 0,
+    );
+    if (hasOverclocked || !roomEcoModeActive) {
+      hardware = hardware.map((u) =>
+        u.category === 'compute' && u.overclockTier > 0
+          ? { ...u, overclockTier: 0 }
+          : u,
+      );
+      roomEcoModeActive = true;
+      itAndCoolingWatts = computeRawItAndCoolingWatts(
+        hardware,
+        roomEcoModeActive,
+      );
+      totalWatts = itAndCoolingWatts * pue;
+      const logRes = appendLog(
+        logs,
+        nextLogId,
+        maxLogEntries,
+        tick,
+        'WARN',
+        'power',
+        `Auto Load-Shedding activado: OC reseteado a Stock y Modo Eco habilitado (${Math.round(totalWatts)}W / ${contractedGridWatts}W).`,
+      );
+      logs = logRes.logs;
+      nextLogId = logRes.nextLogId;
+    }
+  }
 
   let upsDischargingWatts = 0;
   let upsChargingWatts = 0;
@@ -453,24 +502,47 @@ export function simulatePowerStep(params: {
       overloadTicks = 0;
       overloadCountdownTicks = 0;
     } else if (gridOutageActiveThisTick) {
-      // Utility grid is at 0W and UPS could not hold the load -> immediate blackout
-      isBreakerTripped = true;
-      overloadTicks = POWER_CONFIG.breakerTripDelayTicks;
-      overloadCountdownTicks = 0;
-      powerOverloadActive = false;
-      gridPowerDrawWatts = 0;
-      hardware = tripServersToPowerOutage(hardware);
-      const logRes = appendLog(
-        logs,
-        nextLogId,
-        maxLogEntries,
-        tick,
-        'ERR',
-        'power',
-        'BLACKOUT: Grid micro-outage exceeded UPS backup capacity — breaker tripped! Reset breaker after grid stabilizes.',
-      );
-      logs = logRes.logs;
-      nextLogId = logRes.nextLogId;
+      // Partial UPS ride-through protection: if operational UPS covers >= 40% of load,
+      // engage emergency Eco brownout ride-through instead of an abrupt 1-tick blackout.
+      const upsCoverageRatio =
+        totalWatts > 0 ? upsDischargingWatts / totalWatts : 0;
+      if (upsCoverageRatio >= POWER_CONFIG.upsPartialRideThroughMinRatio) {
+        roomEcoModeActive = true;
+        gridPowerDrawWatts = 0;
+        powerOverloadActive = false;
+        overloadTicks = 0;
+        overloadCountdownTicks = 0;
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          tick,
+          'WARN',
+          'power',
+          `SAI absorbe micro-corte en modo emergencia (${Math.round(upsCoverageRatio * 100)}% cobertura; Eco activado).`,
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+      } else {
+        // Utility grid is at 0W and UPS could not hold the load -> blackout
+        isBreakerTripped = true;
+        overloadTicks = POWER_CONFIG.breakerTripDelayTicks;
+        overloadCountdownTicks = 0;
+        powerOverloadActive = false;
+        gridPowerDrawWatts = 0;
+        hardware = tripServersToPowerOutage(hardware);
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          tick,
+          'ERR',
+          'power',
+          'BLACKOUT: Grid micro-outage exceeded UPS backup capacity — breaker tripped! Reset breaker after grid stabilizes.',
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+      }
     } else {
       // Unmitigated overload on live grid -> countdown to breaker trip
       powerOverloadActive = true;
@@ -586,17 +658,22 @@ export function simulatePowerStep(params: {
   const overloadTariffMult = powerOverloadActive
     ? POWER_CONFIG.overloadTariffMultiplier
     : 1.0;
+  const effectiveElectricityMult = Math.min(
+    POWER_CONFIG.maxCombinedElectricityMultiplier,
+    electricityMultiplier * overloadTariffMult,
+  );
   const variableElectricityCost =
     (gridPowerDrawWatts / 1000) *
     POWER_CONFIG.electricityCostPerKwTick *
-    electricityMultiplier *
-    overloadTariffMult;
+    effectiveElectricityMult *
+    difficultyElecMult;
   const totalElectricityCost = variableElectricityCost + gridFixedCostPerTick;
   const upsTotals = computeUpsBatteryTotals(hardware);
 
   return {
     room: {
       ...room,
+      ecoModeActive: roomEcoModeActive,
       maxRackUnits,
       usedRackUnits,
       pendingRackUnits,

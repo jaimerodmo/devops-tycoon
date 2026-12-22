@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import type { AudioSettings } from '../audio/index.ts';
+import {
+  DEFAULT_AUDIO_SETTINGS,
+  type AudioSettings,
+} from '../audio/index.ts';
+import { DIFFICULTY_PROFILES } from '../data/index.ts';
+import type { DifficultyId } from '../data/index.ts';
+import type { UxPreferences } from './uxPreferences.ts';
 
 export interface AuthUserSummary {
   readonly id: string;
@@ -20,6 +26,10 @@ export interface ProfileSheetProps {
   readonly syncStatus: CloudSyncStatus;
   readonly lastCloudSaveAt: string | null;
   readonly currentTick: number;
+  readonly difficulty?: DifficultyId;
+  readonly onChangeDifficulty?: (difficulty: DifficultyId) => void;
+  readonly uxPrefs?: UxPreferences;
+  readonly onUpdateUxPrefs?: (patch: Partial<UxPreferences>) => void;
   readonly audioSettings?: AudioSettings;
   readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   readonly onTestAudio?: () => void;
@@ -47,6 +57,10 @@ export function ProfileSheet({
   syncStatus,
   lastCloudSaveAt,
   currentTick,
+  difficulty = 'standard',
+  onChangeDifficulty,
+  uxPrefs,
+  onUpdateUxPrefs,
   audioSettings,
   onUpdateAudioSettings,
   onTestAudio,
@@ -77,9 +91,15 @@ export function ProfileSheet({
     onClose();
   };
 
-  const masterPct = Math.round((audioSettings?.masterVolume ?? 0.65) * 100);
-  const sfxPct = Math.round((audioSettings?.sfxVolume ?? 0.8) * 100);
-  const ambiencePct = Math.round((audioSettings?.ambienceVolume ?? 0.45) * 100);
+  const masterPct = Math.round(
+    (audioSettings?.masterVolume ?? DEFAULT_AUDIO_SETTINGS.masterVolume) * 100,
+  );
+  const sfxPct = Math.round(
+    (audioSettings?.sfxVolume ?? DEFAULT_AUDIO_SETTINGS.sfxVolume) * 100,
+  );
+  const ambiencePct = Math.round(
+    (audioSettings?.ambienceVolume ?? DEFAULT_AUDIO_SETTINGS.ambienceVolume) * 100,
+  );
 
   return (
     <div
@@ -140,6 +160,92 @@ export function ProfileSheet({
               </span>
             </div>
           </div>
+
+          {onChangeDifficulty ? (
+            <div
+              className="hud-card hud-pace-card"
+              role="region"
+              aria-label="Perfil de ritmo y dificultad"
+            >
+              <div className="hud-audio-header">
+                <span className="hud-card-title">🎚 Perfil de Ritmo</span>
+                <span className="hud-badge hud-badge-ok">
+                  {DIFFICULTY_PROFILES.find((p) => p.id === difficulty)?.shortLabel ??
+                    'Estándar'}
+                </span>
+              </div>
+              <div className="hud-pace-grid" role="group" aria-label="Selector de dificultad">
+                {DIFFICULTY_PROFILES.map((prof) => {
+                  const selected = prof.id === difficulty;
+                  return (
+                    <button
+                      key={prof.id}
+                      type="button"
+                      className={`hud-btn hud-pace-btn ${selected ? 'hud-btn-active' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => onChangeDifficulty(prof.id)}
+                    >
+                      {prof.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="hud-card-sub">
+                {DIFFICULTY_PROFILES.find((p) => p.id === difficulty)?.description}
+              </span>
+            </div>
+          ) : null}
+
+          {uxPrefs && onUpdateUxPrefs ? (
+            <div
+              className="hud-card hud-autopause-card"
+              role="region"
+              aria-label="Auto-Pausa Inteligente"
+            >
+              <span className="hud-card-title">⏸ Auto-Pausa Inteligente</span>
+              <div className="hud-autopause-list">
+                <button
+                  type="button"
+                  className={`hud-btn hud-autopause-toggle ${uxPrefs.autoPauseOnModals ? 'hud-btn-active' : ''}`}
+                  aria-pressed={uxPrefs.autoPauseOnModals}
+                  onClick={() =>
+                    onUpdateUxPrefs({
+                      autoPauseOnModals: !uxPrefs.autoPauseOnModals,
+                    })
+                  }
+                >
+                  Pausar al abrir paneles / diario:{' '}
+                  <strong>{uxPrefs.autoPauseOnModals ? 'ON' : 'OFF'}</strong>
+                </button>
+                <button
+                  type="button"
+                  className={`hud-btn hud-autopause-toggle ${uxPrefs.autoPauseOnTabHide ? 'hud-btn-active' : ''}`}
+                  aria-pressed={uxPrefs.autoPauseOnTabHide}
+                  onClick={() =>
+                    onUpdateUxPrefs({
+                      autoPauseOnTabHide: !uxPrefs.autoPauseOnTabHide,
+                    })
+                  }
+                >
+                  Pausar al cambiar de pestaña:{' '}
+                  <strong>{uxPrefs.autoPauseOnTabHide ? 'ON' : 'OFF'}</strong>
+                </button>
+                <button
+                  type="button"
+                  className={`hud-btn hud-autopause-toggle ${uxPrefs.tacticalPauseOnCritical ? 'hud-btn-active' : ''}`}
+                  aria-pressed={uxPrefs.tacticalPauseOnCritical}
+                  onClick={() =>
+                    onUpdateUxPrefs({
+                      tacticalPauseOnCritical: !uxPrefs.tacticalPauseOnCritical,
+                    })
+                  }
+                >
+                  Pausa táctica ante alerta crítica:{' '}
+                  <strong>{uxPrefs.tacticalPauseOnCritical ? 'ON' : 'OFF'}</strong>
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {audioSettings && onUpdateAudioSettings ? (
             <div
@@ -295,16 +401,18 @@ export function ProfileSheet({
               </button>
             ) : null}
 
-            <button
-              type="button"
-              className="hud-btn hud-btn-ghost hud-profile-full-btn"
-              onClick={() => {
-                setConfirmReset(false);
-                void onSignOut();
-              }}
-            >
-              Cerrar sesión
-            </button>
+            {authUser ? (
+              <button
+                type="button"
+                className="hud-btn hud-btn-ghost hud-profile-full-btn"
+                onClick={() => {
+                  setConfirmReset(false);
+                  void onSignOut();
+                }}
+              >
+                Cerrar sesión
+              </button>
+            ) : null}
           </div>
         </div>
       </section>

@@ -792,8 +792,11 @@ export function simulateTrafficAndComputeStep(params: {
         nextLogId = logRes.nextLogId;
       }
 
-      // Progressive memory leak & RAM usage
-      if (uptimeTicks > COMPUTE_RESOURCE_CONFIG.memoryLeakStartUptimeTicks) {
+      // Progressive memory leak & RAM usage (only accumulates under sustained moderate/high load)
+      if (
+        uptimeTicks > COMPUTE_RESOURCE_CONFIG.memoryLeakStartUptimeTicks &&
+        cpuLoadRatio >= COMPUTE_RESOURCE_CONFIG.memoryLeakMinCpuLoadRatio
+      ) {
         memoryLeakRatio = Math.min(
           1,
           memoryLeakRatio + COMPUTE_RESOURCE_CONFIG.memoryLeakRatePerTick,

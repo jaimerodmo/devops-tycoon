@@ -83,15 +83,34 @@ describe('Economy, SLA billing cycles, speed/pause, defeat conditions, and deter
 
     expect(withoutRateLimit.sla.lastCycleTier).toBe('critical_breach');
     expect(withRateLimit.sla.lastCycleTier).toBe('critical_breach');
-    // Raw penalty = 400 * 0.5 + 150 = $350; with 40% reduction = $210 -> saves $140
-    expect(withRateLimit.money - withoutRateLimit.money).toBeCloseTo(140, 2);
+    // Standard difficulty (0.70x SLA penalties): raw penalty = (400 * 0.25 + 75) * 0.70 = $122.50; 40% saved = $49
+    expect(withRateLimit.money - withoutRateLimit.money).toBeCloseTo(49, 2);
   });
 
-  it('triggers game_over due to bankruptcy after bankruptcyGraceTicks below overdraftLimit', () => {
+  it('opens Financial Crisis Committee in standard mode and triggers game_over bankruptcy in hardcore mode', () => {
+    // 1. Standard mode: insolvency pauses for Financial Crisis Committee instead of destructive game_over
+    let stdState = createInitialState({
+      difficulty: 'standard',
+      initialBudget: -900,
+    });
+    stdState = {
+      ...stdState,
+      hardware: stdState.hardware.map((u) =>
+        u.category === 'compute' ? { ...u, status: 'OFFLINE_MANUAL' as const } : u,
+      ),
+    };
+    for (let i = 0; i < 55 && stdState.status === 'running'; i++) {
+      stdState = stepTick(stdState, QUIET_RNG);
+    }
+    expect(stdState.status).toBe('paused');
+    expect(stdState.gameOverReason).toBeNull();
+    expect(stdState.financialCrisis.active).toBe(true);
+
+    // 2. Hardcore mode: insolvency triggers real permadeath game_over after bankruptcyGraceTicks
     let state = createInitialState({
+      difficulty: 'hardcore',
       initialBudget: ECONOMY_CONFIG.overdraftLimit - 200,
     });
-    // Shut down compute so revenue is 0 and money remains below overdraftLimit
     state = {
       ...state,
       hardware: state.hardware.map((u) =>
@@ -115,7 +134,7 @@ describe('Economy, SLA billing cycles, speed/pause, defeat conditions, and deter
 
   it('does not trigger game_over under sustained low SLA or 0 reputation, instead reducing client traffic to the floor multiplier', () => {
     let state = createInitialState({ initialBudget: 50000 });
-    // Power off compute server so availability stays at 0% across 4 full billing cycles (240 ticks)
+    // Power off compute server so availability stays at 0% across 5 full billing cycles (300 ticks, -10 rep/cycle -> 0)
     state = {
       ...state,
       hardware: state.hardware.map((u) =>
@@ -123,7 +142,7 @@ describe('Economy, SLA billing cycles, speed/pause, defeat conditions, and deter
       ),
     };
 
-    for (let i = 0; i < SIMULATION_CONFIG.billingCycleTicks * 4; i++) {
+    for (let i = 0; i < SIMULATION_CONFIG.billingCycleTicks * 5; i++) {
       state = stepTick(state, QUIET_RNG);
     }
 

@@ -10,8 +10,10 @@ import type {
 export const CONTRACTS_CONFIG: ContractsConfig = {
   offerBoardSize: 3,
   offerRefreshTicks: 60,
-  severeBreachMargin: 0.1,
-  severeBreachMinTicks: 30,
+  severeBreachMargin: 0.14,
+  severeBreachMinTicks: 45,
+  errorBudgetGraceMargin: 0.025,
+  partialFulfillmentBonusRatio: 0.25,
   terminationPenaltyRatio: 0.5,
   starterContractId: 'ctr_starter_smb',
 } as const;

@@ -155,11 +155,11 @@ describe('Engineer burnout, combo stress, micro-breaks, fatigue mistakes, and lo
     expect(state.engineer.lockoutRemainingTicks).toBe(1);
     expect(state.research.activeResearch?.remainingTicks).toBe(20);
 
-    // Final lockout tick recovers burnout to 60 and resumes research on the next tick
+    // Final lockout tick recovers burnout to 35 (fresh) and resumes research on the next tick
     state = stepTick(state, NEVER_RNG);
     expect(state.engineer.lockoutRemainingTicks).toBe(0);
     expect(state.engineer.burnout).toBe(BURNOUT_CONFIG.lockoutRecoveryBurnout);
-    expect(state.engineer.stateId).toBe('fatigued');
+    expect(state.engineer.stateId).toBe('fresh');
 
     const afterRecovery = stepTick(state, NEVER_RNG);
     expect(afterRecovery.research.activeResearch?.remainingTicks).toBe(19);

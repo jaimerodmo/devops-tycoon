@@ -273,6 +273,7 @@ export function settleContractsStep(params: {
   readonly reputation: number;
   readonly tickAvailability: number;
   readonly slaTrafficMultiplier?: number;
+  readonly slaPenaltyMultiplier?: number;
   readonly contracts: ContractsState;
   readonly nextEntitySeq: number;
   readonly logs: readonly LogEntry[];
@@ -284,6 +285,7 @@ export function settleContractsStep(params: {
 }): ContractsSettlementResult {
   const { tick, currentEra, tickAvailability, maxLogEntries, rng } = params;
   const starterPayoutScale = Math.max(0.5, params.slaTrafficMultiplier ?? 1.0);
+  const slaPenaltyMultiplier = Math.max(0, params.slaPenaltyMultiplier ?? 1.0);
 
   let nextEntitySeq = params.nextEntitySeq;
   let logs = params.logs;
@@ -331,8 +333,11 @@ export function settleContractsStep(params: {
       availabilitySamples >= CONTRACTS_CONFIG.severeBreachMinTicks &&
       currentSla < severeFloor
     ) {
+      const scaledPenalty = Math.round(
+        contract.breachPenalty * slaPenaltyMultiplier,
+      );
       breachedCount += 1;
-      contractPenalties += contract.breachPenalty;
+      contractPenalties += scaledPenalty;
       reputationDelta += contract.reputationFailure;
 
       const logRes = appendLog(
@@ -342,7 +347,7 @@ export function settleContractsStep(params: {
         tick,
         'ERR',
         'contracts',
-        `Contrato rescindido por incumplimiento grave: ${contract.clientName} (SLA ${(currentSla * 100).toFixed(1)}% < ${(contract.targetSla * 100).toFixed(1)}%, -$${contract.breachPenalty}, rep ${contract.reputationFailure})`,
+        `Contrato rescindido por incumplimiento grave: ${contract.clientName} (SLA ${(currentSla * 100).toFixed(1)}% < ${(contract.targetSla * 100).toFixed(1)}%, -$${scaledPenalty}, rep ${contract.reputationFailure})`,
       );
       logs = logRes.logs;
       nextLogId = logRes.nextLogId;
@@ -353,7 +358,7 @@ export function settleContractsStep(params: {
         tick,
         'room',
         null,
-        `Incumplido: -$${contract.breachPenalty}`,
+        `Incumplido: -$${scaledPenalty}`,
         'warning',
       );
       recentFeedback = fbRes.recentFeedback;
@@ -362,6 +367,10 @@ export function settleContractsStep(params: {
     }
 
     if (nextRemaining <= 0) {
+      const errorBudgetFloor = Math.max(
+        0,
+        contract.targetSla - CONTRACTS_CONFIG.errorBudgetGraceMargin,
+      );
       if (currentSla >= contract.targetSla) {
         completedCount += 1;
         contractBonuses += contract.completionBonus;
@@ -390,19 +399,22 @@ export function settleContractsStep(params: {
         );
         recentFeedback = fbRes.recentFeedback;
         nextFeedbackId = fbRes.nextFeedbackId;
-      } else {
-        breachedCount += 1;
-        contractPenalties += contract.breachPenalty;
-        reputationDelta += contract.reputationFailure;
+      } else if (currentSla >= errorBudgetFloor) {
+        // SRE Error Budget partial fulfillment: within grace margin -> reduced bonus, $0 fine, 0 rep loss
+        const partialBonus = Math.round(
+          contract.completionBonus * CONTRACTS_CONFIG.partialFulfillmentBonusRatio,
+        );
+        completedCount += 1;
+        contractBonuses += partialBonus;
 
         const logRes = appendLog(
           logs,
           nextLogId,
           maxLogEntries,
           tick,
-          'WARN',
+          'ECON',
           'contracts',
-          `Contrato cerrado con penalización: ${contract.clientName} (SLA ${(currentSla * 100).toFixed(2)}% < ${(contract.targetSla * 100).toFixed(1)}%, multa -$${contract.breachPenalty}, rep ${contract.reputationFailure})`,
+          `Contrato cerrado en Error Budget: ${contract.clientName} (SLA ${(currentSla * 100).toFixed(2)}%, bono parcial +$${partialBonus}, sin multa)`,
         );
         logs = logRes.logs;
         nextLogId = logRes.nextLogId;
@@ -413,7 +425,38 @@ export function settleContractsStep(params: {
           tick,
           'room',
           null,
-          `Multa SLA: -$${contract.breachPenalty}`,
+          `Error Budget ${contract.clientName}: +$${partialBonus}`,
+          'info',
+        );
+        recentFeedback = fbRes.recentFeedback;
+        nextFeedbackId = fbRes.nextFeedbackId;
+      } else {
+        const scaledPenalty = Math.round(
+          contract.breachPenalty * slaPenaltyMultiplier,
+        );
+        breachedCount += 1;
+        contractPenalties += scaledPenalty;
+        reputationDelta += contract.reputationFailure;
+
+        const logRes = appendLog(
+          logs,
+          nextLogId,
+          maxLogEntries,
+          tick,
+          'WARN',
+          'contracts',
+          `Contrato cerrado con penalización: ${contract.clientName} (SLA ${(currentSla * 100).toFixed(2)}% < ${(contract.targetSla * 100).toFixed(1)}%, multa -$${scaledPenalty}, rep ${contract.reputationFailure})`,
+        );
+        logs = logRes.logs;
+        nextLogId = logRes.nextLogId;
+
+        const fbRes = appendFeedback(
+          recentFeedback,
+          nextFeedbackId,
+          tick,
+          'room',
+          null,
+          `Multa SLA: -$${scaledPenalty}`,
           'warning',
         );
         recentFeedback = fbRes.recentFeedback;

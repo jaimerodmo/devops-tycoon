@@ -181,3 +181,48 @@
 - **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
 - **Veredicto de Lanzamiento:** **DevOps Tycoon v2.0 Gold Master** cumple al 100% todos los pilares de diseño, balanceo económico validado por soak-test, dirección de arte `#0f172a`, audio procedural `0 KB`, directrices Mobile-First (`375×812`/`390×844`, `100dvh`, `0` `:hover`, `>= 44px`), retrocompatibilidad `v0..v9` y resiliencia de producción. Listo para revisión y merge final en `main`.
 
+---
+
+## CICLO 2 (v2.0) · GATE 0 — Pre-Producción Estratégica y Aprobación del CEO
+
+- **Fecha:** 2026-12-22
+- **PR / Rama:** PR `#52` (`docs/studio-audit-and-proposal`, **MERGED** en `main` @ `6dd1b09`)
+- **Decisiones Ejecutivas Aprobadas por el CEO:**
+  1. **Dirección Artística (Fase 2):** **Opción A — *"Tactile Neo-Industrial Diorama"*** aprobada.
+  2. **Sistemas Anti-Bancarrota y Dificultad (Fase 1):** Aprobado (Comité de Crisis Financiera con 3 vías de rescate + 3 perfiles de ritmo *Cozy / Estándar / Hardcore* + Auto-Pausa Inteligente ON por defecto).
+  3. **Cartera de Iniciativas de Producto:** Aprobadas las **8 iniciativas (`IN-1` a `IN-8`)**.
+  4. **Orden de Fases:** Aprobado (Fase 1 Solvencia → Fase 2 Rediseño Visual & UX → Fase 3 Runbooks, Equipo & Lo-Fi Audio → Fase 4 Eras 3–4, Offline Handover & Gold Master v2.0).
+
+---
+
+## CICLO 2 (v2.0) · GATE 1 — Operación "Respiro y Solvencia" (Fase 1)
+
+- **Fecha:** 2026-12-22
+- **Rama:** `feat/phase1-solvency-antistress` (desde `main` @ `6dd1b09`)
+- **Agentes Participantes:** `02-systems-economy` (perfiles de dificultad Cozy/Estándar/Hardcore, Comité de Crisis Financiera 3 vías, calibración A/C inverter, *Error Budget* SRE, tope anti-shock `<= 2.5x`, reequilibrio eventos/logrotate/filtros/burnout), `03-gameplay-level` (Auto Load-Shedding, Watchdog OOM auto-restart `10t`, *ride-through* parcial SAI `>= 40%`, acciones masivas *bulk*), `06-engine-architect` (motor determinista `v10`, migración explícita `v0..v9 → v10`, `saveEpoch` anti-resurrección en `persistence.ts`, *throttler* cloud `>= 35s` con guarda *in-flight*, trigger UTC en `supabase_schema.sql`), `05-ux-ui-designer` (`FinancialCrisisModal`, Auto-Pausa Inteligente `uxPreferences.ts`, botón 1-toque Mute en Fila 1, previsión 15–20t de *El Diario del Silicio*, controles de ritmo/protección/bulk en `ProfileSheet` y `PowerPanelSheet`, `prefers-reduced-motion`), `08-audio-juice` (silencio del relé de apagón en pausa, `trackVoice()` con tope de voces, SFX suave `'ui_blocked'`), `09-qa-playtest-lead` (suite `phase1Solvency.test.ts`, soak-test multi-persona 20 semillas en `soak.test.ts`, tests DOM interactivos reales en `Phase1SolvencyUi.test.tsx` con `happy-dom` + `@testing-library/react`, certificación Gate 1).
+
+### 1. Matriz de Validación Técnica (Ciclo 2 · Gate 1)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript (`app` + `node strict`)** | `npm run typecheck` | **PASS** | `0` errores en todo el workspace |
+| **Lint (`oxlint`)** | `npm run lint` | **PASS** | `0` errores en `92` archivos (`12` warnings advisories preexistentes; `0` nuevos warnings) |
+| **Vitest Suite Completa** | `npm test` (`vitest run`) | **PASS** | `29` archivos / **`215/215` tests en verde** (`14.81s`), incl. `phase1Solvency.test.ts` (`11/11`) y `Phase1SolvencyUi.test.tsx` (`5/5` DOM interactivo real) |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `1.04s` (`872` módulos, `0` warnings de chunk) |
+| **Soak-Test Multi-Persona (20 semillas)** | `src/engine/soak.test.ts` (`8/8`) | **PASS** | **Persona 1 (Novato Realista con diagnóstico SSH/IPMI ciego y lag humano 9t, 20 semillas × 1.500t):** **`0%` bancarrotas destructivas (`0/20`)**, **`100%` supervivencia (`20/20 >= 95%`)**.<br>**Persona 2 (Distraído / AFK 200t, 5 semillas):** `5/5` sobreviven y se recuperan sin softlock.<br>**Persona 3 (Estratega Relajado Sin OC, 3 semillas × 3.000t):** `3/3` llegan a Era 2 rentables con `>= 5` contratos.<br>**Persona 4 (Táctico vs Abuso OC2 & Hardcore Permadeath):** Táctico vence a abuso OC2; negligencia en Hardcore dispara quiebra real.<br>**Persona 5 (Rescate Financiero 3 vías):** Recuperación limpia con `bridge_loan`, `vc_bridge_round` y `restructuring` sin pérdida de Era ni I+D. |
+| **Retrocompatibilidad & Persistencia Cloud** | `phase1Solvency.test.ts` + `serialization.test.ts` + `persistence.test.ts` | **PASS** | Migración sin pérdidas `v0..v9 → v10`; `saveEpoch` evita resurrección tras *Nueva Partida*; `createCloudSaveThrottler` (`>= 35s`, guarda *in-flight*, `force: true`); trigger UTC autoritativo en `docs/supabase_schema.sql` |
+| **UX Móvil, DOM Interactivo & Audio** | `Phase1SolvencyUi.test.tsx` (`5/5`) + `GoldMaster.test.tsx` (`4/4`) + `AudioEngine.test.ts` (`7/7`) | **PASS** | Clics reales validados en `FinancialCrisisModal` (3 rescates + Hardcore Game Over), Quick Mute 1-toque, banner Auto-Pausa, selector Cozy/Estándar/Hardcore, Auto Load-Shedding, `OC 1.0x Global` y Avance de próxima edición; **`0` selectores `:hover`** en todos los CSS; relé de apagón silenciado en pausa y `'ui_blocked'` suave verificado |
+
+### 2. Causas Raíz Cerradas en Fase 1 (Ciclo 2)
+- **Bancarrota Destructiva Eliminada en Cozy/Estándar:** Comité de Crisis Financiera con 3 estrategias jugables (*Préstamo Puente* con amortización solo sobre beneficios positivos, *Ronda Puente VC* con hito temporal de SLA, *Reestructuración* con rescisión 0-multa y reembolso 75%), reservando *permadeath* únicamente a `hardcore`.
+- **Trampas de OpEx y Softlocks Eliminados:** A/C proporcional tipo *inverter* (`180W` a `22°C`, ahorro `-310.5W` en Era 1), `inc_network_cable_unplugged` a `$0`, *Watchdog Daemon* con auto-reinicio OOM real tras `10t` (con reset de `uptimeTicks: 0`), fuga de RAM solo bajo carga `>= 70%` y `> 240t`, *Error Budget* SRE (`2.5%`), tope combinado eléctrico `<= 2.5x`, `breakerTripDelayTicks: 12` + Auto Load-Shedding ON por defecto + *ride-through* parcial SAI `>= 40%`.
+- **Estrés y Fricción Reducidos:** Auto-Pausa Inteligente (ON por defecto en modales/cambio de pestaña + pausa táctica opcional), botón 1-toque de silencio en Fila 1, previsión 15–20t de noticias económicas, y acciones masivas (`INSTALL_ALL_DELIVERIES`, `RESET_ALL_OVERCLOCK`, `MAINTAIN_RACK`).
+- **Persistencia Endurecida:** `saveEpoch` anti-resurrección, `createCloudSaveThrottler` (`>= 35s`) y `handle_game_saves_updated_at()` autoritativo en servidor.
+- **Bloqueantes `P0`/`P1` abiertos para Gate 1:** **`0`**.
+
+### 3. Veredicto Gate 1 (Ciclo 2)
+- **Estado:** **`APPROVED`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Siguiente paso autorizado:** Tras revisión y merge de `feat/phase1-solvency-antistress` en `main`, iniciar **Fase 2 — Rediseño Visual "Tactile Neo-Industrial Diorama" & UX Mobile-First (`Opción A`)** con `07-art-director-pixi` y `05-ux-ui-designer`.
+
+

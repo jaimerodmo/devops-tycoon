@@ -291,13 +291,16 @@ describe('Phase 1 Client Contracts & SLA System', () => {
     expect(next.sla.reputation).toBe(70 + startup.reputationSuccess);
   });
 
-  it('applies breach penalty on completion miss and triggers early severe-breach cancellation after grace window', () => {
+  it('applies SRE Error Budget partial fulfillment within grace margin, full breach penalty below it, and early severe-breach cancellation', () => {
     const fintech = CONTRACTS_BY_ID.ctr_bancabit;
-    const base = makeWellProvisionedState();
+    const base = {
+      ...makeWellProvisionedState(),
+      difficulty: 'hardcore' as const,
+    };
 
-    // 1. Completion miss (SLA 98% < target 99.5%)
-    const missedOnFinish: ActiveContract = {
-      id: 'ctr_miss',
+    // 1a. Within SRE Error Budget grace margin (98% vs 99.5% target, margin 2.5%) -> partial completion, $0 fine, 0 rep loss
+    const partialOnFinish: ActiveContract = {
+      id: 'ctr_partial',
       templateId: fintech.id,
       archetype: fintech.archetype,
       clientName: fintech.clientName,
@@ -322,6 +325,34 @@ describe('Phase 1 Client Contracts & SLA System', () => {
       isSurgeActive: false,
     };
 
+    const afterPartial = stepTick(
+      {
+        ...base,
+        sla: { ...base.sla, reputation: 75 },
+        contracts: {
+          ...base.contracts,
+          activeContracts: [...base.contracts.activeContracts, partialOnFinish],
+        },
+      },
+      QUIET_RNG,
+    );
+    expect(afterPartial.contracts.completedCount).toBe(1);
+    expect(afterPartial.contracts.breachedCount).toBe(0);
+    expect(afterPartial.economy.lastTickContractPenalties).toBe(0);
+    expect(afterPartial.economy.lastTickContractBonuses).toBe(
+      Math.round(fintech.completionBonus * CONTRACTS_CONFIG.partialFulfillmentBonusRatio),
+    );
+    expect(afterPartial.sla.reputation).toBe(75);
+
+    // 1b. Completion miss beyond Error Budget (SLA 94% < 99.5% - 2.5%) -> breach penalty
+    const missedOnFinish: ActiveContract = {
+      ...partialOnFinish,
+      id: 'ctr_miss',
+      availabilitySum: 93.0,
+      availabilitySamples: 99,
+      currentSla: 93 / 99,
+    };
+
     const afterMiss = stepTick(
       {
         ...base,
@@ -339,13 +370,13 @@ describe('Phase 1 Client Contracts & SLA System', () => {
     );
     expect(afterMiss.sla.reputation).toBe(75 + fintech.reputationFailure);
 
-    // 2. Severe early breach (samples >= 30, currentSla < targetSla - 0.10) with remainingTicks > 100
+    // 2. Severe early breach (samples >= severeBreachMinTicks, currentSla < targetSla - severeBreachMargin)
     const severelyBreached: ActiveContract = {
       ...missedOnFinish,
       id: 'ctr_severe',
       remainingTicks: 200,
       availabilitySum: 20.0,
-      availabilitySamples: CONTRACTS_CONFIG.severeBreachMinTicks - 1, // hits threshold on next tick -> 20/30 = 66.7%
+      availabilitySamples: CONTRACTS_CONFIG.severeBreachMinTicks - 1,
       currentSla: 20 / (CONTRACTS_CONFIG.severeBreachMinTicks - 1),
     };
 

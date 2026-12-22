@@ -1,9 +1,11 @@
 import type {
   AchievementId,
+  BailoutOptionId,
   BurnoutStateId,
   ContractArchetype,
   ContractTemplateId,
   DiagnosticCommand,
+  DifficultyId,
   ElectricityTariffPeriod,
   EraId,
   GridTierId,
@@ -23,7 +25,13 @@ import type {
   WorldEventIllustrationKey,
 } from '../data/index.ts';
 
-export type { DiagnosticCommand, IncidentFixType, IncidentRootCause };
+export type {
+  BailoutOptionId,
+  DiagnosticCommand,
+  DifficultyId,
+  IncidentFixType,
+  IncidentRootCause,
+};
 
 /**
  * Deterministic pseudo-random number generator function returning a float in [0, 1).
@@ -244,6 +252,7 @@ export interface RoomState {
   readonly overloadTicks: number;
   readonly overloadCountdownTicks: number;
   readonly isBreakerTripped: boolean;
+  readonly autoLoadSheddingEnabled: boolean;
   readonly gridOutageRemainingTicks: number;
   readonly gridOutageCooldownTicks: number;
   readonly tariffPeriod: ElectricityTariffPeriod;
@@ -313,6 +322,9 @@ export interface EconomyState {
   readonly cycleRevenue: number;
   readonly billingCycleCount: number;
   readonly overdraftTicks: number;
+  readonly activeLoanBalance: number;
+  readonly restructuringBoostRemainingTicks: number;
+  readonly bailoutCount: number;
   readonly totalRevenueEarned: number;
   readonly totalOpexSpent: number;
   readonly totalCapexSpent: number;
@@ -578,16 +590,51 @@ export interface AchievementsState {
 }
 
 /**
- * Current schema version for serialized GameState snapshots.
- * v9 (Phase 4 Gold Master): adds serializable 12-achievement progress & milestone counters.
+ * Optional VC board milestone triggered when the player opts for a VC Bridge Round rescue.
  */
-export const CURRENT_SAVE_VERSION = 9;
+export interface VcBoardMilestoneState {
+  readonly remainingTicks: number;
+  readonly targetSla: number;
+  readonly availabilitySum: number;
+  readonly availabilitySamples: number;
+}
+
+/**
+ * Financial Crisis Committee state replacing destructive permadeath in Cozy/Standard profiles.
+ */
+export interface FinancialCrisisState {
+  readonly active: boolean;
+  readonly triggeredAtTick: number | null;
+  readonly vcMilestone: VcBoardMilestoneState | null;
+}
+
+/**
+ * Deterministic preview of the upcoming World Event shown ~15-20 ticks before transition.
+ */
+export interface UpcomingWorldEventPreview {
+  readonly id: WorldEventId;
+  readonly headline: string;
+  readonly electricityMultiplier: number;
+  readonly hardwarePriceMultiplier: number;
+  readonly trafficMultiplier?: number;
+  readonly durationTicks: number;
+}
+
+/**
+ * Current schema version for serialized GameState snapshots.
+ * v10 (Phase 1 v2.0 Solvency & Anti-Stress): adds difficulty profiles, saveEpoch,
+ * Financial Crisis Committee bailout/loan/restructuring state, auto load-shedding,
+ * auto-install queue, and deterministic upcoming world-event forecast.
+ */
+export const CURRENT_SAVE_VERSION = 10;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.
  */
 export interface GameState {
   readonly saveVersion: number;
+  readonly saveEpoch: number;
+  readonly difficulty: DifficultyId;
   readonly tick: number;
   readonly currentEra: EraId;
   readonly status: GameStatus;
@@ -602,6 +649,7 @@ export interface GameState {
   readonly nextLogId: number;
   readonly maxLogEntries: number;
   readonly nextFeedbackId: number;
+  readonly autoInstallQueueActive: boolean;
   readonly racks: readonly RackCabinetInstance[];
   readonly hardware: readonly HardwareInstance[];
   readonly pendingDeliveries: readonly PendingDelivery[];
@@ -613,6 +661,7 @@ export interface GameState {
   readonly traffic: TrafficState;
   readonly trafficMetrics: TrafficMetrics;
   readonly economy: EconomyState;
+  readonly financialCrisis: FinancialCrisisState;
   readonly sla: SlaState;
   readonly research: ResearchState;
   readonly contracts: ContractsState;
@@ -621,6 +670,7 @@ export interface GameState {
   readonly eraProgress: EraProgressState;
   readonly hasColdAisleContainment: boolean;
   readonly activeWorldEvent: ActiveWorldEvent;
+  readonly upcomingWorldEvent: UpcomingWorldEventPreview | null;
   readonly worldEventHistory: readonly WorldEventHistoryEntry[];
   readonly onboarding: OnboardingState;
   readonly achievements: AchievementsState;
@@ -636,6 +686,8 @@ export interface EngineInitConfig {
   readonly seed?: number;
   readonly initialBudget?: number;
   readonly maxLogEntries?: number;
+  readonly difficulty?: DifficultyId;
+  readonly saveEpoch?: number;
 }
 
 /**
@@ -685,6 +737,7 @@ export type GameAction =
     }
   | { readonly type: 'INSTALL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'START_INSTALL_DELIVERY'; readonly deliveryId: string }
+  | { readonly type: 'INSTALL_ALL_DELIVERIES' }
   | { readonly type: 'CANCEL_DELIVERY'; readonly deliveryId: string }
   | { readonly type: 'SELL_HARDWARE'; readonly instanceId: string }
   | { readonly type: 'TOGGLE_HARDWARE_POWER'; readonly instanceId: string }
@@ -698,6 +751,7 @@ export type GameAction =
       readonly nodeId: string;
       readonly tier: OverclockTier;
     }
+  | { readonly type: 'RESET_ALL_OVERCLOCK' }
   | {
       readonly type: 'TOGGLE_AC_TURBO';
       readonly instanceId: string;
@@ -711,6 +765,10 @@ export type GameAction =
   | {
       readonly type: 'TOGGLE_ECO_MODE';
       readonly rackId?: string;
+      readonly enabled?: boolean;
+    }
+  | {
+      readonly type: 'TOGGLE_AUTO_LOAD_SHEDDING';
       readonly enabled?: boolean;
     }
   | { readonly type: 'RESET_BREAKER' }
@@ -729,6 +787,7 @@ export type GameAction =
   | { readonly type: 'REBOOT_SERVER'; readonly instanceId: string }
   | { readonly type: 'CLEAN_LOGS'; readonly instanceId: string }
   | { readonly type: 'MAINTAIN_HARDWARE'; readonly instanceId: string }
+  | { readonly type: 'MAINTAIN_RACK'; readonly rackId: string }
   | { readonly type: 'DESK_QUICK_REST' }
   | { readonly type: 'SMART_MAINTAIN'; readonly target: SmartTapTarget }
   | { readonly type: 'TAKE_MICRO_BREAK' }
@@ -738,6 +797,11 @@ export type GameAction =
   | { readonly type: 'DECLINE_CONTRACT'; readonly offerId: string }
   | { readonly type: 'TERMINATE_CONTRACT'; readonly contractId: string }
   | { readonly type: 'ADVANCE_ERA' }
+  | { readonly type: 'SET_DIFFICULTY'; readonly difficulty: DifficultyId }
+  | {
+      readonly type: 'RESOLVE_FINANCIAL_CRISIS';
+      readonly option: BailoutOptionId;
+    }
   | {
       readonly type: 'ADVANCE_ONBOARDING_STEP';
       readonly stepId?: OnboardingStepId;

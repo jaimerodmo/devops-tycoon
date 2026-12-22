@@ -16,6 +16,7 @@ export interface AudioTrigger {
  */
 export function extractAudioAmbienceTelemetry(
   state: GameState,
+  isAutoPaused = false,
 ): AudioAmbienceTelemetry {
   let poweredComputeCount = 0;
   let cpuLoadSum = 0;
@@ -54,7 +55,7 @@ export function extractAudioAmbienceTelemetry(
     maxOverclockTier,
     powerOverloadActive: state.room.powerOverloadActive,
     isBreakerTripped: state.room.isBreakerTripped,
-    isPaused: state.status !== 'running' || state.speed === 0,
+    isPaused: isAutoPaused || state.status !== 'running' || state.speed === 0,
   };
 }
 
@@ -116,7 +117,9 @@ export function detectActionAudio(
 ): AudioTrigger | null {
   const result = next.lastActionResult;
   if (result && result.actionType === action.type && !result.accepted) {
-    return { id: 'ssh_error' };
+    const isTerminalAction =
+      action.type === 'RUN_DIAGNOSTIC_CMD' || action.type === 'APPLY_INCIDENT_FIX';
+    return { id: isTerminalAction ? 'ssh_error' : 'ui_blocked' };
   }
 
   switch (action.type) {
@@ -150,16 +153,22 @@ export function detectActionAudio(
     }
     case 'ADVANCE_ERA':
     case 'ACCEPT_CONTRACT':
+    case 'RESOLVE_FINANCIAL_CRISIS':
       return { id: 'milestone_chime' };
     case 'BUY_HARDWARE':
     case 'BUY_SERVER':
     case 'BUY_RACK_CABINET':
     case 'UPGRADE_GRID_TIER':
     case 'TOGGLE_ECO_MODE':
+    case 'TOGGLE_AUTO_LOAD_SHEDDING':
+    case 'RESET_ALL_OVERCLOCK':
     case 'TOGGLE_AC_TURBO':
     case 'START_RESEARCH':
     case 'START_INSTALL_DELIVERY':
+    case 'INSTALL_ALL_DELIVERIES':
+    case 'MAINTAIN_RACK':
     case 'TAKE_MICRO_BREAK':
+    case 'SET_DIFFICULTY':
       return { id: 'ui_click' };
     default:
       return null;

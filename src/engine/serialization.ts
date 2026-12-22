@@ -4,6 +4,7 @@ import {
   BURNOUT_CONFIG,
   CONTRACTS_BY_ID,
   CONTRACTS_CONFIG,
+  DEFAULT_DIFFICULTY_ID,
   GRID_TIERS_BY_ID,
   HARDWARE_BY_ID,
   INCIDENT_CONFIG,
@@ -24,6 +25,7 @@ import type {
   BurnoutStateId,
   ContractTemplateId,
   DiagnosticCommand,
+  DifficultyId,
   ElectricityTariffPeriod,
   EraId,
   GridTierId,
@@ -72,6 +74,7 @@ import type {
   EngineerTaskKind,
   Era2ProgressState,
   FeedbackTone,
+  FinancialCrisisState,
   GameAction,
   GameOverReason,
   GameState,
@@ -92,6 +95,7 @@ import type {
   TrafficMetrics,
   TrafficState,
   UnlockedAchievement,
+  UpcomingWorldEventPreview,
   WorldEventHistoryEntry,
 } from './types.ts';
 import {
@@ -102,6 +106,7 @@ import {
 const VALID_ACHIEVEMENT_IDS = new Set<AchievementId>(
   ALL_ACHIEVEMENTS.map((a) => a.id),
 );
+const VALID_DIFFICULTIES = new Set<DifficultyId>(['cozy', 'standard', 'hardcore']);
 
 const VALID_ERAS = new Set<EraId>([1, 2, 3, 4]);
 const VALID_ROOM_TIERS = new Set<RoomTier>([1, 2, 3, 4]);
@@ -203,14 +208,17 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'BUY_SERVER',
   'INSTALL_HARDWARE',
   'START_INSTALL_DELIVERY',
+  'INSTALL_ALL_DELIVERIES',
   'CANCEL_DELIVERY',
   'SELL_HARDWARE',
   'TOGGLE_HARDWARE_POWER',
   'TOGGLE_SERVER_POWER',
   'SET_SERVER_OVERCLOCK',
+  'RESET_ALL_OVERCLOCK',
   'TOGGLE_AC_TURBO',
   'UPGRADE_COOLING_UNIT',
   'TOGGLE_ECO_MODE',
+  'TOGGLE_AUTO_LOAD_SHEDDING',
   'RESET_BREAKER',
   'UPGRADE_GRID_TIER',
   'RESOLVE_INCIDENT',
@@ -219,6 +227,7 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'REBOOT_SERVER',
   'CLEAN_LOGS',
   'MAINTAIN_HARDWARE',
+  'MAINTAIN_RACK',
   'DESK_QUICK_REST',
   'SMART_MAINTAIN',
   'TAKE_MICRO_BREAK',
@@ -228,6 +237,8 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'DECLINE_CONTRACT',
   'TERMINATE_CONTRACT',
   'ADVANCE_ERA',
+  'SET_DIFFICULTY',
+  'RESOLVE_FINANCIAL_CRISIS',
   'ADVANCE_ONBOARDING_STEP',
   'SKIP_ONBOARDING',
   'COMPLETE_ONBOARDING',
@@ -1175,6 +1186,10 @@ function deserializeRoom(
     overloadTicks: readNonNegInt(src.overloadTicks, 0),
     overloadCountdownTicks: readNonNegInt(src.overloadCountdownTicks, 0),
     isBreakerTripped,
+    autoLoadSheddingEnabled: readBoolean(
+      src.autoLoadSheddingEnabled,
+      defaults.autoLoadSheddingEnabled,
+    ),
     gridOutageRemainingTicks: readNonNegInt(src.gridOutageRemainingTicks, 0),
     gridOutageCooldownTicks: readNonNegInt(src.gridOutageCooldownTicks, 0),
     tariffPeriod,
@@ -1357,6 +1372,15 @@ function deserializeEconomy(
       defaults.billingCycleCount,
     ),
     overdraftTicks: readNonNegInt(src.overdraftTicks, defaults.overdraftTicks),
+    activeLoanBalance: readNonNegNumber(
+      src.activeLoanBalance,
+      defaults.activeLoanBalance,
+    ),
+    restructuringBoostRemainingTicks: readNonNegInt(
+      src.restructuringBoostRemainingTicks,
+      defaults.restructuringBoostRemainingTicks,
+    ),
+    bailoutCount: readNonNegInt(src.bailoutCount, defaults.bailoutCount),
     totalRevenueEarned: readFiniteNumber(
       src.totalRevenueEarned,
       defaults.totalRevenueEarned,
@@ -1720,10 +1744,112 @@ function deserializeAchievements(
   };
 }
 
+function deserializeFinancialCrisis(raw: unknown): FinancialCrisisState {
+  if (!isRecord(raw)) {
+    return { active: false, triggeredAtTick: null, vcMilestone: null };
+  }
+  const active = readBoolean(raw.active, false);
+  const triggeredAtTick = readNullableNonNegInt(raw.triggeredAtTick, null);
+  let vcMilestone: FinancialCrisisState['vcMilestone'] = null;
+  if (isRecord(raw.vcMilestone)) {
+    const remainingTicks = readNonNegInt(raw.vcMilestone.remainingTicks, 0);
+    if (remainingTicks > 0) {
+      vcMilestone = {
+        remainingTicks,
+        targetSla: readClampedNumber(raw.vcMilestone.targetSla, 0.88, 0.5, 1),
+        availabilitySum: readNonNegNumber(raw.vcMilestone.availabilitySum, 0),
+        availabilitySamples: readNonNegInt(
+          raw.vcMilestone.availabilitySamples,
+          0,
+        ),
+      };
+    }
+  }
+  return { active, triggeredAtTick, vcMilestone };
+}
+
+function deserializeUpcomingWorldEvent(
+  raw: unknown,
+): UpcomingWorldEventPreview | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.id !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(WORLD_EVENTS_BY_ID, raw.id)
+  ) {
+    return null;
+  }
+  const def = WORLD_EVENTS_BY_ID[raw.id as WorldEventId];
+  return {
+    id: def.id,
+    headline: readString(raw.headline, def.headline),
+    electricityMultiplier: readNonNegNumber(
+      raw.electricityMultiplier,
+      def.electricityMultiplier,
+    ),
+    hardwarePriceMultiplier: readNonNegNumber(
+      raw.hardwarePriceMultiplier,
+      def.hardwarePriceMultiplier,
+    ),
+    ...(def.trafficMultiplier !== undefined
+      ? {
+          trafficMultiplier: readNonNegNumber(
+            raw.trafficMultiplier,
+            def.trafficMultiplier,
+          ),
+        }
+      : {}),
+    durationTicks: readPositiveInt(
+      raw.durationTicks,
+      WORLD_EVENTS_CONFIG.minDurationTicks,
+    ),
+  };
+}
+
+/**
+ * Runs explicit step-by-step schema migrations from legacy saveVersion (v0..v9) up to CURRENT_SAVE_VERSION (v10).
+ */
+function migrateRawSaveToCurrent(
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  const version = readNonNegInt(raw.saveVersion, 0);
+  if (version >= CURRENT_SAVE_VERSION) {
+    return raw;
+  }
+
+  let migrated: Record<string, unknown> = { ...raw };
+
+  // v0..v9 -> v10: add difficulty profile ('standard'), saveEpoch, autoLoadSheddingEnabled,
+  // autoInstallQueueActive, financialCrisis, and upcomingWorldEvent without losing any progress.
+  if (version < 10) {
+    const rawRoom = isRecord(migrated.room) ? { ...migrated.room } : {};
+    if (typeof rawRoom.autoLoadSheddingEnabled !== 'boolean') {
+      rawRoom.autoLoadSheddingEnabled = true;
+    }
+    migrated = {
+      ...migrated,
+      difficulty:
+        typeof migrated.difficulty === 'string' &&
+        VALID_DIFFICULTIES.has(migrated.difficulty as DifficultyId)
+          ? migrated.difficulty
+          : DEFAULT_DIFFICULTY_ID,
+      saveEpoch: readPositiveInt(migrated.saveEpoch, 1),
+      autoInstallQueueActive: readBoolean(migrated.autoInstallQueueActive, false),
+      room: rawRoom,
+      financialCrisis: isRecord(migrated.financialCrisis)
+        ? migrated.financialCrisis
+        : { active: false, triggeredAtTick: null, vcMilestone: null },
+      upcomingWorldEvent: migrated.upcomingWorldEvent ?? null,
+      saveVersion: 10,
+    };
+  }
+
+  return migrated;
+}
+
 /**
  * Safely validates and hydrates a serialized GameState (JSON string or parsed object).
- * Applies safe defaults from createInitialState() for any missing, legacy (v0..v7), or corrupted fields
- * so future schema additions never trigger a runtime crash or blank screen.
+ * Runs explicit versioned migrations (v0..CURRENT_SAVE_VERSION) and applies safe defaults
+ * from createInitialState() for any missing or corrupted fields so saves never crash or lose progress.
  */
 export function deserializeGameState(raw: unknown): GameState {
   let parsed: unknown = raw;
@@ -1743,18 +1869,29 @@ export function deserializeGameState(raw: unknown): GameState {
     return createInitialState();
   }
 
+  const migrated = migrateRawSaveToCurrent(parsed);
   const defaults = createInitialState();
 
-  const tick = readNonNegInt(parsed.tick, defaults.tick);
+  const saveEpoch = readPositiveInt(migrated.saveEpoch, defaults.saveEpoch);
+  const difficulty: DifficultyId =
+    typeof migrated.difficulty === 'string' &&
+    VALID_DIFFICULTIES.has(migrated.difficulty as DifficultyId)
+      ? (migrated.difficulty as DifficultyId)
+      : defaults.difficulty;
+  const autoInstallQueueActive = readBoolean(
+    migrated.autoInstallQueueActive,
+    defaults.autoInstallQueueActive,
+  );
+  const tick = readNonNegInt(migrated.tick, defaults.tick);
   const rawEra =
-    typeof parsed.currentEra === 'number' &&
-    VALID_ERAS.has(parsed.currentEra as EraId)
-      ? (parsed.currentEra as EraId)
+    typeof migrated.currentEra === 'number' &&
+    VALID_ERAS.has(migrated.currentEra as EraId)
+      ? (migrated.currentEra as EraId)
       : defaults.currentEra;
   const rawStatus =
-    typeof parsed.status === 'string' &&
-    VALID_GAME_STATUSES.has(parsed.status as GameStatus)
-      ? (parsed.status as GameStatus)
+    typeof migrated.status === 'string' &&
+    VALID_GAME_STATUSES.has(migrated.status as GameStatus)
+      ? (migrated.status as GameStatus)
       : defaults.status;
 
   // Migrate legacy v0..v6 saves frozen in 'era_2_unlocked' into active Era 2 continuous play
@@ -1765,40 +1902,40 @@ export function deserializeGameState(raw: unknown): GameState {
   const status: GameStatus = isLegacyEra2Frozen ? 'running' : rawStatus;
 
   const gameOverReason: GameOverReason | null =
-    parsed.gameOverReason === 'bankruptcy' ? 'bankruptcy' : null;
+    migrated.gameOverReason === 'bankruptcy' ? 'bankruptcy' : null;
   const speed =
-    typeof parsed.speed === 'number' &&
-    VALID_SPEEDS.has(parsed.speed as SimulationSpeed)
-      ? (parsed.speed as SimulationSpeed)
+    typeof migrated.speed === 'number' &&
+    VALID_SPEEDS.has(migrated.speed as SimulationSpeed)
+      ? (migrated.speed as SimulationSpeed)
       : defaults.speed;
-  const money = readFiniteNumber(parsed.money, defaults.money);
-  const rngState = readFiniteNumber(parsed.rngState, defaults.rngState) | 0;
+  const money = readFiniteNumber(migrated.money, defaults.money);
+  const rngState = readFiniteNumber(migrated.rngState, defaults.rngState) | 0;
   const maxLogEntries = readPositiveInt(
-    parsed.maxLogEntries,
+    migrated.maxLogEntries,
     defaults.maxLogEntries,
   );
   const nextEntitySeq = readPositiveInt(
-    parsed.nextEntitySeq,
+    migrated.nextEntitySeq,
     defaults.nextEntitySeq,
   );
-  const nextLogId = readPositiveInt(parsed.nextLogId, defaults.nextLogId);
+  const nextLogId = readPositiveInt(migrated.nextLogId, defaults.nextLogId);
   const nextFeedbackId = readPositiveInt(
-    parsed.nextFeedbackId,
+    migrated.nextFeedbackId,
     defaults.nextFeedbackId,
   );
 
-  const rawRacks = deserializeRacks(parsed.racks, defaults.racks);
-  const rawHardware = deserializeHardware(parsed.hardware, defaults.hardware);
+  const rawRacks = deserializeRacks(migrated.racks, defaults.racks);
+  const rawHardware = deserializeHardware(migrated.hardware, defaults.hardware);
   const pendingDeliveries = deserializePendingDeliveries(
-    parsed.pendingDeliveries,
+    migrated.pendingDeliveries,
   );
-  const rawRoomRecord = isRecord(parsed.room) ? parsed.room : {};
+  const rawRoomRecord = isRecord(migrated.room) ? migrated.room : {};
   const rawTempC = Math.max(
     THERMAL_CONFIG.ambientTempC,
     readFiniteNumber(rawRoomRecord.temperatureC, defaults.room.temperatureC),
   );
   const activeIncidents = deserializeActiveIncidents(
-    parsed.activeIncidents,
+    migrated.activeIncidents,
     rawTempC,
   ).filter(
     (inc) =>
@@ -1806,15 +1943,15 @@ export function deserializeGameState(raw: unknown): GameState {
       rawHardware.some((hw) => hw.id === inc.targetHardwareId),
   );
   const incidentCooldowns = deserializeIncidentCooldowns(
-    parsed.incidentCooldowns,
+    migrated.incidentCooldowns,
     defaults.incidentCooldowns,
   );
   const globalIncidentCooldownTicks = readNonNegInt(
-    parsed.globalIncidentCooldownTicks,
+    migrated.globalIncidentCooldownTicks,
     defaults.globalIncidentCooldownTicks,
   );
 
-  const rawResearch = isRecord(parsed.research) ? parsed.research : {};
+  const rawResearch = isRecord(migrated.research) ? migrated.research : {};
   const completedTechIds: TechId[] = Array.isArray(rawResearch.completedTechIds)
     ? Array.from(
         new Set(rawResearch.completedTechIds.filter((t): t is TechId => isTechId(t))),
@@ -1847,11 +1984,14 @@ export function deserializeGameState(raw: unknown): GameState {
   );
 
   const activeWorldEvent = deserializeActiveWorldEvent(
-    parsed.activeWorldEvent,
+    migrated.activeWorldEvent,
     createInitialWorldEvent(),
   );
+  const upcomingWorldEvent = deserializeUpcomingWorldEvent(
+    migrated.upcomingWorldEvent,
+  );
   const worldEventHistory = deserializeWorldEventHistory(
-    parsed.worldEventHistory,
+    migrated.worldEventHistory,
   );
 
   const racks = syncRacksUsage(rawRacks, hardware, pendingDeliveries);
@@ -1882,13 +2022,13 @@ export function deserializeGameState(raw: unknown): GameState {
     },
   );
 
-  const engineer = deserializeEngineer(parsed.engineer, defaults.engineer);
+  const engineer = deserializeEngineer(migrated.engineer, defaults.engineer);
   const derivedColdAisleContainment =
-    typeof parsed.hasColdAisleContainment === 'boolean'
-      ? parsed.hasColdAisleContainment
+    typeof migrated.hasColdAisleContainment === 'boolean'
+      ? migrated.hasColdAisleContainment
       : modifiers.coldAisleContainmentUnlocked;
   const room = deserializeRoom(
-    parsed.room,
+    migrated.room,
     defaults.room,
     computedUsage,
     modifiers.maxPowerWatts,
@@ -1897,27 +2037,30 @@ export function deserializeGameState(raw: unknown): GameState {
     activeWorldEvent.electricityMultiplier,
     derivedMinRoomTier,
   );
-  const traffic = deserializeTraffic(parsed.traffic, defaults.traffic);
+  const traffic = deserializeTraffic(migrated.traffic, defaults.traffic);
   const trafficMetrics = deserializeTrafficMetrics(
-    parsed.trafficMetrics,
+    migrated.trafficMetrics,
     traffic,
     defaults.trafficMetrics,
   );
   const economy = deserializeEconomy(
-    parsed.economy,
+    migrated.economy,
     defaults.economy,
     computedUsage.energyCostPerTick,
     room.gridFixedCostPerTick,
   );
-  const sla = deserializeSla(parsed.sla, defaults.sla);
+  const financialCrisis = deserializeFinancialCrisis(migrated.financialCrisis);
+  const sla = deserializeSla(migrated.sla, defaults.sla);
   const contracts = deserializeContracts(
-    parsed.contracts,
+    migrated.contracts,
     defaults.contracts,
     tick,
   );
-  const telemetryHistory = deserializeTelemetryHistory(parsed.telemetryHistory);
+  const telemetryHistory = deserializeTelemetryHistory(
+    migrated.telemetryHistory,
+  );
   const era2Progress = deserializeEra2Progress(
-    parsed.era2Progress,
+    migrated.era2Progress,
     defaults.era2Progress,
   );
   const eraProgress = computeEraProgress({
@@ -1929,17 +2072,21 @@ export function deserializeGameState(raw: unknown): GameState {
     money,
     completedTechIds,
   });
-  const onboarding = deserializeOnboarding(parsed.onboarding, tick);
+  const onboarding = deserializeOnboarding(migrated.onboarding, tick);
   const achievements = deserializeAchievements(
-    parsed.achievements,
+    migrated.achievements,
     traffic.servedRps,
   );
-  const logs = deserializeLogs(parsed.logs, defaults.logs, maxLogEntries);
-  const recentFeedback = deserializeFeedback(parsed.recentFeedback);
-  const lastActionResult = deserializeLastActionResult(parsed.lastActionResult);
+  const logs = deserializeLogs(migrated.logs, defaults.logs, maxLogEntries);
+  const recentFeedback = deserializeFeedback(migrated.recentFeedback);
+  const lastActionResult = deserializeLastActionResult(
+    migrated.lastActionResult,
+  );
 
   return {
     saveVersion: CURRENT_SAVE_VERSION,
+    saveEpoch,
+    difficulty,
     tick,
     currentEra,
     status,
@@ -1947,14 +2094,14 @@ export function deserializeGameState(raw: unknown): GameState {
     speed,
     money,
     totalPowerWatts: readNonNegNumber(
-      parsed.totalPowerWatts,
+      migrated.totalPowerWatts,
       room.currentPowerWatts,
     ),
     maxPowerWatts: hasExplicitRoomGridTier
-      ? readPositiveInt(parsed.maxPowerWatts, room.maxPowerWatts)
+      ? readPositiveInt(migrated.maxPowerWatts, room.maxPowerWatts)
       : room.maxPowerWatts,
     energyCostPerTick: readNonNegNumber(
-      parsed.energyCostPerTick,
+      migrated.energyCostPerTick,
       economy.energyCostPerTick,
     ),
     rngState,
@@ -1962,6 +2109,7 @@ export function deserializeGameState(raw: unknown): GameState {
     nextLogId,
     maxLogEntries,
     nextFeedbackId,
+    autoInstallQueueActive,
     racks,
     hardware,
     pendingDeliveries,
@@ -1973,6 +2121,7 @@ export function deserializeGameState(raw: unknown): GameState {
     traffic,
     trafficMetrics,
     economy,
+    financialCrisis,
     sla,
     research: {
       completedTechIds,
@@ -1984,6 +2133,7 @@ export function deserializeGameState(raw: unknown): GameState {
     eraProgress,
     hasColdAisleContainment: room.hasColdAisleContainment,
     activeWorldEvent,
+    upcomingWorldEvent,
     worldEventHistory,
     onboarding,
     achievements,

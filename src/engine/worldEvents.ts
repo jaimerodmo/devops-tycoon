@@ -9,8 +9,42 @@ import type {
   ActiveWorldEvent,
   LogEntry,
   Rng,
+  UpcomingWorldEventPreview,
   WorldEventHistoryEntry,
 } from './types.ts';
+
+/**
+ * Deterministically pre-rolls the next non-repeating World Event so El Diario del Silicio
+ * can publish an actionable forecast ~15-20 ticks before market prices or tariffs shift.
+ */
+export function rollUpcomingWorldEvent(
+  excludeId: ActiveWorldEvent['id'],
+  rng: Rng,
+): UpcomingWorldEventPreview {
+  const candidates = WORLD_EVENTS.filter((evt) => evt.id !== excludeId);
+  const pool = candidates.length > 0 ? candidates : WORLD_EVENTS;
+  const pickIdx = Math.min(
+    pool.length - 1,
+    Math.max(0, Math.floor(rng() * pool.length)),
+  );
+  const nextDef = pool[pickIdx];
+
+  const minDur = WORLD_EVENTS_CONFIG.minDurationTicks;
+  const maxDur = Math.max(minDur, WORLD_EVENTS_CONFIG.maxDurationTicks);
+  const durationTicks =
+    minDur + Math.min(maxDur - minDur, Math.floor(rng() * (maxDur - minDur + 1)));
+
+  return {
+    id: nextDef.id,
+    headline: nextDef.headline,
+    electricityMultiplier: nextDef.electricityMultiplier,
+    hardwarePriceMultiplier: nextDef.hardwarePriceMultiplier,
+    ...(nextDef.trafficMultiplier !== undefined
+      ? { trafficMultiplier: nextDef.trafficMultiplier }
+      : {}),
+    durationTicks,
+  };
+}
 
 /**
  * Creates the initial calm World Event active at tick 0.
@@ -62,6 +96,7 @@ export function deriveTariffPeriodFromMultiplier(
 
 export interface WorldEventStepResult {
   readonly activeWorldEvent: ActiveWorldEvent;
+  readonly upcomingWorldEvent: UpcomingWorldEventPreview | null;
   readonly worldEventHistory: readonly WorldEventHistoryEntry[];
   readonly logs: readonly LogEntry[];
   readonly nextLogId: number;
@@ -69,12 +104,14 @@ export interface WorldEventStepResult {
 
 /**
  * Advances the active World Event countdown by 1 tick.
- * When remainingTicks reaches 0, archives the finished event into bounded history
- * and rolls a new non-repeating event lasting between 45 and 75 ticks using the deterministic PRNG.
+ * Pre-rolls upcomingWorldEvent once <= 20 ticks remain so players can prepare ahead of spikes.
+ * When remainingTicks reaches 0, archives the finished event into bounded history and activates
+ * the queued edition (or rolls a fresh non-repeating event).
  */
 export function stepWorldEvent(params: {
   readonly tick: number;
   readonly activeWorldEvent: ActiveWorldEvent;
+  readonly upcomingWorldEvent?: UpcomingWorldEventPreview | null;
   readonly worldEventHistory: readonly WorldEventHistoryEntry[];
   readonly rng: Rng;
   readonly logs: readonly LogEntry[];
@@ -90,14 +127,19 @@ export function stepWorldEvent(params: {
   } = params;
   let logs = params.logs;
   let nextLogId = params.nextLogId;
+  let upcomingWorldEvent = params.upcomingWorldEvent ?? null;
 
   const nextRemaining = activeWorldEvent.remainingTicks - 1;
   if (nextRemaining > 0) {
+    if (nextRemaining <= 20 && upcomingWorldEvent === null) {
+      upcomingWorldEvent = rollUpcomingWorldEvent(activeWorldEvent.id, rng);
+    }
     return {
       activeWorldEvent: {
         ...activeWorldEvent,
         remainingTicks: nextRemaining,
       },
+      upcomingWorldEvent,
       worldEventHistory,
       logs,
       nextLogId,
@@ -123,21 +165,13 @@ export function stepWorldEvent(params: {
     -WORLD_EVENTS_CONFIG.maxHistoryEntries,
   );
 
-  // Select a new event strictly different from the previous one
-  const candidates = WORLD_EVENTS.filter(
-    (evt) => evt.id !== activeWorldEvent.id,
-  );
-  const pool = candidates.length > 0 ? candidates : WORLD_EVENTS;
-  const pickIdx = Math.min(
-    pool.length - 1,
-    Math.max(0, Math.floor(rng() * pool.length)),
-  );
-  const nextDef = pool[pickIdx];
-
-  const minDur = WORLD_EVENTS_CONFIG.minDurationTicks;
-  const maxDur = Math.max(minDur, WORLD_EVENTS_CONFIG.maxDurationTicks);
-  const durationTicks =
-    minDur + Math.min(maxDur - minDur, Math.floor(rng() * (maxDur - minDur + 1)));
+  // Use queued forecast edition if available, else roll a new non-repeating event
+  const queued =
+    upcomingWorldEvent && upcomingWorldEvent.id !== activeWorldEvent.id
+      ? upcomingWorldEvent
+      : rollUpcomingWorldEvent(activeWorldEvent.id, rng);
+  const nextDef = WORLD_EVENTS_BY_ID[queued.id] ?? WORLD_EVENTS[0];
+  const durationTicks = queued.durationTicks;
 
   const nextEvent: ActiveWorldEvent = {
     id: nextDef.id,
@@ -167,6 +201,7 @@ export function stepWorldEvent(params: {
 
   return {
     activeWorldEvent: nextEvent,
+    upcomingWorldEvent: null,
     worldEventHistory: nextHistory,
     logs,
     nextLogId,
