@@ -1,4 +1,5 @@
 import {
+  ACHIEVEMENTS_BY_ID,
   BURNOUT_CONFIG,
   COMPUTE_RESOURCE_CONFIG,
   CONTRACTS_BY_ID,
@@ -23,6 +24,7 @@ import {
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type { IncidentId, RoomTier } from '../data/index.ts';
+import { evaluateAchievementsStep } from './achievements.ts';
 import {
   createActiveContractFromTemplate,
   rollContractOffers,
@@ -215,8 +217,39 @@ function applyManualBurnoutCost(
 
 /**
  * Validates and applies a player GameAction to GameState, returning a new immutable GameState.
+ * Evaluates DevOps achievements atomically on every state transition.
  */
 export function applyAction(state: GameState, action: GameAction): GameState {
+  const next = applyActionCore(state, action);
+  if (next === state) return state;
+
+  const achRes = evaluateAchievementsStep(state, next);
+  let logs = next.logs;
+  let nextLogId = next.nextLogId;
+  for (const id of achRes.newlyUnlockedIds) {
+    const def = ACHIEVEMENTS_BY_ID[id];
+    const logRes = appendLog(
+      logs,
+      nextLogId,
+      next.maxLogEntries,
+      next.tick,
+      'INFO',
+      'system',
+      `🏆 Logro desbloqueado: ${def.title} (+${def.points} pts)`,
+    );
+    logs = logRes.logs;
+    nextLogId = logRes.nextLogId;
+  }
+
+  return {
+    ...next,
+    achievements: achRes.achievements,
+    logs,
+    nextLogId,
+  };
+}
+
+function applyActionCore(state: GameState, action: GameAction): GameState {
   // Speed & pause controls
   if (action.type === 'SET_SPEED') {
     if (state.status === 'game_over' || state.status === 'era_2_unlocked') {

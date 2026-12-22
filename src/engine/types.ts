@@ -1,4 +1,5 @@
 import type {
+  AchievementId,
   BurnoutStateId,
   ContractArchetype,
   ContractTemplateId,
@@ -552,11 +553,35 @@ export interface OnboardingState {
   readonly completedStepIds: readonly OnboardingStepId[];
 }
 
+export interface UnlockedAchievement {
+  readonly id: AchievementId;
+  readonly unlockedAtTick: number;
+}
+
+export interface AchievementCounters {
+  readonly consecutiveZeroDowntimeTicks: number;
+  readonly maxConsecutiveZeroDowntimeTicks: number;
+  readonly upsOutageTicksSurvived: number;
+  readonly overclockSafeTicks: number;
+  readonly survivedExpensiveEnergyTicks: number;
+  readonly totalIncidentsResolved: number;
+  readonly fintechCompletedCount: number;
+  readonly peakServedRps: number;
+  readonly everLockedOut: boolean;
+}
+
+export interface AchievementsState {
+  readonly unlocked: readonly UnlockedAchievement[];
+  readonly counters: AchievementCounters;
+  readonly totalPoints: number;
+  readonly lastUnlockedId: AchievementId | null;
+}
+
 /**
  * Current schema version for serialized GameState snapshots.
- * v8 (Phase 2): adds serializable interactive FTUE onboarding state and 16-event newspaper traffic multiplier persistence.
+ * v9 (Phase 4 Gold Master): adds serializable 12-achievement progress & milestone counters.
  */
-export const CURRENT_SAVE_VERSION = 8;
+export const CURRENT_SAVE_VERSION = 9;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.
@@ -598,6 +623,7 @@ export interface GameState {
   readonly activeWorldEvent: ActiveWorldEvent;
   readonly worldEventHistory: readonly WorldEventHistoryEntry[];
   readonly onboarding: OnboardingState;
+  readonly achievements: AchievementsState;
   readonly logs: readonly LogEntry[];
   readonly recentFeedback: readonly MaintenanceFeedback[];
   readonly lastActionResult: ActionResult | null;

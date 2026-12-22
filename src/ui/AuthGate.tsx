@@ -90,6 +90,8 @@ export function AuthGate({
         return;
       }
       setPassword('');
+    } catch {
+      setErrorMsg('Error inesperado de conexión. Inténtalo de nuevo.');
     } finally {
       setIsSubmitting(false);
     }
@@ -136,6 +138,8 @@ export function AuthGate({
       }
       setPassword('');
       setInviteCode('');
+    } catch {
+      setErrorMsg('Error inesperado al registrar la cuenta. Reintenta en unos segundos.');
     } finally {
       setIsSubmitting(false);
     }
@@ -166,6 +170,8 @@ export function AuthGate({
         return;
       }
       setResetSent(true);
+    } catch {
+      setErrorMsg('No se pudo contactar con el servidor de recuperación.');
     } finally {
       setIsSubmitting(false);
     }
@@ -200,6 +206,8 @@ export function AuthGate({
       }
       setNewPassword('');
       setConfirmPassword('');
+    } catch {
+      setErrorMsg('Error inesperado al actualizar la contraseña.');
     } finally {
       setIsSubmitting(false);
     }

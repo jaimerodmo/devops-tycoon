@@ -1,7 +1,7 @@
 # Tech Tree y Árbol de Progresión — DevOps Tycoon
 
-> **Estado:** Borrador v1.0 — Era 1 detallada a nivel *data-driven* (`src/data/tech-tree.json`) + hoja de ruta estructural para Eras 2, 3 y 4.  
-> **Documento complementario:** [`docs/GDD.md`](./GDD.md)
+> **Estado:** v2.0 **Gold Master** — Árbol implementado en [`src/data/techTree.ts`](../src/data/techTree.ts) (Era 1 completa + Era 2 Virtualización con `hw_blade_hypervisor`, `tech_watchdog_daemon` funcional, `tech_cold_aisle_containment` unificado y expansión continua `ADVANCE_ERA`).  
+> **Documentos autoritativos:** [`docs/studio/02-SYSTEMS-ECONOMY-SPEC.md`](./studio/02-SYSTEMS-ECONOMY-SPEC.md) · [`docs/GDD.md`](./GDD.md)
 
 ---
 

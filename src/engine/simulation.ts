@@ -1,4 +1,5 @@
 import {
+  ACHIEVEMENTS_BY_ID,
   BURNOUT_CONFIG,
   ECONOMY_CONFIG,
   ERA1_RACK_INITIAL_SETUP,
@@ -14,6 +15,10 @@ import {
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type { IncidentId, RoomTier, TechId } from '../data/index.ts';
+import {
+  createInitialAchievementsState,
+  evaluateAchievementsStep,
+} from './achievements.ts';
 import { advanceEngineerStep } from './actions.ts';
 import {
   computeContractsDemandStep,
@@ -445,6 +450,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     activeWorldEvent,
     worldEventHistory: [],
     onboarding: createInitialOnboardingState(false),
+    achievements: createInitialAchievementsState(),
     logs: initialLog.logs,
     recentFeedback: [],
     lastActionResult: null,
@@ -1078,7 +1084,7 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
         : nextTelemetry;
   }
 
-  return {
+  const draftNextState: GameState = {
     ...state,
     saveVersion: CURRENT_SAVE_VERSION,
     tick: nextTick,
@@ -1147,7 +1153,31 @@ export function stepTick(state: GameState, injectedRng?: Rng): GameState {
     activeWorldEvent,
     worldEventHistory,
     onboarding,
+    achievements: state.achievements,
     logs,
     recentFeedback,
+  };
+
+  const achRes = evaluateAchievementsStep(state, draftNextState);
+  for (const id of achRes.newlyUnlockedIds) {
+    const def = ACHIEVEMENTS_BY_ID[id];
+    const logRes = appendLog(
+      logs,
+      nextLogId,
+      maxLogEntries,
+      nextTick,
+      'INFO',
+      'system',
+      `🏆 Logro desbloqueado: ${def.title} (+${def.points} pts)`,
+    );
+    logs = logRes.logs;
+    nextLogId = logRes.nextLogId;
+  }
+
+  return {
+    ...draftNextState,
+    achievements: achRes.achievements,
+    logs,
+    nextLogId,
   };
 }

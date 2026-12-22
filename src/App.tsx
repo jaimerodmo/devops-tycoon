@@ -14,6 +14,7 @@ import { SIMULATION_CONFIG } from './data/index.ts';
 import {
   applyAction,
   createInitialState,
+  serializeGameState,
   stepTick,
 } from './engine/index.ts';
 import type { GameAction, GameState, SmartTapTarget } from './engine/index.ts';
@@ -426,6 +427,10 @@ export function App({
         lastAutosavedTickRef.current = -1;
         authUserRef.current = summary;
         setAuthUser(summary);
+      } catch {
+        if (!cancelled) {
+          setSyncStatus('error');
+        }
       } finally {
         isHydratingAuthRef.current = false;
         if (!cancelled) {
@@ -454,6 +459,7 @@ export function App({
         setSyncStatus('local');
         setLastCloudSaveAt(null);
         setFocusTarget(null);
+        setViewLens('normal');
         applyHydratedState(createInitialState());
         lastAutosavedTickRef.current = -1;
         setIsLoadingAuth(false);
@@ -477,6 +483,10 @@ export function App({
           lastAutosavedTickRef.current = -1;
           authUserRef.current = summary;
           setAuthUser(summary);
+        } catch {
+          if (!cancelled) {
+            setSyncStatus('error');
+          }
         } finally {
           isHydratingAuthRef.current = false;
           if (!cancelled) {
@@ -781,6 +791,24 @@ export function App({
     await persistSnapshot(latestStateRef.current);
   }, [persistSnapshot]);
 
+  const handleExportSave = useCallback(() => {
+    try {
+      const snapshot = latestStateRef.current;
+      const json = serializeGameState(snapshot);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `devops-tycoon-save-tick-${snapshot.tick}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      // Safe no-op in headless or restricted download contexts
+    }
+  }, []);
+
   if (isLoadingAuth || isPasswordRecovery || !authUser) {
     return (
       <AuthGate
@@ -837,6 +865,7 @@ export function App({
         audioSettings={audioSettings}
         onUpdateAudioSettings={handleUpdateAudioSettings}
         onPlaySfx={handlePlaySfx}
+        onExportSave={handleExportSave}
         onSelectHardware={handleHudSelectHardware}
         onSelectRack={setSelectedRackId}
         onFocusChange={setFocusTarget}

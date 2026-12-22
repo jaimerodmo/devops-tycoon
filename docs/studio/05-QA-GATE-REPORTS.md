@@ -148,4 +148,36 @@
 ---
 
 ## GATE 4 — Certificación "Gold Master", Logros y Pulido Final
-- **Estado:** `PENDING` *(Requisitos: `typecheck/test/build/lint`, migración v8 → v9 con 12 Logros DevOps, resiliencia Auth/Supabase/`ErrorBoundary`, `0` P0/P1 abiertos, soak-test integral `>= 3.000 ticks` y firma Gold Master).*
+
+- **Fecha:** 2026-12-22
+- **Rama:** `feat/phase4-gold-master-achievements` (desde `main` @ `68989d6`)
+- **Agentes Participantes:** `09-qa-playtest-lead` (liderazgo QA, `achievements.test.ts`, `GoldMaster.test.tsx`, `npm run lint` en CI, `strict: true` en `tsconfig.node.json`, `codeSplitting` Vite 8, resiliencia `ErrorBoundary` y certificación Gold Master), `01-game-director` (ratificación Gold Master y sincronización v2.0 de `docs/GDD.md`/`docs/TECH_TREE.md`), `02-systems-economy` + `04-narrative-world` (catálogo de 12 Logros DevOps, 300 pts de prestigio, 5 rangos y citas satíricas en `src/data/achievements.ts`), `06-engine-architect` (evaluador determinista `src/engine/achievements.ts`, migración retrocompatible `v0..v8 → v9` en `serialization.ts` y evaluación atómica en `stepTick`/`applyAction`), `05-ux-ui-designer` (galería de Logros 2 pestañas en `EraProgressSheet`, toast dorado en cola única `HudOverlay`, resiliencia `AuthGate`/Supabase, exportación JSON en `ProfileSheet` y reseteo de `viewLens` al cerrar sesión), `08-audio-juice` (disparo `'milestone_chime'` en `gameAudioBridge.ts`).
+
+### 1. Matriz de Validación Técnica (Gate 4 — Gold Master)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript (`app` + `node strict`)** | `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`) | **PASS** | `0` errores con `"strict": true` activado también en `tsconfig.node.json` |
+| **Lint (`oxlint` + CI)** | `npm run lint` (`oxlint`) + paso añadido a `.github/workflows/ci.yml` | **PASS** | `0` errores en `88` archivos (`12` warnings advisories preexistentes; `0` nuevos warnings) |
+| **Vitest Suite Completa** | `npm test` (`vitest run`) | **PASS** | `27` archivos / **`195/195` tests en verde** (`10.52s`), incl. `achievements.test.ts` (`4/4`), `GoldMaster.test.tsx` (`4/4`) y soak-test `5×3.000 ticks` (`soak.test.ts` `4/4`) |
+| **Production Build & Code Splitting** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `916ms` (`869` módulos, **`0` warnings de tamaño de chunk**): `index.js` reducido `-85.4%` (`1,328 kB` → **`193.43 kB`** / `47.12 kB` gzip) + chunks aislados `vendor-pixi` (`561.74 kB`), `game-canvas` (`380.46 kB`), `vendor-supabase` (`218.88 kB`), `vendor-react` (`218.21 kB`), `game-engravings` (`48.23 kB`) |
+| **Logros DevOps & Migración `v8 → v9`** | `src/engine/achievements.test.ts` (`4/4`) + `serialization.test.ts` (`10/10`) | **PASS** | Los 12 logros (*"Sobreviví a un apagón con SAIs"*, *"Zero-Downtime 500 ticks"*, *"Maestro del Overclock"*, *"Primer CPD Tier-III"*, etc.), 300 pts / 5 rangos, prestigio puro sin alterar balance económico, round-trip `v9`, migración `v0..v8 → v9` y saneado de IDs corruptos/duplicados |
+| **Resiliencia, UX Móvil & Pureza** | `src/ui/GoldMaster.test.tsx` (`4/4`) + `AuthGate.test.tsx` (`7/7`) + `Phase2Ui.test.tsx` (`7/7`) | **PASS** | `0` selectores `:hover` reales en los 10 CSS de `src/`; `100%` pureza TS en `src/engine/` y `src/data/` (`0` imports React/PixiJS/DOM/WebAudio); `ErrorBoundary` scrollable (`minHeight: 100dvh`) con recuperación en 2 toques `Borrar guardado local y reiniciar`; `catch` explícito en los 4 flujos async de `AuthGate` y bootstrap/auth listener de `App.tsx`; exportación de backup JSON en `ProfileSheet`; `'milestone_chime'` verificado |
+
+### 2. Resumen Ejecutivo de Cierre del Programa (Fases 0–4)
+
+| Fase / Gate | PR / Rama | Resultado | Hito Principal Entregado |
+| :--- | :--- | :---: | :--- |
+| **Fase 0 / Gate 0** | PR `#47` (`chore/studio-setup-and-gdd`) | **MERGED · APPROVED** | Estudio de 9 agentes en `.agent/skills/`, `AGENTS.md` y Living GDD en `docs/studio/` |
+| **Fase 1 / Gate 1** | PR `#48` (`feat/phase1-economy-contracts-eras`) | **MERGED · APPROVED** | Economía hardcore, OC no lineal, Contratos SLA, Eras 1–4 (`v7`) y soak-test `5×3.000t` |
+| **Fase 2 / Gate 2** | PR `#49` (`feat/phase2-narrative-onboarding-ux`) | **MERGED · APPROVED** | *El Diario del Silicio* (16 grabados B&N + 5 retratos), Onboarding 90s (`v8`), HUD 2 filas móvil y Gráficas SVG |
+| **Fase 3 / Gate 3** | PR `#50` (`feat/phase3-art-lighting-audio`) | **MERGED · APPROVED** | Dirty-flags PixiJS, Eras 1–4 visuales, Mapa Térmico/Eléctrico, Web Audio procedural (`0 KB`, 14 SFX) y *juice* |
+| **Fase 4 / Gate 4** | `feat/phase4-gold-master-achievements` | **APPROVED (GOLD MASTER)** | 12 Logros DevOps (`v9`), galería/toast, resiliencia Auth/`ErrorBoundary`/JSON export, CI lint, strict TS y Vite code-splitting |
+
+### 3. Hallazgos Remanentes y Certificación Final
+- **Bloqueantes `P0` abiertos:** **`0`**.
+- **Defectos `P1` abiertos:** **`0`**.
+- **Estado:** **`APPROVED (GOLD MASTER)`**
+- **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+- **Veredicto de Lanzamiento:** **DevOps Tycoon v2.0 Gold Master** cumple al 100% todos los pilares de diseño, balanceo económico validado por soak-test, dirección de arte `#0f172a`, audio procedural `0 KB`, directrices Mobile-First (`375×812`/`390×844`, `100dvh`, `0` `:hover`, `>= 44px`), retrocompatibilidad `v0..v9` y resiliencia de producción. Listo para revisión y merge final en `main`.
+

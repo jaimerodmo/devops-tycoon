@@ -1,4 +1,6 @@
 import {
+  ACHIEVEMENTS_BY_ID,
+  ALL_ACHIEVEMENTS,
   BURNOUT_CONFIG,
   CONTRACTS_BY_ID,
   CONTRACTS_CONFIG,
@@ -18,6 +20,7 @@ import {
   WORLD_EVENTS_CONFIG,
 } from '../data/index.ts';
 import type {
+  AchievementId,
   BurnoutStateId,
   ContractTemplateId,
   DiagnosticCommand,
@@ -37,6 +40,10 @@ import type {
   WorldEventId,
 } from '../data/index.ts';
 import {
+  createInitialAchievementCounters,
+  createInitialAchievementsState,
+} from './achievements.ts';
+import {
   computeEraProgress,
   computeRoomResourceUsage,
   deriveHardwareStatus,
@@ -50,6 +57,7 @@ import { computeThermalPue, getGridTierDefinition } from './power.ts';
 import { createInitialState } from './simulation.ts';
 import { CURRENT_SAVE_VERSION } from './types.ts';
 import type {
+  AchievementsState,
   ActionResult,
   ActiveContract,
   ActiveIncident,
@@ -83,12 +91,17 @@ import type {
   TrafficBottleneck,
   TrafficMetrics,
   TrafficState,
+  UnlockedAchievement,
   WorldEventHistoryEntry,
 } from './types.ts';
 import {
   createInitialWorldEvent,
   deriveTariffPeriodFromMultiplier,
 } from './worldEvents.ts';
+
+const VALID_ACHIEVEMENT_IDS = new Set<AchievementId>(
+  ALL_ACHIEVEMENTS.map((a) => a.id),
+);
 
 const VALID_ERAS = new Set<EraId>([1, 2, 3, 4]);
 const VALID_ROOM_TIERS = new Set<RoomTier>([1, 2, 3, 4]);
@@ -1609,6 +1622,104 @@ function deserializeOnboarding(raw: unknown, tick: number): OnboardingState {
   };
 }
 
+function deserializeAchievements(
+  raw: unknown,
+  fallbackPeakRps: number,
+): AchievementsState {
+  if (!isRecord(raw)) {
+    const base = createInitialAchievementsState();
+    return {
+      ...base,
+      counters: {
+        ...base.counters,
+        peakServedRps: Math.max(0, Math.round(fallbackPeakRps * 10) / 10),
+      },
+    };
+  }
+
+  const seen = new Set<AchievementId>();
+  const unlocked: UnlockedAchievement[] = [];
+  if (Array.isArray(raw.unlocked)) {
+    for (const entry of raw.unlocked) {
+      if (!isRecord(entry) || typeof entry.id !== 'string') continue;
+      if (!VALID_ACHIEVEMENT_IDS.has(entry.id as AchievementId)) continue;
+      const id = entry.id as AchievementId;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      unlocked.push({
+        id,
+        unlockedAtTick: readNonNegInt(entry.unlockedAtTick, 0),
+      });
+    }
+  }
+
+  const rawCounters = isRecord(raw.counters) ? raw.counters : {};
+  const defaultCounters = createInitialAchievementCounters();
+  const consecutiveZeroDowntimeTicks = readNonNegInt(
+    rawCounters.consecutiveZeroDowntimeTicks,
+    defaultCounters.consecutiveZeroDowntimeTicks,
+  );
+  const maxConsecutiveZeroDowntimeTicks = Math.max(
+    consecutiveZeroDowntimeTicks,
+    readNonNegInt(
+      rawCounters.maxConsecutiveZeroDowntimeTicks,
+      defaultCounters.maxConsecutiveZeroDowntimeTicks,
+    ),
+  );
+  const counters = {
+    consecutiveZeroDowntimeTicks,
+    maxConsecutiveZeroDowntimeTicks,
+    upsOutageTicksSurvived: readNonNegInt(
+      rawCounters.upsOutageTicksSurvived,
+      defaultCounters.upsOutageTicksSurvived,
+    ),
+    overclockSafeTicks: readNonNegInt(
+      rawCounters.overclockSafeTicks,
+      defaultCounters.overclockSafeTicks,
+    ),
+    survivedExpensiveEnergyTicks: readNonNegInt(
+      rawCounters.survivedExpensiveEnergyTicks,
+      defaultCounters.survivedExpensiveEnergyTicks,
+    ),
+    totalIncidentsResolved: readNonNegInt(
+      rawCounters.totalIncidentsResolved,
+      defaultCounters.totalIncidentsResolved,
+    ),
+    fintechCompletedCount: readNonNegInt(
+      rawCounters.fintechCompletedCount,
+      defaultCounters.fintechCompletedCount,
+    ),
+    peakServedRps: Math.max(
+      readNonNegNumber(rawCounters.peakServedRps, fallbackPeakRps),
+      0,
+    ),
+    everLockedOut: readBoolean(
+      rawCounters.everLockedOut,
+      defaultCounters.everLockedOut,
+    ),
+  };
+
+  const totalPoints = unlocked.reduce(
+    (sum, item) => sum + (ACHIEVEMENTS_BY_ID[item.id]?.points ?? 0),
+    0,
+  );
+  const rawLast =
+    typeof raw.lastUnlockedId === 'string' &&
+    VALID_ACHIEVEMENT_IDS.has(raw.lastUnlockedId as AchievementId) &&
+    seen.has(raw.lastUnlockedId as AchievementId)
+      ? (raw.lastUnlockedId as AchievementId)
+      : unlocked.length > 0
+        ? unlocked[unlocked.length - 1].id
+        : null;
+
+  return {
+    unlocked,
+    counters,
+    totalPoints,
+    lastUnlockedId: rawLast,
+  };
+}
+
 /**
  * Safely validates and hydrates a serialized GameState (JSON string or parsed object).
  * Applies safe defaults from createInitialState() for any missing, legacy (v0..v7), or corrupted fields
@@ -1819,6 +1930,10 @@ export function deserializeGameState(raw: unknown): GameState {
     completedTechIds,
   });
   const onboarding = deserializeOnboarding(parsed.onboarding, tick);
+  const achievements = deserializeAchievements(
+    parsed.achievements,
+    traffic.servedRps,
+  );
   const logs = deserializeLogs(parsed.logs, defaults.logs, maxLogEntries);
   const recentFeedback = deserializeFeedback(parsed.recentFeedback);
   const lastActionResult = deserializeLastActionResult(parsed.lastActionResult);
@@ -1871,6 +1986,7 @@ export function deserializeGameState(raw: unknown): GameState {
     activeWorldEvent,
     worldEventHistory,
     onboarding,
+    achievements,
     logs,
     recentFeedback,
     lastActionResult,

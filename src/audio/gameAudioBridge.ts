@@ -97,7 +97,8 @@ export function detectStateTransitionAudio(
   const milestoneReached =
     next.currentEra > prev.currentEra ||
     next.contracts.completedCount > prev.contracts.completedCount ||
-    next.research.completedTechIds.length > prev.research.completedTechIds.length;
+    next.research.completedTechIds.length > prev.research.completedTechIds.length ||
+    next.achievements.unlocked.length > prev.achievements.unlocked.length;
   if (milestoneReached) {
     triggers.push({ id: 'milestone_chime' });
   }

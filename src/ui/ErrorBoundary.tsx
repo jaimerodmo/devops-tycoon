@@ -1,5 +1,6 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
+import { clearLocalSave } from '../services/persistence.ts';
 
 interface ErrorBoundaryProps {
   readonly children: ReactNode;
@@ -9,6 +10,7 @@ interface ErrorBoundaryState {
   readonly hasError: boolean;
   readonly error: Error | null;
   readonly componentStack: string | null;
+  readonly confirmResetLocal: boolean;
 }
 
 /**
@@ -23,6 +25,7 @@ export class ErrorBoundary extends Component<
     hasError: false,
     error: null,
     componentStack: null,
+    confirmResetLocal: false,
   };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
@@ -30,6 +33,7 @@ export class ErrorBoundary extends Component<
       hasError: true,
       error,
       componentStack: null,
+      confirmResetLocal: false,
     };
   }
 
@@ -47,11 +51,27 @@ export class ErrorBoundary extends Component<
       hasError: false,
       error: null,
       componentStack: null,
+      confirmResetLocal: false,
     });
   };
 
   private readonly handleReload = (): void => {
     window.location.reload();
+  };
+
+  private readonly handleClearLocalSave = (): void => {
+    if (!this.state.confirmResetLocal) {
+      this.setState({ confirmResetLocal: true });
+      return;
+    }
+    try {
+      clearLocalSave();
+    } catch {
+      // Best-effort clear in restricted storage contexts
+    }
+    if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+      window.location.reload();
+    }
   };
 
   override render(): ReactNode {
@@ -70,23 +90,28 @@ export class ErrorBoundary extends Component<
           position: 'relative',
           zIndex: 100,
           width: '100%',
-          height: '100dvh',
+          minHeight: '100dvh',
+          maxHeight: '100dvh',
           display: 'flex',
-          alignItems: 'center',
+          alignItems: 'flex-start',
           justifyContent: 'center',
           padding:
             'max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left))',
           backgroundColor: '#0f172a',
           color: '#f8fafc',
           overflowY: 'auto',
+          touchAction: 'pan-y',
+          overscrollBehavior: 'contain',
+          boxSizing: 'border-box',
         }}
       >
         <section
           style={{
             width: '100%',
             maxWidth: '520px',
+            margin: 'auto 0',
             backgroundColor: '#1e293b',
-            border: '1px solid #ef4444',
+            border: '2px solid #ef4444',
             borderRadius: '12px',
             padding: '20px',
             display: 'flex',
@@ -200,6 +225,28 @@ export class ErrorBoundary extends Component<
               }}
             >
               Recargar app
+            </button>
+            <button
+              type="button"
+              onClick={this.handleClearLocalSave}
+              style={{
+                flex: '1 1 100%',
+                minHeight: '44px',
+                padding: '10px 16px',
+                borderRadius: '8px',
+                border: '1px solid #ef4444',
+                backgroundColor: this.state.confirmResetLocal
+                  ? '#b91c1c'
+                  : 'rgba(127, 29, 29, 0.5)',
+                color: '#fecaca',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {this.state.confirmResetLocal
+                ? '¿Confirmar borrado de guardado local? (Toca otra vez)'
+                : 'Borrar guardado local y reiniciar'}
             </button>
           </div>
         </section>
