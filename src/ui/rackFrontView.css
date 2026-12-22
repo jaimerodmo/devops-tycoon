@@ -61,7 +61,7 @@
   align-items: center;
   padding: 5px 10px;
   border-radius: 9px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 2px solid #38bdf8;
   color: #f8fafc;
   font-family: var(--mono);
@@ -76,7 +76,7 @@
   align-items: center;
   padding: 5px 8px;
   border-radius: 9px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(19, 24, 34, 0.92);
   border: 2px solid #f59e0b;
   color: #fde68a;
   font-family: var(--mono);
@@ -145,7 +145,7 @@
   overscroll-behavior: contain;
   touch-action: pan-y;
   padding: 8px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
 }
 
 .rfv-chassis {
@@ -182,7 +182,7 @@
   font-size: 8.5px;
   font-weight: 800;
   color: #94a3b8;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(19, 24, 34, 0.92);
   padding: 1px 2px;
   border-radius: 3px;
   line-height: 1.1;
@@ -523,7 +523,7 @@
 .rfv-drive-caddy {
   height: 12px;
   border-radius: 3px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 1.5px solid #475569;
   display: flex;
   align-items: center;
@@ -699,7 +699,7 @@
   gap: 5px;
   padding: 6px 5px;
   border-radius: 6px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 1.5px solid #334155;
 }
 
@@ -891,7 +891,7 @@
   flex: 1 1 56px;
   height: 7px;
   border-radius: 999px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 1.5px solid #0f172a;
   overflow: hidden;
 }
@@ -1132,7 +1132,7 @@
 .rfv-chip-off {
   border-color: #475569;
   color: #94a3b8;
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(19, 24, 34, 0.94);
 }
 
 .rfv-chip-oc-1 {

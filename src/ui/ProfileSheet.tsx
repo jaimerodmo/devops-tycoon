@@ -5,6 +5,7 @@ import {
 } from '../audio/index.ts';
 import { DIFFICULTY_PROFILES } from '../data/index.ts';
 import type { DifficultyId } from '../data/index.ts';
+import { IconSoundOff, IconSoundOn } from './DevOpsIcons.tsx';
 import type { UxPreferences } from './uxPreferences.ts';
 
 export interface AuthUserSummary {
@@ -275,7 +276,15 @@ export function ProfileSheet({
                     onUpdateAudioSettings({ muted: !audioSettings.muted })
                   }
                 >
-                  {audioSettings.muted ? '🔇 Silenciado' : '🔊 Sonido ON'}
+                  {audioSettings.muted ? (
+                    <>
+                      <IconSoundOff size={14} /> Silenciado
+                    </>
+                  ) : (
+                    <>
+                      <IconSoundOn size={14} /> Sonido ON
+                    </>
+                  )}
                 </button>
                 {onTestAudio ? (
                   <button

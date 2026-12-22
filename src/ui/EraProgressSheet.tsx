@@ -8,6 +8,7 @@ import {
   getDevOpsRankForPoints,
 } from '../data/index.ts';
 import type { RoomTier } from '../data/index.ts';
+import { IconResearch } from './DevOpsIcons.tsx';
 import {
   getAchievementProgress,
   getNextEraRequirement,
@@ -342,7 +343,7 @@ export function EraProgressSheet({
                           onOpenTech();
                         }}
                       >
-                        🔬 Abrir Árbol I+D
+                        <IconResearch size={14} /> Abrir Árbol I+D
                       </button>
                     ) : null}
                   </li>

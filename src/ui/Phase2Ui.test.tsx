@@ -76,10 +76,14 @@ describe('Phase 2 UI Panels: Contracts, Telemetry SVG, Era Progress & Onboarding
     expect(htmlFresh).toContain('data-chart="power"');
     expect(htmlFresh).toContain('data-chart="temperature"');
     expect(htmlFresh).toContain('data-chart="sla"');
-    expect(htmlFresh).toContain('💵 Caja');
-    expect(htmlFresh).toContain('⚡ Potencia');
-    expect(htmlFresh).toContain('🌡 Temp');
-    expect(htmlFresh).toContain('📊 SLA');
+    expect(htmlFresh).toContain('data-icon="cash"');
+    expect(htmlFresh).toContain('Caja');
+    expect(htmlFresh).toContain('data-icon="bolt"');
+    expect(htmlFresh).toContain('Potencia');
+    expect(htmlFresh).toContain('data-icon="thermo"');
+    expect(htmlFresh).toContain('Temp');
+    expect(htmlFresh).toContain('data-icon="charts"');
+    expect(htmlFresh).toContain('SLA');
     expect(htmlFresh).not.toContain('NaN');
     expect(htmlFresh).not.toContain('Infinity');
 
@@ -108,7 +112,8 @@ describe('Phase 2 UI Panels: Contracts, Telemetry SVG, Era Progress & Onboarding
     );
     expect(htmlLocked).toContain('id="era-progress-sheet"');
     expect(htmlLocked).toContain('TIER 1');
-    expect(htmlLocked).toContain('🔬 Abrir Árbol I+D');
+    expect(htmlLocked).toContain('data-icon="research"');
+    expect(htmlLocked).toContain('Abrir Árbol I+D');
     expect(htmlLocked).toContain('disabled=""');
 
     const readyState: GameState = {

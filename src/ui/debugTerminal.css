@@ -14,7 +14,7 @@
   display: flex;
   flex-direction: column;
   border-radius: 16px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border: 3px solid #1e293b;
   box-shadow:
     0 14px 36px rgba(2, 6, 23, 0.85),
@@ -237,7 +237,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px 10px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border-top: 2px solid #1e293b;
 }
 
@@ -358,7 +358,7 @@
 .dbg-resolved-footer {
   flex-shrink: 0;
   padding: 10px;
-  background: #0f172a;
+  background: var(--dt-bg, #131822);
   border-top: 2px solid #1e293b;
   display: flex;
 }

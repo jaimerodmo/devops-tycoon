@@ -236,7 +236,15 @@ export function DebugTerminalModal({
           'HOST DOWN — SSH no responde. Usa [ ipmitool sel ] (out-of-band BMC).',
         ]
       : [
-          `Connected to ${hostname} (Era 1 Bare Metal Linux)`,
+          `Connected to ${hostname} (${
+            gameState.currentEra === 1
+              ? 'Era 1 · Bare Metal Linux 5.15'
+              : gameState.currentEra === 2
+                ? 'Era 2 · Hypervisor KVM / Virtualización'
+                : gameState.currentEra === 3
+                  ? 'Era 3 · Kubernetes Worker Node'
+                  : 'Era 4 · GitOps Immutable Host'
+          })`,
           `[ALERTA] ${incident?.symptomText ?? 'Anomalía detectada'} — ejecuta diagnósticos.`,
         ];
     return [

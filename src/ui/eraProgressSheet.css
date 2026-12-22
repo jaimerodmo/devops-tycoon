@@ -9,7 +9,7 @@
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  background: rgba(15, 23, 42, 0.97);
+  background: rgba(26, 34, 48, 0.97);
   border: 2.5px solid #38bdf8;
   border-radius: 14px;
   box-shadow: 0 14px 36px rgba(2, 6, 23, 0.78);
@@ -125,7 +125,7 @@
 .era-tier-caps span {
   padding: 3px 6px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(19, 24, 34, 0.88);
   border: 1px solid #334155;
 }
 
@@ -180,7 +180,7 @@
 .era-checklist li {
   padding: 8px 9px;
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(19, 24, 34, 0.88);
   border: 1.5px solid #334155;
   display: flex;
   flex-direction: column;
@@ -285,7 +285,7 @@
   min-height: 44px;
   border-radius: 9px;
   border: 2px solid #334155;
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(19, 24, 34, 0.88);
   color: #94a3b8;
   font-family: var(--mono);
   font-size: 11.5px;
@@ -362,7 +362,7 @@
   padding: 9px 10px;
   border-radius: 10px;
   border: 1.5px solid #334155;
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(19, 24, 34, 0.88);
   display: flex;
   flex-direction: column;
   gap: 7px;

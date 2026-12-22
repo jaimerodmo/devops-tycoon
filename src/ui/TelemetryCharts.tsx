@@ -1,4 +1,5 @@
 import type { GameState, TelemetrySample } from '../engine/index.ts';
+import { IconBolt, IconCash, IconCharts, IconThermo } from './DevOpsIcons.tsx';
 import './telemetryCharts.css';
 
 interface TelemetryChartsProps {
@@ -162,7 +163,9 @@ export function TelemetryCharts({ gameState }: TelemetryChartsProps) {
         {/* Card 1: Caja ($) */}
         <article className="telemetry-card" data-chart="money">
           <header className="telemetry-card-head">
-            <span className="telemetry-card-label">💵 Caja</span>
+            <span className="telemetry-card-label">
+              <IconCash size={13} /> Caja
+            </span>
             <strong
               className={`telemetry-card-val ${moneyPositive ? 'tone-good' : 'tone-bad'}`}
             >
@@ -211,7 +214,9 @@ export function TelemetryCharts({ gameState }: TelemetryChartsProps) {
         {/* Card 2: Potencia (W) */}
         <article className="telemetry-card" data-chart="power">
           <header className="telemetry-card-head">
-            <span className="telemetry-card-label">⚡ Potencia</span>
+            <span className="telemetry-card-label">
+              <IconBolt size={13} /> Potencia
+            </span>
             <strong
               className={`telemetry-card-val ${wattOverload ? 'tone-bad' : 'tone-warn'}`}
             >
@@ -258,7 +263,9 @@ export function TelemetryCharts({ gameState }: TelemetryChartsProps) {
         {/* Card 3: Temperatura (°C) */}
         <article className="telemetry-card" data-chart="temperature">
           <header className="telemetry-card-head">
-            <span className="telemetry-card-label">🌡 Temp</span>
+            <span className="telemetry-card-label">
+              <IconThermo size={13} /> Temp
+            </span>
             <strong
               className={`telemetry-card-val ${currTemp >= 36 ? 'tone-bad' : currTemp >= 30 ? 'tone-warn' : 'tone-cool'}`}
             >
@@ -315,7 +322,9 @@ export function TelemetryCharts({ gameState }: TelemetryChartsProps) {
         {/* Card 4: SLA (%) */}
         <article className="telemetry-card" data-chart="sla">
           <header className="telemetry-card-head">
-            <span className="telemetry-card-label">📊 SLA</span>
+            <span className="telemetry-card-label">
+              <IconCharts size={13} /> SLA
+            </span>
             <strong
               className={`telemetry-card-val ${currSlaPct >= strictestContractSla ? 'tone-good' : 'tone-bad'}`}
             >
