@@ -16,27 +16,88 @@ export function createInitialOfflineHandoverState(): OfflineHandoverState {
   };
 }
 
+export type OfflineHandoverSkipReason =
+  | 'pending_report'
+  | 'breaker_tripped'
+  | 'paused'
+  | 'game_over'
+  | 'new_save'
+  | 'too_short';
+
+export type OfflineHandoverResult =
+  | {
+      readonly ok: true;
+      readonly state: GameState;
+      readonly report: OfflineHandoverReport;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: OfflineHandoverSkipReason;
+      readonly message: string;
+    };
+
 /**
- * Pure, deterministic Offline Shift Handover ("Parte de Cambio de Turno") calculator.
- * - Ignores short absences (< 120s), paused/game-over states, or brand-new saves (tick < 10).
- * - Clamps absence window to 8 hours (28,800s -> 480 shift ticks).
- * - Strictly guarantees ZERO offline catastrophes, ZERO SLA drops, and >= $0 net earnings.
+ * Pure, deterministic evaluator for Offline Shift Handover ("Parte de Cambio de Turno").
+ * Returns either the updated GameState + report, or a structured skip reason with Spanish UI copy.
  */
-export function computeOfflineHandover(
+export function evaluateOfflineHandover(
   state: GameState,
   elapsedSeconds: number,
-): GameState | null {
+): OfflineHandoverResult {
+  if (state.offlineHandover.pendingReport !== null) {
+    return {
+      ok: false,
+      reason: 'pending_report',
+      message: 'Ya tienes un parte de relevo pendiente de confirmar.',
+    };
+  }
+  if (state.room.isBreakerTripped) {
+    return {
+      ok: false,
+      reason: 'breaker_tripped',
+      message:
+        'CPD en apagón: rearma el disyuntor eléctrico antes de solicitar un relevo.',
+    };
+  }
+  if (state.status === 'paused') {
+    return {
+      ok: false,
+      reason: 'paused',
+      message:
+        'Simulación en pausa: reanuda la partida para calcular el relevo de turno.',
+    };
+  }
+  if (state.status !== 'running') {
+    return {
+      ok: false,
+      reason: 'game_over',
+      message: 'No se puede generar un relevo fuera de una partida activa.',
+    };
+  }
+  if (state.tick < 10) {
+    return {
+      ok: false,
+      reason: 'new_save',
+      message:
+        'Necesitas al menos 10 ticks de operación para generar un parte de relevo.',
+    };
+  }
   if (
     !Number.isFinite(elapsedSeconds) ||
     elapsedSeconds < OFFLINE_HANDOVER_CONFIG.minAwaySeconds
   ) {
-    return null;
-  }
-  if (state.status !== 'running' || state.tick < 10) {
-    return null;
-  }
-  if (state.offlineHandover.pendingReport !== null) {
-    return null;
+    const safeElapsed = Number.isFinite(elapsedSeconds)
+      ? Math.max(0, Math.floor(elapsedSeconds))
+      : 0;
+    const remaining = Math.max(
+      1,
+      OFFLINE_HANDOVER_CONFIG.minAwaySeconds - safeElapsed,
+    );
+    return {
+      ok: false,
+      reason: 'too_short',
+      message: `Tiempo insuficiente desde el último relevo: espera ${remaining}s más (mínimo ${OFFLINE_HANDOVER_CONFIG.minAwaySeconds}s).`,
+    };
   }
 
   const clampedSeconds = Math.min(
@@ -117,20 +178,40 @@ export function computeOfflineHandover(
   };
 
   return {
-    ...state,
-    money: Math.round((state.money + moneyEarned) * 100) / 100,
-    research: nextResearch,
-    economy: {
-      ...state.economy,
-      totalRevenueEarned:
-        Math.round((state.economy.totalRevenueEarned + moneyEarned) * 100) / 100,
-    },
-    offlineHandover: {
-      pendingReport: report,
-      totalClaimedCount: state.offlineHandover.totalClaimedCount + 1,
-      totalOfflineEarned:
-        Math.round((state.offlineHandover.totalOfflineEarned + moneyEarned) * 100) /
-        100,
+    ok: true,
+    report,
+    state: {
+      ...state,
+      money: Math.round((state.money + moneyEarned) * 100) / 100,
+      research: nextResearch,
+      economy: {
+        ...state.economy,
+        totalRevenueEarned:
+          Math.round((state.economy.totalRevenueEarned + moneyEarned) * 100) /
+          100,
+      },
+      offlineHandover: {
+        pendingReport: report,
+        totalClaimedCount: state.offlineHandover.totalClaimedCount + 1,
+        totalOfflineEarned:
+          Math.round(
+            (state.offlineHandover.totalOfflineEarned + moneyEarned) * 100,
+          ) / 100,
+      },
     },
   };
+}
+
+/**
+ * Pure, deterministic Offline Shift Handover ("Parte de Cambio de Turno") calculator.
+ * - Ignores short absences (< 120s), paused/breaker-tripped/game-over states, or brand-new saves (tick < 10).
+ * - Clamps absence window to 8 hours (28,800s -> 480 shift ticks).
+ * - Strictly guarantees ZERO offline catastrophes, ZERO SLA drops, and >= $0 net earnings.
+ */
+export function computeOfflineHandover(
+  state: GameState,
+  elapsedSeconds: number,
+): GameState | null {
+  const result = evaluateOfflineHandover(state, elapsedSeconds);
+  return result.ok ? result.state : null;
 }

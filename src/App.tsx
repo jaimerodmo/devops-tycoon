@@ -14,6 +14,7 @@ import { OFFLINE_HANDOVER_CONFIG, SIMULATION_CONFIG } from './data/index.ts';
 import {
   applyAction,
   createInitialState,
+  evaluateOfflineHandover,
   serializeGameState,
   stepTick,
 } from './engine/index.ts';
@@ -209,6 +210,8 @@ export function App({
   const [passwordRecoveryNotice, setPasswordRecoveryNotice] = useState<
     string | null
   >(null);
+  const [handoverNotice, setHandoverNotice] = useState<string | null>(null);
+  const lastHandoverBaseAtRef = useRef<number>(0);
   const isHydratingAuthRef = useRef(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('local');
   const [lastCloudSaveAt, setLastCloudSaveAt] = useState<string | null>(null);
@@ -414,22 +417,39 @@ export function App({
         resolved.envelope
       ) {
         const parsedAt = Date.parse(resolved.envelope.updatedAt);
-        const elapsedSeconds = Number.isFinite(parsedAt)
+        const hasValidTimestamp = Number.isFinite(parsedAt) && parsedAt > 0;
+        const elapsedSeconds = hasValidTimestamp
           ? Math.max(0, Math.floor((Date.now() - parsedAt) / 1000))
           : 0;
+        lastHandoverBaseAtRef.current = hasValidTimestamp ? parsedAt : Date.now();
         let hydratedState = resolved.envelope.state;
+        let handoverApplied = false;
         if (
-          elapsedSeconds >= OFFLINE_HANDOVER_CONFIG.minAwaySeconds &&
-          hydratedState.tick >= 10 &&
-          hydratedState.status === 'running'
+          hasValidTimestamp &&
+          elapsedSeconds >= OFFLINE_HANDOVER_CONFIG.minAwaySeconds
         ) {
-          hydratedState = applyAction(hydratedState, {
-            type: 'APPLY_OFFLINE_HANDOVER',
+          const handoverCheck = evaluateOfflineHandover(
+            hydratedState,
             elapsedSeconds,
-          });
+          );
+          if (handoverCheck.ok) {
+            hydratedState = applyAction(hydratedState, {
+              type: 'APPLY_OFFLINE_HANDOVER',
+              elapsedSeconds,
+            });
+            handoverApplied = Boolean(hydratedState.lastActionResult?.accepted);
+            if (handoverApplied) {
+              lastHandoverBaseAtRef.current = Date.now();
+            }
+          } else if (handoverCheck.reason !== 'pending_report') {
+            setHandoverNotice(handoverCheck.message);
+          }
         }
         applyHydratedState(hydratedState);
-        if (resolved.source === 'cloud') {
+        if (handoverApplied) {
+          saveToLocal(hydratedState, { userId });
+        }
+        if (resolved.source === 'cloud' && !handoverApplied) {
           setLastCloudSaveAt(resolved.envelope.updatedAt);
           setSyncStatus('synced');
         } else {
@@ -654,12 +674,69 @@ export function App({
     isPasswordRecovery,
   ]);
 
-  const handleDispatch = useCallback((action: GameAction) => {
-    if (!authUserRef.current || isPasswordRecoveryRef.current) return;
+  const handleDispatch = useCallback(
+    (action: GameAction) => {
+      if (!authUserRef.current || isPasswordRecoveryRef.current) return;
+      audioEngine.unlock();
+      lastDispatchedActionRef.current = action;
+      if (
+        action.type === 'APPLY_OFFLINE_HANDOVER' ||
+        action.type === 'DISMISS_OFFLINE_HANDOVER'
+      ) {
+        const nextState = applyAction(latestStateRef.current, action);
+        latestStateRef.current = nextState;
+        if (action.type === 'DISMISS_OFFLINE_HANDOVER') {
+          lastHandoverBaseAtRef.current = Date.now();
+          setHandoverNotice(
+            'Turno asumido: tu CPD sigue operando con normalidad.',
+          );
+        }
+        setGameState(nextState);
+        void persistSnapshot(nextState, { forceCloud: true });
+        return;
+      }
+      setGameState((prev) => applyAction(prev, action));
+    },
+    [persistSnapshot],
+  );
+
+  const handleTriggerShiftHandover = useCallback(() => {
+    if (!authUserRef.current || isPasswordRecoveryRef.current) {
+      const msg = 'Inicia sesión para calcular el relevo de turno.';
+      setHandoverNotice(msg);
+      return { ok: false as const, message: msg };
+    }
+    const nowMs = Date.now();
+    if (lastHandoverBaseAtRef.current <= 0) {
+      lastHandoverBaseAtRef.current = nowMs;
+    }
+    const elapsedSeconds = Math.max(
+      0,
+      Math.floor((nowMs - lastHandoverBaseAtRef.current) / 1000),
+    );
+    const evalRes = evaluateOfflineHandover(
+      latestStateRef.current,
+      elapsedSeconds,
+    );
+    if (!evalRes.ok) {
+      setHandoverNotice(evalRes.message);
+      return { ok: false as const, message: evalRes.message };
+    }
     audioEngine.unlock();
+    const action: GameAction = {
+      type: 'APPLY_OFFLINE_HANDOVER',
+      elapsedSeconds,
+    };
+    const nextState = applyAction(latestStateRef.current, action);
+    latestStateRef.current = nextState;
     lastDispatchedActionRef.current = action;
-    setGameState((prev) => applyAction(prev, action));
-  }, []);
+    lastHandoverBaseAtRef.current = nowMs;
+    setGameState(nextState);
+    void persistSnapshot(nextState, { forceCloud: true });
+    const msg = `Relevo aplicado: +$${Math.round(evalRes.report.moneyEarned).toLocaleString()} en ${evalRes.report.shiftTicks}t.`;
+    setHandoverNotice(msg);
+    return { ok: true as const, message: msg };
+  }, [persistSnapshot]);
 
   const handleSmartMaintain = useCallback((target: SmartTapTarget) => {
     if (!authUserRef.current || isPasswordRecoveryRef.current) return;
@@ -942,8 +1019,12 @@ export function App({
         authUser={authUser}
         syncStatus={syncStatus}
         lastCloudSaveAt={lastCloudSaveAt}
-        externalNotice={passwordRecoveryNotice}
-        onDismissExternalNotice={() => setPasswordRecoveryNotice(null)}
+        externalNotice={passwordRecoveryNotice ?? handoverNotice}
+        onDismissExternalNotice={() => {
+          setPasswordRecoveryNotice(null);
+          setHandoverNotice(null);
+        }}
+        onTriggerShiftHandover={handleTriggerShiftHandover}
         viewLens={viewLens}
         onSetViewLens={setViewLens}
         isAutoPaused={isAutoPaused}

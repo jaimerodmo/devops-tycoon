@@ -5,6 +5,7 @@ import { ALL_ACHIEVEMENTS } from '../data/index.ts';
 import { createInitialState } from '../engine/index.ts';
 import type { GameAction } from '../engine/index.ts';
 import { EraProgressSheet } from './EraProgressSheet.tsx';
+import { ProfileSheet } from './ProfileSheet.tsx';
 import { ShiftHandoverModal } from './ShiftHandoverModal.tsx';
 import { SprintOkrCard } from './SprintOkrCard.tsx';
 
@@ -130,5 +131,48 @@ describe('Phase 4 Gold Master v2.0 UI — ShiftHandoverModal, SprintOkrCard, Pre
       expect(ach.rewardLabel).toBeTruthy();
       expect(screen.getByText(ach.rewardLabel!)).toBeTruthy();
     }
+  });
+
+  it('triggers Relevo de turno from ProfileSheet with clear inline feedback when ineligible and closes when accepted', () => {
+    const onClose = vi.fn();
+    const onTrigger = vi
+      .fn()
+      .mockReturnValueOnce({
+        ok: false,
+        message: 'Tiempo insuficiente desde el último relevo: espera 45s más.',
+      })
+      .mockReturnValueOnce({
+        ok: true,
+        message: 'Relevo aplicado: +$350 en 5t.',
+      });
+
+    render(
+      <ProfileSheet
+        isOpen
+        authUser={{ id: 'u-1', email: 'qa@devops.test', username: 'qa' }}
+        syncStatus="synced"
+        lastCloudSaveAt="2026-12-26T10:00:00.000Z"
+        currentTick={42}
+        onTriggerShiftHandover={onTrigger}
+        onClose={onClose}
+        onSignOut={vi.fn(async () => {})}
+        onManualSave={vi.fn(async () => {})}
+        onReset={vi.fn()}
+      />,
+    );
+
+    const btn = screen.getByTestId('shift-handover-trigger');
+    expect(btn.style.minHeight).toBe('44px');
+
+    fireEvent.click(btn);
+    expect(onTrigger).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('shift-handover-feedback').textContent).toContain(
+      'espera 45s',
+    );
+
+    fireEvent.click(btn);
+    expect(onTrigger).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

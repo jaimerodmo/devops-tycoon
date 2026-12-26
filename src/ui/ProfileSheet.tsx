@@ -21,6 +21,11 @@ export interface AuthActionResult {
   readonly error?: string;
 }
 
+export interface ShiftHandoverTriggerResult {
+  readonly ok: boolean;
+  readonly message: string;
+}
+
 export interface ProfileSheetProps {
   readonly isOpen: boolean;
   readonly authUser: AuthUserSummary | null;
@@ -35,6 +40,7 @@ export interface ProfileSheetProps {
   readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   readonly onTestAudio?: () => void;
   readonly onExportSave?: () => void;
+  readonly onTriggerShiftHandover?: () => ShiftHandoverTriggerResult;
   readonly onClose: () => void;
   readonly onSignOut: () => Promise<void>;
   readonly onManualSave: () => Promise<void>;
@@ -66,12 +72,15 @@ export function ProfileSheet({
   onUpdateAudioSettings,
   onTestAudio,
   onExportSave,
+  onTriggerShiftHandover,
   onClose,
   onSignOut,
   onManualSave,
   onReset,
 }: ProfileSheetProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [handoverFeedback, setHandoverFeedback] =
+    useState<ShiftHandoverTriggerResult | null>(null);
 
   if (!isOpen || !authUser) {
     return null;
@@ -89,6 +98,7 @@ export function ProfileSheet({
 
   const handleClose = () => {
     setConfirmReset(false);
+    setHandoverFeedback(null);
     onClose();
   };
 
@@ -426,6 +436,37 @@ export function ProfileSheet({
           ) : null}
 
           <div className="hud-profile-actions">
+            {onTriggerShiftHandover ? (
+              <>
+                <button
+                  type="button"
+                  className="hud-btn hud-profile-full-btn"
+                  style={{ minHeight: '44px' }}
+                  data-testid="shift-handover-trigger"
+                  onClick={() => {
+                    const result = onTriggerShiftHandover();
+                    setHandoverFeedback(result);
+                    if (result.ok) {
+                      setConfirmReset(false);
+                      onClose();
+                    }
+                  }}
+                >
+                  Relevo de turno (offline)
+                </button>
+                {handoverFeedback ? (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    className="hud-card-sub"
+                    data-testid="shift-handover-feedback"
+                  >
+                    {handoverFeedback.message}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+
             <button
               type="button"
               className="hud-btn hud-btn-active hud-profile-full-btn"

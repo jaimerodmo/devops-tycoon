@@ -64,7 +64,7 @@ import {
   isHardwareOperational,
   syncRacksUsage,
 } from './modifiers.ts';
-import { computeOfflineHandover } from './offline.ts';
+import { evaluateOfflineHandover } from './offline.ts';
 import { pickNextOkr } from './okrs.ts';
 import { markOnboardingStepCompleted } from './onboarding.ts';
 import {
@@ -5020,15 +5020,12 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
     }
 
     case 'APPLY_OFFLINE_HANDOVER': {
-      const updated = computeOfflineHandover(state, action.elapsedSeconds);
-      if (!updated || !updated.offlineHandover.pendingReport) {
-        return rejectAction(
-          state,
-          action,
-          'No hay suficiente tiempo offline para generar un parte de relevo',
-        );
+      const evalRes = evaluateOfflineHandover(state, action.elapsedSeconds);
+      if (!evalRes.ok) {
+        return rejectAction(state, action, evalRes.message);
       }
-      const rep = updated.offlineHandover.pendingReport;
+      const updated = evalRes.state;
+      const rep = evalRes.report;
       const logRes = appendLog(
         updated.logs,
         updated.nextLogId,
