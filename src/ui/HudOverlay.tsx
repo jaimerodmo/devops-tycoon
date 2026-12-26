@@ -108,6 +108,10 @@ export interface HudOverlayProps {
   readonly onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   readonly onPlaySfx?: (id: SoundEffectId) => void;
   readonly onExportSave?: () => void;
+  readonly onTriggerShiftHandover?: () => {
+    readonly ok: boolean;
+    readonly message: string;
+  };
   readonly onSelectHardware: (id: string | null) => void;
   readonly onSelectRack: (rackId: string | null) => void;
   readonly onFocusChange?: (target: CameraFocusTarget | null) => void;
@@ -152,6 +156,7 @@ export function HudOverlay({
   onUpdateAudioSettings,
   onPlaySfx,
   onExportSave,
+  onTriggerShiftHandover,
   onSelectHardware,
   onSelectRack,
   onFocusChange,
@@ -2941,6 +2946,7 @@ export function HudOverlay({
           onPlaySfx ? () => onPlaySfx('milestone_chime') : undefined
         }
         onExportSave={onExportSave}
+        onTriggerShiftHandover={onTriggerShiftHandover}
         onClose={() => setProfileOpen(false)}
         onSignOut={onSignOut}
         onManualSave={onManualSave}

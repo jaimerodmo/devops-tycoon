@@ -87,6 +87,11 @@ export {
 export {
   computeOfflineHandover,
   createInitialOfflineHandoverState,
+  evaluateOfflineHandover,
+} from './offline.ts';
+export type {
+  OfflineHandoverResult,
+  OfflineHandoverSkipReason,
 } from './offline.ts';
 export {
   createInitialOkrsState,

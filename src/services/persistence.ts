@@ -189,7 +189,7 @@ export function loadFromLocal(options?: {
   const updatedAt =
     typeof parsed.updatedAt === 'string' && parsed.updatedAt.length > 0
       ? parsed.updatedAt
-      : new Date(0).toISOString();
+      : '';
   const saveEpoch =
     typeof parsed.saveEpoch === 'number' &&
     Number.isFinite(parsed.saveEpoch) &&
@@ -444,7 +444,7 @@ export async function loadFromCloud(options?: {
     const updatedAt =
       typeof row.updated_at === 'string' && row.updated_at.length > 0
         ? row.updated_at
-        : new Date(0).toISOString();
+        : '';
 
     return {
       ok: true,
