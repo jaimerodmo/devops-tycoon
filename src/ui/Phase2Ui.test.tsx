@@ -488,6 +488,8 @@ describe('Phase 2 Mobile-First CSS, Dead Code Removal, Z-Index Scale & PWA Asset
 
     const hudCss = readUtf8('./hud.css');
     const debugCss = readUtf8('./debugTerminal.css');
+    const shiftCss = readUtf8('./shiftHandoverModal.css');
+    const pmCss = readUtf8('./postmortemModal.css');
     expect(hudCss).not.toContain('.hud-pill-btn::after');
     expect(hudCss).not.toContain('.hud-tariff-chip');
     expect(hudCss).toContain('overscroll-behavior: contain');
@@ -495,6 +497,11 @@ describe('Phase 2 Mobile-First CSS, Dead Code Removal, Z-Index Scale & PWA Asset
     expect(hudCss).toContain('z-index: 35');
     expect(hudCss).toContain('z-index: 50');
     expect(debugCss).toContain('z-index: 50');
+    expect(shiftCss).toContain('pointer-events: auto;');
+    expect(shiftCss).toContain('z-index: 110;');
+    expect(pmCss).toContain('pointer-events: auto;');
+    const hudRootBlock = hudCss.match(/\.hud-root\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(hudRootBlock).not.toContain('z-index:');
 
     // Dead files permanently removed
     expect(
