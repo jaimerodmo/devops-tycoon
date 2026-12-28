@@ -13,6 +13,7 @@ import {
   drawIsoDiamond,
   HALF_TILE_W,
   isoToScreen,
+  RACK_CABINET_HEIGHT,
 } from './isoMath.ts';
 import type { Point2D } from './isoMath.ts';
 import {
@@ -2775,7 +2776,7 @@ export function buildIsoRackCabinet5uSprite(params: {
 
   const halfW = 31;
   const halfH = 15.5;
-  const height = 104;
+  const height = RACK_CABINET_HEIGHT;
 
   const g = new Graphics();
   drawProjectedIsoShadow(g, halfW, halfH, 16);
