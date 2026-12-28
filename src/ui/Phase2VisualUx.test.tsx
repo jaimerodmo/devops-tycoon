@@ -223,7 +223,7 @@ describe('Phase 2 Visual & UX — Mobile-First Design System 2.0 (Gate 2)', () =
     const pixiTsx = await readTextRelative('../canvas/PixiCanvas.tsx');
     expect(pixiTsx).toContain('data-testid="pixi-lens-legend"');
     expect(pixiTsx).toContain('DevOpsIcons');
-    expect(pixiTsx).toContain('#131822');
+    expect(pixiTsx).toContain('#263B52');
     expect(pixiTsx).not.toContain('#111827');
   });
 });
