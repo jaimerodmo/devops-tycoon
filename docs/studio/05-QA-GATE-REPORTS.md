@@ -355,4 +355,12 @@
 - **Estado:** **`APPROVED — PENDIENTE DE REVISIÓN DEL CEO (DEPLOY PREVIEW MÓVIL) ANTES DE FASE 2`**
 - **Firmado:** `07-art-director-pixi` · `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
 
+### 3. Gate 1 — Revisión 2 (5 Correcciones CEO)
+- **Sala ampliada `14×14` (`isoMath.ts` + `ServerRoomScene.ts`):** `GRID_SIZE = 14`, pasillo frío de 2 baldosas (`gy = 4..5`), SAIs/Generadores con margen `>= 1` baldosa en todos los bordes (0 desbordamiento), Oficina DevOps (`gx = 9..13, gy = 10..13`) separada con tabique cutaway, ventanal y puerta, `MIN_ZOOM = 0.32` / `MAX_ZOOM = 2.0`.
+- **Bandejas escalerilla metálicas reales (`overheadTrayLayer`):** sombra proyectada, tirantes verticales, cubierta metálica `#3f4e5e`, travesaños perpendiculares (`rungCount`), rieles biselados `#95A3B0`/`#5F6E7D` con contorno `#18222D` y collarines de bajada tras cada rack.
+- **Pasillo Frío acristalado pixel-art:** alineado estrictamente entre filas (`gx = 3.5..10.5, gy = 3.55..5.45`), perfil de acero, doble puerta corredera transparente, cristal sutil (`alpha 0.09..0.10`) y sin pill flotante permanente.
+- **Etiquetas despejadas y placa de Era sin colisión:** placa corta `ERA X · <escenario>` reubicada arriba-izquierda (`gx = -0.4, gy = 2.2`) lejos de `+ / -`; `updateMachineBadgeVisibility()` muestra badges solo al acercar zoom, seleccionar/enfocar o ante incidente/estado offline; `ZONA ENERGÍA` reducida a 1 etiqueta.
+- **Re-verificación:** `npm run typecheck` **PASS** (0 errores) · `npm run lint` **PASS** (0 warnings / 0 errores en 125 archivos) · `npm test` **PASS** (`37/37` archivos · `255/255` tests, incl. certificación de contención interior `14×14` en `pixelArtFoundation.test.ts` y `196` tiles en `canvasPhase3.test.tsx`) · `npm run build` **PASS** (`905` módulos en `1.17s`) · **0 cambios** en `src/engine/`, `src/data/`, `src/services/` y `api/`.
+
+
 

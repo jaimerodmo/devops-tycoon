@@ -40,9 +40,9 @@ async function readTextRelative(relPath: string): Promise<string> {
 
 describe('Phase 3 — Art Direction, Isometric Math, Tactical Overlays & Mobile GPU Guardrails', () => {
   it('maintains isometric projection round-trip, obstacle-aware BFS pathing, easeInOutCubic, and Tier 1-4 slot expansion', () => {
-    // 2:1 projection round-trip (10x10)
-    for (let gx = 0; gx < 10; gx++) {
-      for (let gy = 0; gy < 10; gy++) {
+    // 2:1 projection round-trip (14x14)
+    for (let gx = 0; gx < 14; gx++) {
+      for (let gy = 0; gy < 14; gy++) {
         const pt = isoToScreen(gx, gy);
         const inv = screenToIso(pt.x, pt.y);
         expect(inv.gx).toBeCloseTo(gx, 4);
@@ -173,12 +173,12 @@ describe('Phase 3 — Art Direction, Isometric Math, Tactical Overlays & Mobile 
     }
 
     const thermalField = computeThermalField(hotState, sources);
-    expect(thermalField.tiles).toHaveLength(100);
+    expect(thermalField.tiles).toHaveLength(196);
     expect(thermalField.hotspots.length).toBeGreaterThanOrEqual(1);
     expect(thermalField.hotspots[0].text).toContain('°C');
 
     const rackTile = thermalField.tiles.find((t) => t.gx === 3 && t.gy === 2)!;
-    const farTile = thermalField.tiles.find((t) => t.gx === 0 && t.gy === 9)!;
+    const farTile = thermalField.tiles.find((t) => t.gx === 0 && t.gy === 13)!;
     expect(rackTile.localTempC).toBeGreaterThan(farTile.localTempC);
 
     expect(mapTempToHeatmapColor(22).color).toBe(0x0284c7);

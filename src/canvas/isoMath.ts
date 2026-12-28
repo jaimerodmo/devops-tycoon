@@ -23,7 +23,7 @@ export interface FloorSlot {
  * Increasing gx moves down-right (+x, +y); increasing gy moves down-left (-x, +y).
  * Depth sorting invariant: zIndex = gx + gy.
  */
-export const GRID_SIZE = 10;
+export const GRID_SIZE = 14;
 export const TILE_W = 64;
 export const TILE_H = 32;
 export const HALF_TILE_W = TILE_W / 2;
@@ -31,13 +31,14 @@ export const HALF_TILE_H = TILE_H / 2;
 export const WALL_HEIGHT = 96;
 
 /**
- * DevOps Office / Breakroom zone occupying the front-right quadrant of the 10x10 diorama.
+ * DevOps Office / Breakroom zone occupying the front-right corner of the 14x14 diorama,
+ * well separated from racks and the Power Bay by its cutaway partition wall & doorway.
  */
 export const OFFICE_BOUNDS = {
-  minGx: 6,
-  maxGx: 9,
-  minGy: 7,
-  maxGy: 9,
+  minGx: 9,
+  maxGx: 13,
+  minGy: 10,
+  maxGy: 13,
 } as const;
 
 export const OFFICE_TILES: readonly GridPoint[] = (() => {
@@ -60,24 +61,24 @@ export function isOfficeTile(gx: number, gy: number): boolean {
 }
 
 /**
- * Perforated cold-aisle grates located strictly between Row 1 (gy=2) and Row 2 (gy=4) racks.
+ * 2-tile wide perforated cold-aisle grates located strictly between Row 1 (gy=3) and Row 2 (gy=6) racks.
  */
 export function isColdAisleGrateTile(gx: number, gy: number): boolean {
-  return gy === 3 && gx >= 3 && gx <= 6;
+  return (gy === 4 || gy === 5) && gx >= 4 && gx <= 10;
 }
 
-export const DESK_TILE: GridPoint = { gx: 7, gy: 8 };
-export const DESK_STAND_TILE: GridPoint = { gx: 6, gy: 7 };
-export const DESK_SEAT_TILE: GridPoint = { gx: 7.25, gy: 8.2 };
-export const DOOR_WALL_GY = 4.5;
+export const DESK_TILE: GridPoint = { gx: 11, gy: 11 };
+export const DESK_STAND_TILE: GridPoint = { gx: 10, gy: 11 };
+export const DESK_SEAT_TILE: GridPoint = { gx: 11.25, gy: 11.2 };
+export const DOOR_WALL_GY = 5.5;
 
 /**
  * Threshold and reception zone coordinates beside the CPD Access Blast Door (Back-Left Wall).
  * Reception crates lay out in a non-overlapping 2x3 isometric grid (and neatly stack vertically if > 6).
  */
-export const DOOR_OUTSIDE_TILE: GridPoint = { gx: -0.62, gy: 4.45 };
-export const DOOR_ENTRY_TILE: GridPoint = { gx: 0.1, gy: 4.45 };
-export const DOOR_PICKUP_TILE: GridPoint = { gx: 1.85, gy: 4.5 };
+export const DOOR_OUTSIDE_TILE: GridPoint = { gx: -0.62, gy: 5.45 };
+export const DOOR_ENTRY_TILE: GridPoint = { gx: 0.15, gy: 5.45 };
+export const DOOR_PICKUP_TILE: GridPoint = { gx: 2.2, gy: 5.5 };
 
 export interface ReceptionSlotPoint {
   readonly gx: number;
@@ -87,12 +88,12 @@ export interface ReceptionSlotPoint {
 }
 
 export const DOOR_RECEPTION_SLOTS: readonly GridPoint[] = [
-  { gx: 0.25, gy: 3.5 },
-  { gx: 1.05, gy: 3.5 },
-  { gx: 0.25, gy: 4.3 },
-  { gx: 1.05, gy: 4.3 },
-  { gx: 0.25, gy: 5.1 },
-  { gx: 1.05, gy: 5.1 },
+  { gx: 0.6, gy: 4.5 },
+  { gx: 1.5, gy: 4.5 },
+  { gx: 0.6, gy: 5.4 },
+  { gx: 1.5, gy: 5.4 },
+  { gx: 0.6, gy: 6.3 },
+  { gx: 1.5, gy: 6.3 },
 ];
 
 export function getReceptionSlotPosition(index: number): ReceptionSlotPoint {
@@ -108,16 +109,16 @@ export function getReceptionSlotPosition(index: number): ReceptionSlotPoint {
 }
 
 /**
- * Deterministic 10x10 CPD slot map (02-PIXEL-ART-TECH-BIBLE.md §4.1):
- * - Back-Left Wall (gx = 0): Fiber Ingress, Perimeter Firewall, Electrical Panel & Access Door
- * - Back-Right Wall (gy = 0): Wall-Mounted A/C / CRAC / Chiller units blowing across cold aisle
- * - Central Rows (gy = 2 & gy = 4): 5U Rack Cabinets framing the perforated cold aisle (gy = 3)
- * - Front-Left Power Bay (gx = 1..3, gy = 7..9): Yellow industrial generators / Floor UPS (0U)
- * - Front-Right Office (gx = 6..9, gy = 7..9): Warm DevOps Office / Breakroom
+ * Deterministic spacious 14x14 CPD slot map:
+ * - Back-Left Wall (gx = 0): Fiber Ingress, Access Door, Electrical Panel & Perimeter Firewalls (gx = 1)
+ * - Back-Right Wall (gy = 0): Wall-Mounted A/C / CRAC / Chiller units blowing into the cold aisle
+ * - Central Compute Zone (gy = 3 & gy = 6, gx = 4, 6, 8, 10): 5U Racks framing the 2-tile perforated cold aisle (gy = 4..5)
+ * - Front-Left Power Bay (gx = 2, 4; gy = 10, 12): Yellow generators / Floor UPS (0U), strictly >= 1 tile inside outer floor edges
+ * - Front-Right Office (gx = 9..13, gy = 10..13): Warm DevOps Office / Breakroom with cutaway partition & doorway
  */
 export const NETWORK_SLOTS: readonly FloorSlot[] = [
-  { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
-  { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
+  { id: 'net_1', gx: 1, gy: 1, zone: 'network', label: 'FW-1' },
+  { id: 'net_2', gx: 1, gy: 2, zone: 'network', label: 'FW-2' },
 ];
 
 export type TacticalViewLens = 'normal' | 'thermal' | 'electrical';
@@ -139,35 +140,35 @@ export function easeInOutCubic(t: number): number {
 }
 
 export const COOLING_SLOTS: readonly FloorSlot[] = [
-  { id: 'ac_1', gx: 3, gy: 0, zone: 'cooling', label: 'A/C-1' },
-  { id: 'ac_2', gx: 5, gy: 0, zone: 'cooling', label: 'A/C-2' },
-  { id: 'ac_3', gx: 7, gy: 0, zone: 'cooling', label: 'A/C-3' },
-  { id: 'ac_4', gx: 8.5, gy: 0, zone: 'cooling', label: 'A/C-4' },
+  { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
+  { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
+  { id: 'ac_3', gx: 8, gy: 0, zone: 'cooling', label: 'A/C-3' },
+  { id: 'ac_4', gx: 10, gy: 0, zone: 'cooling', label: 'A/C-4' },
 ];
 
 export const COMPUTE_SLOTS: readonly FloorSlot[] = [
-  // Row 1 (back central row, gy = 2)
-  { id: 'srv_1', gx: 3, gy: 2, zone: 'compute', label: 'R1-A' },
-  { id: 'srv_2', gx: 4, gy: 2, zone: 'compute', label: 'R1-B' },
-  { id: 'srv_3', gx: 5, gy: 2, zone: 'compute', label: 'R1-C' },
-  { id: 'srv_4', gx: 6, gy: 2, zone: 'compute', label: 'R1-D' },
-  // Row 2 (front central row, gy = 4) — separated by perforated cold aisle gy = 3
-  { id: 'srv_5', gx: 3, gy: 4, zone: 'compute', label: 'R2-A' },
-  { id: 'srv_6', gx: 4, gy: 4, zone: 'compute', label: 'R2-B' },
-  { id: 'srv_7', gx: 5, gy: 4, zone: 'compute', label: 'R2-C' },
-  { id: 'srv_8', gx: 6, gy: 4, zone: 'compute', label: 'R2-D' },
-  // Overflow Row 3 (gy = 6, clear of Office & Power Bay)
-  { id: 'srv_9', gx: 2, gy: 6, zone: 'compute', label: 'R3-A' },
-  { id: 'srv_10', gx: 3, gy: 6, zone: 'compute', label: 'R3-B' },
-  { id: 'srv_11', gx: 4, gy: 6, zone: 'compute', label: 'R3-C' },
-  { id: 'srv_12', gx: 5, gy: 6, zone: 'compute', label: 'R3-D' },
+  // Row 1 (back central row, gy = 3)
+  { id: 'srv_1', gx: 4, gy: 3, zone: 'compute', label: 'R1-A' },
+  { id: 'srv_2', gx: 6, gy: 3, zone: 'compute', label: 'R1-B' },
+  { id: 'srv_3', gx: 8, gy: 3, zone: 'compute', label: 'R1-C' },
+  { id: 'srv_4', gx: 10, gy: 3, zone: 'compute', label: 'R1-D' },
+  // Row 2 (front central row, gy = 6) — separated by 2-tile perforated cold aisle gy = 4..5
+  { id: 'srv_5', gx: 4, gy: 6, zone: 'compute', label: 'R2-A' },
+  { id: 'srv_6', gx: 6, gy: 6, zone: 'compute', label: 'R2-B' },
+  { id: 'srv_7', gx: 8, gy: 6, zone: 'compute', label: 'R2-C' },
+  { id: 'srv_8', gx: 10, gy: 6, zone: 'compute', label: 'R2-D' },
+  // Overflow Row 3 (gy = 8, clear of Office & Power Bay)
+  { id: 'srv_9', gx: 4, gy: 8, zone: 'compute', label: 'R3-A' },
+  { id: 'srv_10', gx: 6, gy: 8, zone: 'compute', label: 'R3-B' },
+  { id: 'srv_11', gx: 8, gy: 8, zone: 'compute', label: 'R3-C' },
+  { id: 'srv_12', gx: 10, gy: 8, zone: 'compute', label: 'R3-D' },
 ];
 
 export const POWER_SLOTS: readonly FloorSlot[] = [
-  { id: 'ups_1', gx: 1, gy: 7, zone: 'power', label: 'SAI-1' },
-  { id: 'ups_2', gx: 3, gy: 7, zone: 'power', label: 'SAI-2' },
-  { id: 'ups_3', gx: 1, gy: 9, zone: 'power', label: 'SAI-3' },
-  { id: 'ups_4', gx: 3, gy: 9, zone: 'power', label: 'SAI-4' },
+  { id: 'ups_1', gx: 2, gy: 10, zone: 'power', label: 'SAI-1' },
+  { id: 'ups_2', gx: 4, gy: 10, zone: 'power', label: 'SAI-2' },
+  { id: 'ups_3', gx: 2, gy: 12, zone: 'power', label: 'SAI-3' },
+  { id: 'ups_4', gx: 4, gy: 12, zone: 'power', label: 'SAI-4' },
 ];
 
 /**
