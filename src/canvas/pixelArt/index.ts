@@ -20,6 +20,8 @@ export {
   type PixelAtlasOptions,
 } from './pixelAtlas.ts';
 export {
+  TRAY_WIRE_COLORS,
+  TRAY_WIRE_ROWS,
   bakeRoomAtlas,
   buildColdAisleGrateBuffer,
   buildElectricalPanelBuffer,
@@ -28,6 +30,9 @@ export {
   buildFireExtinguisherBuffer,
   buildFloorTileBuffer,
   buildOfficeTileBuffer,
+  buildOverheadDropChuteBuffer,
+  buildOverheadTrayJunctionBuffer,
+  buildOverheadTraySegmentBuffer,
   buildPacketBuffer,
   buildWallClockBuffer,
 } from './roomBakery.ts';

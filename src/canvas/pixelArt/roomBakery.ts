@@ -405,18 +405,195 @@ export function buildElectricalPanelBuffer(
 }
 
 /**
- * Tiny crisp 4x4 pixel data packet (2x2 bright core + 1px `#18222D` outline) traveling
- * along overhead cable trays.
+ * Restrained industrial wire palette nestled inside steel ladder trays (never neon rainbow blocks).
+ * Each cable renders as a single 1px logical thread separated by dark tray bed and steel rungs.
+ */
+export const TRAY_WIRE_COLORS: readonly number[] = [
+  0x3894cc, // Restrained steel-blue fiber
+  0xd16136, // Restrained terracotta-orange trunk
+  0xcda02d, // Restrained ochre-yellow power/mgmt
+  0x2fa062, // Restrained emerald telemetry
+] as const;
+
+const TRAY_WIRE_COLORS_DIM: readonly number[] = [
+  0x285674,
+  0x7c402a,
+  0x7a6226,
+  0x245e3e,
+] as const;
+
+/**
+ * Exact vertical row offsets (from top of 32x30 tray buffer) for the 4 individual 1px wires.
+ * Used both by the pixel bakery and by 2x2px micro-pulse packet routing so pulses ride on exact wires.
+ */
+export const TRAY_WIRE_ROWS: readonly number[] = [4, 6, 8, 10] as const;
+
+/**
+ * Builds a seamless 1-tile (32x16 iso step -> 32x30 buffer) pixel-art metallic ladder cable tray.
+ * Steel rails and exact 2:1 isometric transverse rungs are the visual star; 1..4 restrained 1px
+ * wires sit recessed inside the dark tray bed with 1px dark/rung separation between every wire.
+ */
+export function buildOverheadTraySegmentBuffer(
+  axis: 'gx' | 'gy',
+  cableCount: number,
+  dimmed = false,
+): PixelBuffer {
+  const buf = new PixelBuffer(32, 30);
+  const clampedCables = Math.max(1, Math.min(4, Math.round(cableCount)));
+  const ink = DEFAULT_PIXEL_INK_RGBA;
+  const railTopHi = hexToRgba(dimmed ? 0x7e8d9c : 0xb8c6d4);
+  const railMid = hexToRgba(dimmed ? 0x647484 : PALETTE.trayMetalLight);
+  const railDark = hexToRgba(dimmed ? 0x455464 : PALETTE.trayMetalDark);
+  const railRivet = hexToRgba(0x364452);
+  const bedDark = hexToRgba(0x1e2a38);
+  const rungHi = hexToRgba(dimmed ? 0x677787 : 0x90a1b1);
+  const rungShade = hexToRgba(dimmed ? 0x455464 : 0x566677);
+  const wirePalette = dimmed ? TRAY_WIRE_COLORS_DIM : TRAY_WIRE_COLORS;
+
+  for (let px = 0; px < 32; px++) {
+    const step = axis === 'gx' ? Math.floor(px / 2) : Math.floor((31 - px) / 2);
+    const baseY = step;
+
+    for (let row = 0; row <= 14; row++) {
+      const py = baseY + row;
+      if (row === 0 || row === 14) {
+        buf.setPixel(px, py, ink);
+      } else if (row === 1) {
+        buf.setPixel(px, py, railTopHi);
+      } else if (row === 2) {
+        buf.setPixel(px, py, railDark);
+      } else if (row === 12) {
+        buf.setPixel(px, py, railMid);
+      } else if (row === 13) {
+        // Front vertical steel rail lip with crisp mounting rivets every 16px
+        const isRivet = (px & 15) === 7;
+        buf.setPixel(px, py, isRivet ? railRivet : railDark);
+      } else {
+        // Recessed ladder tray interior (rows 3..11):
+        // Exact 2:1 isometric transverse metallic rungs (64 mod 16 === 0 -> 100% seamless tiling)
+        const phase =
+          axis === 'gx'
+            ? (px + 2 * py) & 15
+            : (((px - 2 * py) % 16) + 16) % 16;
+        let pixel = bedDark;
+        if (phase === 0 || phase === 1) {
+          pixel = rungHi;
+        } else if (phase === 2 || phase === 3) {
+          pixel = rungShade;
+        }
+
+        // 1px restrained wires nestled cleanly on even rows (4, 6, 8, 10), strictly separated
+        // by dark tray bed & steel rungs on odd rows (3, 5, 7, 9, 11)
+        const wireIdx = TRAY_WIRE_ROWS.indexOf(row);
+        if (wireIdx >= 0 && wireIdx < clampedCables) {
+          pixel = hexToRgba(wirePalette[wireIdx]);
+        }
+        buf.setPixel(px, py, pixel);
+      }
+    }
+  }
+
+  return buf;
+}
+
+/**
+ * Builds a crisp pixel-art beveled steel junction gusset plate / end-cap for overhead tray corners
+ * so no ladder tray ever looks abruptly cut off in mid-air.
+ */
+export function buildOverheadTrayJunctionBuffer(
+  kind: 'elbow' | 'endcap_gx' | 'endcap_gy',
+): PixelBuffer {
+  const ink = DEFAULT_PIXEL_INK_RGBA;
+  const hi = hexToRgba(0xb8c6d4);
+  const mid = hexToRgba(PALETTE.trayMetalLight);
+  const dark = hexToRgba(PALETTE.trayMetalDark);
+  const rivet = hexToRgba(0x2d3b49);
+
+  if (kind === 'elbow') {
+    const buf = new PixelBuffer(24, 18);
+    buf.fillIsoDiamond(12, 8, 10, 5, mid);
+    // Top-left specular catchlight & lower side flange
+    for (let dx = -9; dx <= 8; dx++) {
+      const yEdge = 8 + Math.round((5 * (10 - Math.abs(dx))) / 10);
+      buf.setPixel(12 + dx, yEdge, dark);
+      buf.setPixel(12 + dx, yEdge + 1, dark);
+    }
+    buf.drawIsoLine2to1(12, 3, 5, -1, 1, hi);
+    // Four corner mounting bolts
+    buf.setPixel(12, 5, rivet);
+    buf.setPixel(12, 10, rivet);
+    buf.setPixel(6, 8, rivet);
+    buf.setPixel(17, 8, rivet);
+    buf.applyOuterOutline(ink);
+    return buf;
+  }
+
+  // Steel end-cap flange sealing the termination of a ladder tray run
+  const buf = new PixelBuffer(14, 16);
+  const dirX: 1 | -1 = kind === 'endcap_gx' ? 1 : -1;
+  const startX = kind === 'endcap_gx' ? 2 : 11;
+  for (let row = 1; row <= 13; row++) {
+    buf.setPixel(startX, row, row <= 2 ? hi : row >= 11 ? dark : mid);
+    buf.setPixel(startX + dirX, row, row <= 2 ? mid : dark);
+  }
+  buf.setPixel(startX, 5, rivet);
+  buf.setPixel(startX, 10, rivet);
+  buf.applyOuterOutline(ink);
+  return buf;
+}
+
+/**
+ * Builds a vertical pixel-art metallic cable drop-chute (10x18) descending from the underside
+ * of an overhead ladder tray down onto the rear-center roof grommet of a rack cabinet (`roofY`).
+ */
+export function buildOverheadDropChuteBuffer(
+  cableHex: number,
+  dimmed = false,
+): PixelBuffer {
+  const buf = new PixelBuffer(10, 18);
+  const ink = DEFAULT_PIXEL_INK_RGBA;
+  const hi = hexToRgba(dimmed ? 0x7e8d9c : 0xb8c6d4);
+  const mid = hexToRgba(dimmed ? 0x647484 : PALETTE.trayMetalLight);
+  const dark = hexToRgba(dimmed ? 0x455464 : PALETTE.trayMetalDark);
+  const bed = hexToRgba(0x1e2a38);
+  const blueWire = hexToRgba(dimmed ? TRAY_WIRE_COLORS_DIM[0] : TRAY_WIRE_COLORS[0]);
+  const accentWire = hexToRgba(dimmed ? hueShiftShade(cableHex, -0.45) : cableHex);
+
+  // Top steel mounting collar clamping to overhead ladder rail
+  buf.fillRect(1, 1, 8, 2, mid);
+  buf.drawHLine(1, 8, 1, hi);
+  buf.drawHLine(1, 8, 2, dark);
+
+  // Vertical recessed steel conduit channel (y = 3..14)
+  for (let y = 3; y <= 14; y++) {
+    buf.setPixel(2, y, mid);
+    buf.setPixel(3, y, blueWire);
+    buf.setPixel(4, y, y % 4 === 0 ? dark : bed);
+    buf.setPixel(5, y, accentWire);
+    buf.setPixel(6, y, y % 4 === 0 ? dark : bed);
+    buf.setPixel(7, y, dark);
+  }
+
+  // Bottom roof entry grommet resting flush on rack roofY (y = 15..16)
+  buf.fillRect(1, 15, 8, 2, dark);
+  buf.drawHLine(2, 7, 15, mid);
+
+  buf.applyOuterOutline(ink);
+  return buf;
+}
+
+/**
+ * Clean 2x2px luminous data micro-pulse integrated onto 1px tray wires (stored inside a 4x4
+ * atlas cell with transparent exterior — strictly zero thick dark border or oval capsule).
  */
 export function buildPacketBuffer(colorHex: number): PixelBuffer {
   const buf = new PixelBuffer(4, 4);
-  const hi = hexToRgba(hueShiftShade(colorHex, 0.42));
+  const hi = hexToRgba(hueShiftShade(colorHex, 0.52));
   const core = hexToRgba(colorHex);
   buf.setPixel(1, 1, hi);
   buf.setPixel(2, 1, core);
   buf.setPixel(1, 2, core);
   buf.setPixel(2, 2, core);
-  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
   return buf;
 }
 
@@ -471,7 +648,29 @@ export function bakeRoomAtlas(atlas: PixelAtlas): void {
   atlas.pack('fixture:elec_panel:overload', buildElectricalPanelBuffer('overload'));
   atlas.pack('fixture:elec_panel:tripped', buildElectricalPanelBuffer('tripped'));
 
-  // Overhead tray pixel packets
+  // Pixel-art metallic ladder cable tray segments (exact 2:1 isometric tiling), junctions & roof drops
+  for (const cableCount of [1, 2, 3, 4] as const) {
+    atlas.pack(
+      `tray:gx:c${cableCount}`,
+      buildOverheadTraySegmentBuffer('gx', cableCount, false),
+    );
+    atlas.pack(
+      `tray:gy:c${cableCount}`,
+      buildOverheadTraySegmentBuffer('gy', cableCount, false),
+    );
+  }
+  atlas.pack('tray:gx:dim', buildOverheadTraySegmentBuffer('gx', 3, true));
+  atlas.pack('tray:gy:dim', buildOverheadTraySegmentBuffer('gy', 3, true));
+  atlas.pack('tray:junction:elbow', buildOverheadTrayJunctionBuffer('elbow'));
+  atlas.pack('tray:junction:endcap_gx', buildOverheadTrayJunctionBuffer('endcap_gx'));
+  atlas.pack('tray:junction:endcap_gy', buildOverheadTrayJunctionBuffer('endcap_gy'));
+  for (let i = 0; i < TRAY_WIRE_COLORS.length; i++) {
+    atlas.pack(`tray:drop:${i}`, buildOverheadDropChuteBuffer(TRAY_WIRE_COLORS[i], false));
+  }
+  atlas.pack('tray:drop:dim', buildOverheadDropChuteBuffer(TRAY_WIRE_COLORS[0], true));
+
+  // Overhead tray 2x2px luminous micro-pulse packets
+  atlas.pack('packet:white', buildPacketBuffer(0xf4f8fc));
   atlas.pack('packet:cyan', buildPacketBuffer(PALETTE.cableCyan));
   atlas.pack('packet:orange', buildPacketBuffer(PALETTE.cableOrange));
   atlas.pack('packet:yellow', buildPacketBuffer(PALETTE.cableYellow));

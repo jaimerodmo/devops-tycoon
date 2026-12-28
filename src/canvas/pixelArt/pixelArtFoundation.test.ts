@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COLD_AISLE_BOUNDS,
   COMPUTE_SLOTS,
+  computeRackRoofDropPoint,
   COOLING_SLOTS,
   DESK_STAND_TILE,
   DESK_TILE,
@@ -10,7 +12,9 @@ import {
   NETWORK_SLOTS,
   OFFICE_BOUNDS,
   OFFICE_TILES,
+  OVERHEAD_TRAY_CONFIG,
   POWER_SLOTS,
+  RACK_CABINET_HEIGHT,
   TILE_H,
   TILE_W,
   WALL_HEIGHT,
@@ -23,16 +27,21 @@ import {
 } from '../isoMath.ts';
 import { ERA_THEMES, PALETTE } from '../palette.ts';
 import {
+  DEFAULT_PIXEL_INK_HEX,
   DEFAULT_PIXEL_INK_RGBA,
   MAX_ATLAS_VRAM_BYTES,
   PixelAtlas,
   PixelBuffer,
+  TRAY_WIRE_COLORS,
   bakeRoomAtlas,
   buildColdAisleGrateBuffer,
   buildElectricalPanelBuffer,
   buildExitSignBuffer,
   buildFloorTileBuffer,
   buildOfficeTileBuffer,
+  buildOverheadDropChuteBuffer,
+  buildOverheadTrayJunctionBuffer,
+  buildOverheadTraySegmentBuffer,
   buildPacketBuffer,
   hexToRgba,
   hueShiftShade,
@@ -94,12 +103,14 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     prism.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
     expect(prism.countOpaquePixels()).toBeGreaterThan(150);
 
-    // Endian-safe RGBA byte export
+    // Endian-safe RGBA byte export & clean 2x2px wire micro-pulse packet (zero thick black border)
     const bytes = prism.toRgbaBytes();
     expect(bytes).toHaveLength(32 * 32 * 4);
     const pkt = buildPacketBuffer(PALETTE.cableCyan);
     const pktBytes = pkt.toRgbaBytes();
     expect(pktBytes[(1 * 4 + 1) * 4 + 3]).toBe(255);
+    expect(pkt.countOpaquePixels()).toBe(4);
+    expect(rgbaAlpha(pkt.getPixel(0, 0))).toBe(0);
 
     // Verify perforated cold-aisle grate contains real dark hole pixels distinct from frame
     const grate = buildColdAisleGrateBuffer(
@@ -124,6 +135,36 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     expect(buildElectricalPanelBuffer('normal').countOpaquePixels()).toBeGreaterThan(800);
   });
 
+  it('bakes metallic pixel-art ladder cable trays (2:1 rungs + dark bed + thin 1px restrained wires, never solid rainbow)', () => {
+    for (const axis of ['gx', 'gy'] as const) {
+      const tray = buildOverheadTraySegmentBuffer(axis, 4, false);
+      expect(tray.width).toBe(32);
+      expect(tray.height).toBe(30);
+
+      let inkPx = 0;
+      let metalAndBedPx = 0;
+      let wirePx = 0;
+      const wireSet = new Set<number>(TRAY_WIRE_COLORS);
+      for (let i = 0; i < tray.data.length; i++) {
+        const px = tray.data[i];
+        if (rgbaAlpha(px) === 0) continue;
+        const hex = rgbaToHex(px);
+        if (hex === DEFAULT_PIXEL_INK_HEX) inkPx++;
+        else if (wireSet.has(hex)) wirePx++;
+        else metalAndBedPx++;
+      }
+
+      // Steel frame + rungs + dark tray interior must clearly dominate over thin 1px wires
+      expect(inkPx).toBeGreaterThanOrEqual(60);
+      expect(wirePx).toBe(32 * 4);
+      expect(metalAndBedPx).toBeGreaterThan(wirePx * 2);
+    }
+
+    expect(buildOverheadTrayJunctionBuffer('elbow').countOpaquePixels()).toBeGreaterThan(100);
+    expect(buildOverheadTrayJunctionBuffer('endcap_gx').countOpaquePixels()).toBeGreaterThan(40);
+    expect(buildOverheadDropChuteBuffer(TRAY_WIRE_COLORS[0]).countOpaquePixels()).toBeGreaterThan(100);
+  });
+
   it('packs the full Phase 1 room atlas headlessly with zero overlap and VRAM <= 4 MB', () => {
     const atlas = new PixelAtlas();
     expect(atlas.isHeadless()).toBe(true);
@@ -131,13 +172,18 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     bakeRoomAtlas(atlas);
 
     const ids = atlas.getSpriteIds();
-    expect(ids.length).toBeGreaterThanOrEqual(30);
+    expect(ids.length).toBeGreaterThanOrEqual(45);
     expect(atlas.getVramBytes()).toBeLessThanOrEqual(MAX_ATLAS_VRAM_BYTES);
     expect(atlas.has('floor:e2:a')).toBe(true);
     expect(atlas.has('floor:e2:grate')).toBe(true);
     expect(atlas.has('floor:office:a')).toBe(true);
     expect(atlas.has('fixture:exit_sign:on')).toBe(true);
     expect(atlas.has('fixture:elec_panel:normal')).toBe(true);
+    expect(atlas.has('tray:gx:c4')).toBe(true);
+    expect(atlas.has('tray:gy:c4')).toBe(true);
+    expect(atlas.has('tray:junction:elbow')).toBe(true);
+    expect(atlas.has('tray:drop:0')).toBe(true);
+    expect(atlas.has('packet:white')).toBe(true);
     expect(atlas.has('packet:cyan')).toBe(true);
 
     // Verify zero overlapping packed rectangles inside each page
@@ -223,9 +269,13 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     expect(isOfficeTile(DESK_TILE.gx, DESK_TILE.gy)).toBe(true);
     expect(isOfficeTile(DESK_STAND_TILE.gx, DESK_STAND_TILE.gy)).toBe(true);
 
-    // Cold aisle containment gy=[3.55..5.45] never cuts through Row 1 (gy=3) or Row 2 (gy=6)
+    // Cold aisle containment gy=[3.52..5.48] never cuts through Row 1 (gy=3) or Row 2 (gy=6)
     for (const c of COMPUTE_SLOTS) {
-      const cutsAisle = c.gy > 3.55 && c.gy < 5.45 && c.gx > 3.5 && c.gx < 10.5;
+      const cutsAisle =
+        c.gy > COLD_AISLE_BOUNDS.gyMin &&
+        c.gy < COLD_AISLE_BOUNDS.gyMax &&
+        c.gx > COLD_AISLE_BOUNDS.gxMin &&
+        c.gx < COLD_AISLE_BOUNDS.gxMax;
       expect(cutsAisle, `${c.id} intersects cold aisle containment`).toBe(false);
     }
 
@@ -236,7 +286,55 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     expect(pathToOffice[pathToOffice.length - 1]).toEqual(DESK_STAND_TILE);
   });
 
-  it('certifies PixiCanvas nearest-neighbor config, CSS crisp-edges, and ServerRoomScene v3.0 Gate 1 Revision fixes', async () => {
+  it('enforces Cold Aisle rear zIndex strictly below front-row racks and tray drops landing strictly on rack roofY (never front doors)', () => {
+    const row1Racks = COMPUTE_SLOTS.filter((s) => s.gy === 3);
+    const frontRowRacks = COMPUTE_SLOTS.filter((s) => s.gy === 6);
+    expect(row1Racks).toHaveLength(4);
+    expect(frontRowRacks).toHaveLength(4);
+
+    // 1. Cold Aisle Containment rear/interior structure MUST render behind every Row 2 front rack (R5..R8)
+    for (const frontRack of frontRowRacks) {
+      const rackZIndex = frontRack.gx + frontRack.gy;
+      expect(
+        COLD_AISLE_BOUNDS.backZIndex,
+        `containmentBackLayer zIndex must stay strictly below ${frontRack.id} (${rackZIndex})`,
+      ).toBeLessThan(rackZIndex);
+    }
+    // Flat skylight roof rests flush on rack roofY plane with subtle glazing (alpha <= 0.14)
+    expect(COLD_AISLE_BOUNDS.roofElevation).toBe(RACK_CABINET_HEIGHT);
+    expect(COLD_AISLE_BOUNDS.glassAlpha).toBeLessThanOrEqual(0.14);
+
+    // 2. Perimeter wall trays run in the upper third of walls; overhead rack trays run strictly above roofY
+    expect(OVERHEAD_TRAY_CONFIG.wallElevation).toBeGreaterThanOrEqual(WALL_HEIGHT * (2 / 3));
+    expect(OVERHEAD_TRAY_CONFIG.wallElevation + 14).toBeLessThan(WALL_HEIGHT);
+    expect(OVERHEAD_TRAY_CONFIG.rackTrayElevation).toBeGreaterThan(RACK_CABINET_HEIGHT);
+    expect(OVERHEAD_TRAY_CONFIG.dropTargetElevation).toBe(RACK_CABINET_HEIGHT);
+    // Cross-row spine runs strictly outside the cold aisle glass enclosure
+    expect(OVERHEAD_TRAY_CONFIG.spineGx).toBeLessThan(COLD_AISLE_BOUNDS.gxMin);
+
+    // 3. Every rack cable drop-chute lands strictly on the rear-center of the rack's top roof diamond (roofY),
+    //    never descending below roofY onto the front door face (+gy)
+    const rackHalfW = 31;
+    const rackHalfH = 15.5;
+    for (const slot of [...row1Racks, ...frontRowRacks]) {
+      const drop = computeRackRoofDropPoint(slot.gx, slot.gy);
+      const roofCenter = isoToScreen(slot.gx, slot.gy, RACK_CABINET_HEIGHT);
+      const frontDoorTop = isoToScreen(slot.gx, slot.gy + 0.48, RACK_CABINET_HEIGHT);
+
+      expect(drop.landingElevation).toBe(RACK_CABINET_HEIGHT);
+      expect(drop.topElevation).toBeGreaterThan(RACK_CABINET_HEIGHT);
+      // Rear-center landing (gy < slot.gy) strictly inside rack top roof diamond
+      expect(drop.gy).toBeLessThan(slot.gy);
+      const dx = Math.abs(drop.roofLanding.x - roofCenter.x);
+      const dy = Math.abs(drop.roofLanding.y - roofCenter.y);
+      expect(dx / rackHalfW + dy / rackHalfH).toBeLessThan(1);
+      // Landing point sits strictly above the front door edge in screen space
+      expect(drop.roofLanding.y).toBeLessThan(frontDoorTop.y);
+      expect(drop.trayTop.y).toBeLessThan(drop.roofLanding.y);
+    }
+  });
+
+  it('certifies PixiCanvas nearest-neighbor config, CSS crisp-edges, and ServerRoomScene v3.0 Gate 1 Revision 2 fixes', async () => {
     const pixiCanvas = await readTextRelative('../PixiCanvas.tsx');
     expect(pixiCanvas).toContain("TextureSource.defaultOptions.scaleMode = 'nearest'");
     expect(pixiCanvas).toContain("background: '#263B52'");
@@ -252,12 +350,19 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     const sceneSrc = await readTextRelative('../ServerRoomScene.ts');
     expect(sceneSrc).toContain('bakeRoomAtlas(this.pixelAtlas)');
     expect(sceneSrc).toContain('this.overheadTrayLayer');
+    expect(sceneSrc).toContain('this.wallTrayLayer');
+    expect(sceneSrc).toContain('this.containmentBackLayer');
+    expect(sceneSrc).toContain('this.containmentBackLayer.zIndex = COLD_AISLE_BOUNDS.backZIndex');
+    expect(sceneSrc).toContain('computeRackRoofDropPoint(');
+    expect(sceneSrc).toContain('tray:gx:');
+    expect(sceneSrc).toContain('tray:drop:');
     expect(sceneSrc).toContain('this.floorConduitLayer');
     expect(sceneSrc).toContain('this.roomTileLayer');
     expect(sceneSrc).toContain('0.25 : 1.0');
     expect(sceneSrc).toContain('this.pixelAtlas.destroy()');
     expect(sceneSrc).toContain('updateMachineBadgeVisibility');
-    expect(sceneSrc).toContain('rungCount');
+    // No legacy floating oval packet capsules or noisy aisle banner
+    expect(sceneSrc).not.toContain('roundRect(-4.5, -2.5, 9, 5, 2.5)');
     expect(sceneSrc).not.toContain('❄ PASILLO FRÍO');
   });
 });

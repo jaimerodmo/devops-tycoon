@@ -67,6 +67,69 @@ export function isColdAisleGrateTile(gx: number, gy: number): boolean {
   return (gy === 4 || gy === 5) && gx >= 4 && gx <= 10;
 }
 
+/**
+ * Canonical 5U Rack Cabinet vertical height in isometric world pixels (matches hardwareSprites.ts).
+ */
+export const RACK_CABINET_HEIGHT = 104;
+
+/**
+ * Exact Cold Aisle Containment geometry strictly covering the 2-tile perforated aisle
+ * between Row 1 (gy = 3) and Row 2 (gy = 6) racks, never intruding on front rack doors.
+ * - `backZIndex` (8.95) is strictly below Row 2 front racks (R5=10, R6=12, R7=14, R8=16)
+ *   so front racks naturally occlude the rear-left glass end door and interior rear frame.
+ * - `roofElevation` rests flush on the rack `roofY` plane (`RACK_CABINET_HEIGHT = 104`).
+ */
+export const COLD_AISLE_BOUNDS = {
+  gxMin: 3.52,
+  gxMax: 10.48,
+  gyMin: 3.52,
+  gyMax: 5.48,
+  roofElevation: RACK_CABINET_HEIGHT,
+  backZIndex: 8.95,
+  glassAlpha: 0.11,
+} as const;
+
+/**
+ * Overhead metallic ladder cable tray elevations and rack roof drop geometry:
+ * - Perimeter wall trays run along the upper third of both back walls (`wallElevation = 82`).
+ * - Overhead rack trays cross strictly above `RACK_CABINET_HEIGHT` (`rackTrayElevation = 116`).
+ * - Vertical cable drop-chutes descend onto the rear-center of each rack's top diamond
+ *   (`rowGyOffset = -0.25`) and terminate strictly at `dropTargetElevation = RACK_CABINET_HEIGHT` (`roofY`).
+ */
+export const OVERHEAD_TRAY_CONFIG = {
+  wallElevation: 74,
+  rackTrayElevation: 116,
+  dropTargetElevation: RACK_CABINET_HEIGHT,
+  rowGyOffset: -0.25,
+  spineGx: 3.0,
+} as const;
+
+export interface RackDropAnchor {
+  readonly gx: number;
+  readonly gy: number;
+  readonly trayTop: Point2D;
+  readonly roofLanding: Point2D;
+  readonly topElevation: number;
+  readonly landingElevation: number;
+}
+
+/**
+ * Computes the exact overhead tray attachment point and rack-roof landing point for a rack slot.
+ * Guarantees the drop-chute lands on the rear-center of the rack top diamond (`roofY`) and
+ * never crosses or invades the front rack door face (`+gy`).
+ */
+export function computeRackRoofDropPoint(gx: number, gy: number): RackDropAnchor {
+  const dropGy = gy + OVERHEAD_TRAY_CONFIG.rowGyOffset;
+  return {
+    gx,
+    gy: dropGy,
+    trayTop: isoToScreen(gx, dropGy, OVERHEAD_TRAY_CONFIG.rackTrayElevation),
+    roofLanding: isoToScreen(gx, dropGy, OVERHEAD_TRAY_CONFIG.dropTargetElevation),
+    topElevation: OVERHEAD_TRAY_CONFIG.rackTrayElevation,
+    landingElevation: OVERHEAD_TRAY_CONFIG.dropTargetElevation,
+  };
+}
+
 export const DESK_TILE: GridPoint = { gx: 11, gy: 11 };
 export const DESK_STAND_TILE: GridPoint = { gx: 10, gy: 11 };
 export const DESK_SEAT_TILE: GridPoint = { gx: 11.25, gy: 11.2 };

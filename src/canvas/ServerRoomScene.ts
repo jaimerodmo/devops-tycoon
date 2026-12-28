@@ -44,7 +44,9 @@ import type {
   SpriteTextStyles,
 } from './hardwareSprites.ts';
 import {
+  COLD_AISLE_BOUNDS,
   COMPUTE_SLOTS,
+  computeRackRoofDropPoint,
   COOLING_SLOTS,
   DESK_STAND_TILE,
   DESK_TILE,
@@ -65,6 +67,7 @@ import {
   isoToScreen,
   NETWORK_SLOTS,
   OFFICE_BOUNDS,
+  OVERHEAD_TRAY_CONFIG,
   POWER_SLOTS,
   tileKey,
   WALL_HEIGHT,
@@ -79,15 +82,27 @@ import {
 } from './palette.ts';
 import { createMaterialTextureAtlas } from './materialTextures.ts';
 import type { MaterialTextureAtlas } from './materialTextures.ts';
-import { bakeRoomAtlas, PixelAtlas } from './pixelArt/index.ts';
+import {
+  bakeRoomAtlas,
+  PixelAtlas,
+  TRAY_WIRE_COLORS,
+  TRAY_WIRE_ROWS,
+} from './pixelArt/index.ts';
 import {
   computeElectricalBuses,
   computeThermalField,
 } from './tacticalOverlay.ts';
 import type { TacticalMachineSource } from './tacticalOverlay.ts';
 
+interface OverheadTrayRoute {
+  readonly points: readonly Point2D[];
+  readonly segLengths: readonly number[];
+  readonly totalLength: number;
+  readonly wireColor: number;
+}
+
 interface TrafficParticle {
-  readonly graphic: Graphics;
+  readonly visual: Sprite | Graphics;
   progress: number;
   speed: number;
   routeIndex: number;
@@ -284,14 +299,19 @@ export class ServerRoomScene {
   private readonly roomLayer = new Graphics();
   private readonly roomTileLayer = new Container();
   private readonly floorConduitLayer = new Graphics();
+  private readonly containmentFloorLayer = new Container();
+  private readonly wallTrayLayer = new Container();
   private readonly wallFixtureLayer = new Container();
   private readonly tacticalFloorLayer = new Graphics();
   private readonly doorLayer = new Container();
   private readonly slotHintLayer = new Container();
   private readonly cableLayer = new Graphics();
   private readonly sortableLayer = new Container();
-  private readonly overheadTrayLayer = new Container();
+  private readonly containmentBackLayer = new Container();
   private readonly containmentLayer = new Container();
+  private readonly overheadTrayLayer = new Container();
+  private readonly overheadTrayMeshLayer = new Container();
+  private readonly overheadPacketLayer = new Container();
   private readonly tacticalTopLayer = new Container();
   private readonly tacticalDimOverlay = new Graphics();
   private readonly tacticalBusGraphics = new Graphics();
@@ -443,6 +463,7 @@ export class ServerRoomScene {
   private electricalPanelTapFlash = 0;
   private switchPacketPoints: Point2D[] = [];
   private serverPacketTargets: Point2D[] = [];
+  private overheadTrayRoutes: OverheadTrayRoute[] = [];
 
   // Delivery lifecycle tracking across state updates (courier drop & engineer pickup)
   private hasInitializedDeliveries = false;
@@ -591,7 +612,10 @@ export class ServerRoomScene {
     });
 
     this.sortableLayer.sortableChildren = true;
+    this.containmentBackLayer.zIndex = COLD_AISLE_BOUNDS.backZIndex;
+    this.containmentBackLayer.eventMode = 'none';
     this.sortableLayer.addChild(
+      this.containmentBackLayer,
       this.engineerSprite.container,
       this.courierSprite.container,
       this.stagedInstallCrate,
@@ -600,10 +624,18 @@ export class ServerRoomScene {
 
     this.roomTileLayer.eventMode = 'none';
     this.floorConduitLayer.eventMode = 'none';
+    this.containmentFloorLayer.eventMode = 'none';
+    this.wallTrayLayer.eventMode = 'none';
     this.wallFixtureLayer.eventMode = 'none';
-    this.overheadTrayLayer.eventMode = 'none';
-    this.tacticalFloorLayer.eventMode = 'none';
     this.containmentLayer.eventMode = 'none';
+    this.overheadTrayLayer.eventMode = 'none';
+    this.overheadTrayMeshLayer.eventMode = 'none';
+    this.overheadPacketLayer.eventMode = 'none';
+    this.overheadTrayLayer.addChild(
+      this.overheadTrayMeshLayer,
+      this.overheadPacketLayer,
+    );
+    this.tacticalFloorLayer.eventMode = 'none';
     this.tacticalTopLayer.eventMode = 'none';
     this.tacticalTopLayer.addChild(
       this.tacticalDimOverlay,
@@ -615,14 +647,16 @@ export class ServerRoomScene {
       this.roomLayer,
       this.roomTileLayer,
       this.floorConduitLayer,
+      this.containmentFloorLayer,
+      this.wallTrayLayer,
       this.wallFixtureLayer,
       this.tacticalFloorLayer,
       this.doorLayer,
       this.slotHintLayer,
       this.cableLayer,
       this.sortableLayer,
-      this.overheadTrayLayer,
       this.containmentLayer,
+      this.overheadTrayLayer,
       this.tacticalTopLayer,
       this.particleLayer,
       this.heatWavesLayer,
@@ -1019,18 +1053,25 @@ export class ServerRoomScene {
   }
 
   private initPools(): void {
-    // 1. Pooled traffic packets (white capsule tinted dynamically — zero redraws!)
+    // 1. Pooled 2x2px wire micro-pulse packets (baked in PixelAtlas, zero thick borders or ovals)
+    const packetTex = this.pixelAtlas.getTexture('packet:white');
     for (let i = 0; i < MAX_TRAFFIC_PARTICLES; i++) {
-      const g = new Graphics();
-      g.roundRect(-4.5, -2.5, 9, 5, 2.5)
-        .fill({ color: 0xffffff })
-        .stroke({ color: PALETTE.outline, width: 1.4 });
-      g.visible = false;
-      this.particleLayer.addChild(g);
+      let visual: Sprite | Graphics;
+      if (packetTex) {
+        const sp = new Sprite(packetTex);
+        sp.anchor.set(0.5, 0.5);
+        visual = sp;
+      } else {
+        const g = new Graphics();
+        g.rect(-1, -1, 2, 2).fill({ color: 0xffffff });
+        visual = g;
+      }
+      visual.visible = false;
+      this.overheadPacketLayer.addChild(visual);
       this.trafficParticles.push({
-        graphic: g,
+        visual,
         progress: (i / MAX_TRAFFIC_PARTICLES) % 1,
-        speed: 0.38 + (i % 5) * 0.055,
+        speed: 0.24 + (i % 5) * 0.04,
         routeIndex: i,
       });
     }
@@ -2314,6 +2355,7 @@ export class ServerRoomScene {
     return [
       state.currentEra,
       state.room.roomTier,
+      state.racks.length,
       state.room.isBreakerTripped ? 1 : 0,
       isOverload ? 1 : 0,
       coldAisle ? 1 : 0,
@@ -2712,115 +2754,161 @@ export class ServerRoomScene {
   }
 
   /**
-   * Draws clean pixel-art Cold Aisle Containment framing strictly the 2-tile perforated aisle
-   * between Row 1 (gy = 3) and Row 2 (gy = 6): gx = 3.5..10.5, gy = 3.55..5.45.
-   * Zero rack chassis overlap, subtle low-alpha glass so LEDs stay legible.
+   * Draws depth-sorted pixel-art Cold Aisle Containment framing strictly the 2-tile perforated
+   * aisle between Row 1 (gy = 3) and Row 2 (gy = 6):
+   * - Subtle floor wash in `containmentFloorLayer` (strictly below all racks).
+   * - Rear-left end door & rear corner posts in `containmentBackLayer` inside `sortableLayer`
+   *   at `zIndex = COLD_AISLE_BOUNDS.backZIndex` (8.95 < 10, strictly behind front row R5–R8).
+   * - Flat glazed skylight roof resting flush on rack `roofY` (`RACK_CABINET_HEIGHT = 104`) and
+   *   exposed free right-end narrow door (`gx = 10.48`, clear to the right of R8) in `containmentLayer`.
+   * - Zero columns crossing front rack doors; crisp 1px steel frame with `#18222D` sel-out and
+   *   subtle cyan glass (`alpha <= 0.14`).
    */
   private drawColdAisleContainment(): void {
+    for (const child of this.containmentFloorLayer.removeChildren()) {
+      child.destroy({ children: true });
+    }
+    for (const child of this.containmentBackLayer.removeChildren()) {
+      child.destroy({ children: true });
+    }
     for (const child of this.containmentLayer.removeChildren()) {
       child.destroy({ children: true });
     }
+
     const state = this.state;
     const coldAisleActive = Boolean(
       state?.room.hasColdAisleContainment || state?.hasColdAisleContainment,
     );
     if (!coldAisleActive) return;
 
-    const g = new Graphics();
-    const roofH = 74;
-    const gxMin = 3.5;
-    const gxMax = 10.5;
-    const gyMin = 3.55;
-    const gyMax = 5.45;
+    const { gxMin, gxMax, gyMin, gyMax, roofElevation, backZIndex, glassAlpha } =
+      COLD_AISLE_BOUNDS;
+    this.containmentBackLayer.zIndex = backZIndex;
 
     const flTL = isoToScreen(gxMin, gyMin, 0);
     const flTR = isoToScreen(gxMax, gyMin, 0);
     const flBR = isoToScreen(gxMax, gyMax, 0);
     const flBL = isoToScreen(gxMin, gyMax, 0);
 
-    const rfTL = isoToScreen(gxMin, gyMin, roofH);
-    const rfTR = isoToScreen(gxMax, gyMin, roofH);
-    const rfBR = isoToScreen(gxMax, gyMax, roofH);
-    const rfBL = isoToScreen(gxMin, gyMax, roofH);
+    const rfTL = isoToScreen(gxMin, gyMin, roofElevation);
+    const rfTR = isoToScreen(gxMax, gyMin, roofElevation);
+    const rfBR = isoToScreen(gxMax, gyMax, roofElevation);
+    const rfBL = isoToScreen(gxMin, gyMax, roofElevation);
 
-    // Very subtle cool floor wash inside the contained aisle
-    g.poly([flTL.x, flTL.y, flTR.x, flTR.y, flBR.x, flBR.y, flBL.x, flBL.y]).fill({
-      color: PALETTE.cableCyan,
-      alpha: 0.06,
-    });
-
-    // Transparent sliding glass doors on both ends (gxMin and gxMax)
-    const drawEndDoor = (
+    const drawPixelGlassDoor = (
+      target: Graphics,
       pTL: Point2D,
       pBL: Point2D,
       fBL: Point2D,
       fTL: Point2D,
     ): void => {
-      g.poly([pTL.x, pTL.y, pBL.x, pBL.y, fBL.x, fBL.y, fTL.x, fTL.y])
-        .fill({ color: 0x38bdf8, alpha: 0.1 })
+      const poly = [
+        Math.round(pTL.x),
+        Math.round(pTL.y),
+        Math.round(pBL.x),
+        Math.round(pBL.y),
+        Math.round(fBL.x),
+        Math.round(fBL.y),
+        Math.round(fTL.x),
+        Math.round(fTL.y),
+      ];
+      // Subtle cyan glazing (alpha <= 0.14) + #18222D sel-out + crisp 1px steel frame
+      target
+        .poly(poly)
+        .fill({ color: 0x38bdf8, alpha: glassAlpha })
         .stroke({ color: PALETTE.pixelInk, width: 2 });
-      const midTop = { x: (pTL.x + pBL.x) * 0.5, y: (pTL.y + pBL.y) * 0.5 };
-      const midBot = { x: (fTL.x + fBL.x) * 0.5, y: (fTL.y + fBL.y) * 0.5 };
-      g.moveTo(midTop.x, midTop.y)
-        .lineTo(midBot.x, midBot.y)
-        .stroke({ color: PALETTE.trayMetalLight, width: 1.4, alpha: 0.9 });
-      g.poly([pTL.x, pTL.y, pBL.x, pBL.y, fBL.x, fBL.y, fTL.x, fTL.y]).stroke({
+      target.poly(poly).stroke({
         color: PALETTE.trayMetalLight,
-        width: 1.1,
-        alpha: 0.72,
+        width: 1,
+        alpha: 0.92,
       });
+      // Center vertical sliding-door mullion (1px steel + sel-out)
+      const midTopX = Math.round((pTL.x + pBL.x) * 0.5);
+      const midTopY = Math.round((pTL.y + pBL.y) * 0.5);
+      const midBotX = Math.round((fTL.x + fBL.x) * 0.5);
+      const midBotY = Math.round((fTL.y + fBL.y) * 0.5);
+      target
+        .moveTo(midTopX, midTopY)
+        .lineTo(midBotX, midBotY)
+        .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.72 });
+      target
+        .moveTo(midTopX, midTopY)
+        .lineTo(midBotX, midBotY)
+        .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.88 });
     };
-    drawEndDoor(rfTR, rfBR, flBR, flTR);
-    drawEndDoor(rfTL, rfBL, flBL, flTL);
 
-    // Subtle glass overhead skylight roof canopy
-    g.poly([rfTL.x, rfTL.y, rfTR.x, rfTR.y, rfBR.x, rfBR.y, rfBL.x, rfBL.y])
-      .fill({ color: 0x38bdf8, alpha: 0.09 })
-      .stroke({ color: PALETTE.pixelInk, width: 2.2 });
+    // 1. Floor-level subtle cool aisle wash strictly beneath all racks and characters
+    const floorG = new Graphics();
+    floorG
+      .poly([flTL.x, flTL.y, flTR.x, flTR.y, flBR.x, flBR.y, flBL.x, flBL.y])
+      .fill({ color: PALETTE.cableCyan, alpha: 0.06 });
+    this.containmentFloorLayer.addChild(floorG);
 
-    // Brushed-steel roof perimeter profile
-    g.poly([rfTL.x, rfTL.y, rfTR.x, rfTR.y, rfBR.x, rfBR.y, rfBL.x, rfBL.y]).stroke({
+    // 2. Depth-sorted rear/interior structure (zIndex = 8.95 < R5..R8 zIndex 10..16):
+    //    Rear-left end door & rear corner jambs are naturally occluded by Row 2 front racks.
+    const backG = new Graphics();
+    drawPixelGlassDoor(backG, rfTL, rfBL, flBL, flTL);
+    // Discrete rear top header anchored along Row 1 inner edge (gyMin)
+    backG
+      .moveTo(Math.round(rfTL.x), Math.round(rfTL.y))
+      .lineTo(Math.round(rfTR.x), Math.round(rfTR.y))
+      .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.85 });
+    backG
+      .moveTo(Math.round(rfTL.x), Math.round(rfTL.y))
+      .lineTo(Math.round(rfTR.x), Math.round(rfTR.y))
+      .stroke({ color: PALETTE.trayMetalDark, width: 1, alpha: 0.9 });
+    this.containmentBackLayer.addChild(backG);
+
+    // 3. Top flat glazed skylight roof (strictly on rack roofY plane = 104, zero posts over R5–R8)
+    //    plus exposed narrow right-end sliding door (gx = 10.48, strictly clear to the right of R8).
+    const topG = new Graphics();
+    drawPixelGlassDoor(topG, rfTR, rfBR, flBR, flTR);
+
+    const roofPoly = [
+      Math.round(rfTL.x),
+      Math.round(rfTL.y),
+      Math.round(rfTR.x),
+      Math.round(rfTR.y),
+      Math.round(rfBR.x),
+      Math.round(rfBR.y),
+      Math.round(rfBL.x),
+      Math.round(rfBL.y),
+    ];
+    topG
+      .poly(roofPoly)
+      .fill({ color: 0x38bdf8, alpha: glassAlpha })
+      .stroke({ color: PALETTE.pixelInk, width: 2 });
+    topG.poly(roofPoly).stroke({
       color: PALETTE.trayMetalLight,
-      width: 1.3,
-      alpha: 0.9,
+      width: 1,
+      alpha: 0.92,
     });
 
-    // Clean bay-aligned metallic roof cross-mullions (between gx = 4, 6, 8, 10)
+    // 3 discrete bay-aligned transverse roof steel mullions (between R1..R4 / R5..R8)
     for (const bayGx of [5.0, 7.0, 9.0]) {
-      const r0 = isoToScreen(bayGx, gyMin, roofH);
-      const r1 = isoToScreen(bayGx, gyMax, roofH);
-      g.moveTo(r0.x, r0.y)
-        .lineTo(r1.x, r1.y)
-        .stroke({ color: PALETTE.pixelInk, width: 2.2, alpha: 0.75 });
-      g.moveTo(r0.x, r0.y)
-        .lineTo(r1.x, r1.y)
-        .stroke({ color: PALETTE.trayMetalLight, width: 1.1, alpha: 0.85 });
+      const r0 = isoToScreen(bayGx, gyMin, roofElevation);
+      const r1 = isoToScreen(bayGx, gyMax, roofElevation);
+      topG
+        .moveTo(Math.round(r0.x), Math.round(r0.y))
+        .lineTo(Math.round(r1.x), Math.round(r1.y))
+        .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.78 });
+      topG
+        .moveTo(Math.round(r0.x), Math.round(r0.y))
+        .lineTo(Math.round(r1.x), Math.round(r1.y))
+        .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.88 });
     }
 
-    // Center longitudinal steel ridge bar
-    const midL = isoToScreen(gxMin, (gyMin + gyMax) * 0.5, roofH);
-    const midR = isoToScreen(gxMax, (gyMin + gyMax) * 0.5, roofH);
-    g.moveTo(midL.x, midL.y)
-      .lineTo(midR.x, midR.y)
-      .stroke({ color: PALETTE.trayMetalDark, width: 1.4, alpha: 0.85 });
-
-    // Corner structural steel posts anchored cleanly at aisle corners
-    const posts: readonly [Point2D, Point2D][] = [
-      [flTL, rfTL],
-      [flTR, rfTR],
-      [flBL, rfBL],
-      [flBR, rfBR],
-    ];
-    for (const [bot, top] of posts) {
-      g.moveTo(bot.x, bot.y)
-        .lineTo(top.x, top.y)
-        .stroke({ color: PALETTE.pixelInk, width: 3.2, alpha: 0.85 });
-      g.moveTo(bot.x, bot.y)
-        .lineTo(top.x, top.y)
-        .stroke({ color: PALETTE.trayMetalLight, width: 1.3, alpha: 0.92 });
+    // Subtle 1px diagonal architectural glass glint lines
+    for (const glintGx of [4.3, 6.3, 8.3]) {
+      const g0 = isoToScreen(glintGx, gyMin + 0.35, roofElevation);
+      const g1 = isoToScreen(glintGx + 0.55, gyMin + 0.9, roofElevation);
+      topG
+        .moveTo(Math.round(g0.x), Math.round(g0.y))
+        .lineTo(Math.round(g1.x), Math.round(g1.y))
+        .stroke({ color: 0xe0f2fe, width: 1, alpha: 0.14 });
     }
 
-    this.containmentLayer.addChild(g);
+    this.containmentLayer.addChild(topG);
   }
 
   private redrawBackdrop(): void {
@@ -3177,20 +3265,19 @@ export class ServerRoomScene {
           .stroke({ color: theme.trimColor, width: 1.5, alpha: 0.85 });
       }
     } else if (era === 3) {
-      // Era 3 Nave Datacenter: overhead suspended fiber raceway tray with cyan conduit highlight
-      const r0 = isoToScreen(0.2, 0.35, WALL_HEIGHT - 12);
-      const r1 = isoToScreen(GRID_SIZE - 0.8, 0.35, WALL_HEIGHT - 12);
-      g.moveTo(r0.x, r0.y)
-        .lineTo(r1.x, r1.y)
-        .stroke({ color: PALETTE.outline, width: 8.5, alpha: 0.65 });
-      g.moveTo(r0.x, r0.y)
-        .lineTo(r1.x, r1.y)
-        .stroke({ color: isBreakerTripped ? 0x334155 : theme.trimColor, width: 3.0, alpha: 0.9 });
+      // Era 3 Nave Datacenter: subtle brushed-steel vertical architectural wall ribs
+      for (const gxRib of [3.0, 7.0, 11.0]) {
+        const rBot = isoToScreen(gxRib, -0.47, 12);
+        const rTop = isoToScreen(gxRib, -0.47, WALL_HEIGHT - 24);
+        g.moveTo(rBot.x, rBot.y)
+          .lineTo(rTop.x, rTop.y)
+          .stroke({ color: theme.wallRightSeam, width: 1.5, alpha: 0.72 });
+      }
     } else {
       // Era 4 Campus Hyperscaler: brushed brass vertical wall inlays
       for (const gxInlay of [1.5, 6.0]) {
         const bBot = isoToScreen(gxInlay, -0.47, 12);
-        const bTop = isoToScreen(gxInlay, -0.47, WALL_HEIGHT - 14);
+        const bTop = isoToScreen(gxInlay, -0.47, WALL_HEIGHT - 24);
         g.moveTo(bBot.x, bBot.y)
           .lineTo(bTop.x, bTop.y)
           .stroke({ color: theme.trimColor, width: 2.0, alpha: isBreakerTripped ? 0.35 : 0.72 });
@@ -3223,36 +3310,6 @@ export class ServerRoomScene {
     };
     drawWallStripe(topCorner, leftCorner, 8);
     drawWallStripe(topCorner, rightCorner, 8);
-
-    // Overhead ventilation duct along Back-Right Wall
-    const ductTop0 = isoToScreen(-0.4, -0.5, WALL_HEIGHT - 16);
-    const ductTop1 = isoToScreen(GRID_SIZE - 0.6, -0.5, WALL_HEIGHT - 16);
-    g.moveTo(ductTop0.x, ductTop0.y)
-      .lineTo(ductTop1.x, ductTop1.y)
-      .stroke({ color: PALETTE.outline, width: 11 });
-    g.moveTo(ductTop0.x, ductTop0.y)
-      .lineTo(ductTop1.x, ductTop1.y)
-      .stroke({ color: 0xe2e8f0, width: 6.5 });
-
-    // Overhead cable ladder along Back-Left Wall (gains extra vibrant cables as CPD grows!)
-    const tray0 = isoToScreen(-0.5, -0.4, WALL_HEIGHT - 19);
-    const tray1 = isoToScreen(-0.5, GRID_SIZE - 0.8, WALL_HEIGHT - 19);
-    g.moveTo(tray0.x, tray0.y)
-      .lineTo(tray1.x, tray1.y)
-      .stroke({ color: PALETTE.outline, width: 9.5 });
-    g.moveTo(tray0.x, tray0.y)
-      .lineTo(tray1.x, tray1.y)
-      .stroke({ color: PALETTE.compute, width: 3.4, alpha: 0.92 });
-    if (installedCount >= 4) {
-      g.moveTo(tray0.x, tray0.y + 4)
-        .lineTo(tray1.x, tray1.y + 4)
-        .stroke({ color: PALETTE.network, width: 2.6, alpha: 0.92 });
-    }
-    if (installedCount >= 6) {
-      g.moveTo(tray0.x, tray0.y + 8)
-        .lineTo(tray1.x, tray1.y + 8)
-        .stroke({ color: PALETTE.power, width: 2.4, alpha: 0.92 });
-    }
 
     // Armored Fiber Ingress bulkhead pipe entering Back-Left Wall at (gx = -0.5, gy = 1)
     const fiberWall = isoToScreen(-0.5, 1, 46);
@@ -3647,12 +3704,16 @@ export class ServerRoomScene {
       child.destroy();
     }
     this.floorConduitLayer.clear();
+    for (const child of this.wallTrayLayer.removeChildren()) {
+      child.destroy({ children: true });
+    }
     for (const child of this.wallFixtureLayer.removeChildren()) {
       child.destroy();
     }
-    for (const child of this.overheadTrayLayer.removeChildren()) {
+    for (const child of this.overheadTrayMeshLayer.removeChildren()) {
       child.destroy({ children: true });
     }
+    this.overheadTrayRoutes = [];
 
     for (let gx = 0; gx < GRID_SIZE; gx++) {
       for (let gy = 0; gy < GRID_SIZE; gy++) {
@@ -3872,143 +3933,271 @@ export class ServerRoomScene {
         : 'fixture:elec_panel:normal';
     addWallFixture(elecFixtureId, 1.89, -0.34, 67);
 
-    // 4e. Real Metallic Pixel-Art Overhead Ladder Cable Trays (`overheadTrayLayer`, auto-fade alpha 0.25)
-    const trayG = new Graphics();
-    const trayElev = WALL_HEIGHT - 14;
-    const trayColors: readonly number[] = [
-      PALETTE.cableCyan,
-      PALETTE.cableOrange,
-      PALETTE.cableYellow,
-      PALETTE.cableGreen,
-      PALETTE.cableRed,
-    ];
-    const activeBundles = Math.min(trayColors.length, Math.max(1, theme.overheadCableCount));
+    // 4e. Baked Pixel-Art Metallic Ladder Cable Trays (Perimeter Walls upper third + Elevated Rack Trays)
+    const activeBundles = Math.max(
+      1,
+      Math.min(
+        4,
+        era === 1
+          ? installedCount >= 4
+            ? 2
+            : 1
+          : Math.min(4, Math.max(2, theme.overheadCableCount)),
+      ),
+    );
+    const trayGxSpriteId = isBreakerTripped ? 'tray:gx:dim' : `tray:gx:c${activeBundles}`;
+    const trayGySpriteId = isBreakerTripped ? 'tray:gy:dim' : `tray:gy:c${activeBundles}`;
+    const trayGxTex = this.pixelAtlas.getTexture(trayGxSpriteId);
+    const trayGyTex = this.pixelAtlas.getTexture(trayGySpriteId);
+    const elbowTex = this.pixelAtlas.getTexture('tray:junction:elbow');
+    const endcapGxTex = this.pixelAtlas.getTexture('tray:junction:endcap_gx');
+    const endcapGyTex = this.pixelAtlas.getTexture('tray:junction:endcap_gy');
 
-    const drawOverheadLadderRun = (startGx: number, startGy: number, endGx: number, endGy: number): void => {
-      const p0 = isoToScreen(startGx, startGy, trayElev);
-      const p1 = isoToScreen(endGx, endGy, trayElev);
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
-      const len = Math.max(1, Math.hypot(dx, dy));
-      // Perpendicular unit normal for crisp tray deck width
-      const nx = (-dy / len) * 7.5;
-      const ny = (dx / len) * 7.5;
+    const stampLadderRun = (
+      target: Container,
+      axis: 'gx' | 'gy',
+      startGx: number,
+      startGy: number,
+      tileCount: number,
+      elev: number,
+      withHangers: boolean,
+    ): void => {
+      const tex = axis === 'gx' ? trayGxTex : trayGyTex;
+      const count = Math.max(1, Math.round(tileCount));
+      const bracketsG = withHangers ? new Graphics() : null;
 
-      // 1. Subtle cast drop shadow underneath tray structure
-      trayG
-        .poly([
-          p0.x - nx,
-          p0.y - ny + 7,
-          p1.x - nx,
-          p1.y - ny + 7,
-          p1.x + nx,
-          p1.y + ny + 7,
-          p0.x + nx,
-          p0.y + ny + 7,
-        ])
-        .fill({ color: PALETTE.pixelInk, alpha: 0.16 });
+      for (let i = 0; i < count; i++) {
+        const segGx = axis === 'gx' ? startGx + i : startGx;
+        const segGy = axis === 'gy' ? startGy + i : startGy;
+        const p0 = isoToScreen(segGx, segGy, elev);
 
-      // 2. Vertical steel suspension hangers supporting the ladder tray
-      const hangerCount = Math.max(2, Math.floor(len / 88));
-      for (let i = 0; i <= hangerCount; i++) {
-        const t = i / hangerCount;
-        const hx = p0.x + dx * t;
-        const hy = p0.y + dy * t;
-        trayG
-          .moveTo(hx - nx * 0.7, hy - ny * 0.7)
-          .lineTo(hx - nx * 0.7, hy - ny * 0.7 - 16)
-          .moveTo(hx + nx * 0.7, hy + ny * 0.7)
-          .lineTo(hx + nx * 0.7, hy + ny * 0.7 - 16)
-          .stroke({ color: PALETTE.pixelInk, width: 2.2, alpha: 0.65 });
-        trayG
-          .moveTo(hx - nx * 0.7, hy - ny * 0.7)
-          .lineTo(hx - nx * 0.7, hy - ny * 0.7 - 16)
-          .moveTo(hx + nx * 0.7, hy + ny * 0.7)
-          .lineTo(hx + nx * 0.7, hy + ny * 0.7 - 16)
-          .stroke({ color: PALETTE.trayMetalDark, width: 1.1, alpha: 0.9 });
+        if (tex) {
+          const sp = new Sprite(tex);
+          sp.anchor.set(0, 0);
+          sp.position.set(
+            Math.round(axis === 'gx' ? p0.x : p0.x - 32),
+            Math.round(p0.y - 14),
+          );
+          target.addChild(sp);
+        } else {
+          // Headless fallback matching exact 1-tile pixel-art steel ladder footprint
+          const p1 = isoToScreen(
+            axis === 'gx' ? segGx + 1 : segGx,
+            axis === 'gy' ? segGy + 1 : segGy,
+            elev,
+          );
+          const fg = new Graphics();
+          fg.moveTo(p0.x, p0.y - 7)
+            .lineTo(p1.x, p1.y - 7)
+            .stroke({ color: PALETTE.pixelInk, width: 14 });
+          fg.moveTo(p0.x, p0.y - 7)
+            .lineTo(p1.x, p1.y - 7)
+            .stroke({ color: PALETTE.trayMetalDark, width: 10 });
+          target.addChild(fg);
+        }
+
+        // Subtle ceiling suspension rods every 3 tiles (strictly above tray top, never hanging below)
+        if (bracketsG && (i === 0 || i % 3 === 0 || i === count - 1)) {
+          const anchorGx = axis === 'gx' ? segGx + 0.5 : segGx;
+          const anchorGy = axis === 'gy' ? segGy + 0.5 : segGy;
+          const hPt = isoToScreen(anchorGx, anchorGy, elev + 14);
+          bracketsG
+            .moveTo(Math.round(hPt.x), Math.round(hPt.y))
+            .lineTo(Math.round(hPt.x), Math.round(hPt.y - 10))
+            .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.65 });
+          bracketsG
+            .moveTo(Math.round(hPt.x), Math.round(hPt.y))
+            .lineTo(Math.round(hPt.x), Math.round(hPt.y - 10))
+            .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.85 });
+        }
       }
 
-      // 3. Solid recessed metallic tray deck (anchors cables so they never float)
-      trayG
-        .poly([
-          p0.x - nx,
-          p0.y - ny,
-          p1.x - nx,
-          p1.y - ny,
-          p1.x + nx,
-          p1.y + ny,
-          p0.x + nx,
-          p0.y + ny,
-        ])
-        .fill({ color: 0x3f4e5e, alpha: 0.92 })
-        .stroke({ color: PALETTE.pixelInk, width: 2 });
-
-      // 4. Regular perpendicular metallic ladder rungs along the full tray
-      const rungCount = Math.max(4, Math.floor(len / 18));
-      for (let i = 1; i < rungCount; i++) {
-        const t = i / rungCount;
-        const rx = p0.x + dx * t;
-        const ry = p0.y + dy * t;
-        trayG
-          .moveTo(rx - nx * 0.88, ry - ny * 0.88)
-          .lineTo(rx + nx * 0.88, ry + ny * 0.88)
-          .stroke({ color: PALETTE.trayMetalLight, width: 1.3, alpha: 0.75 });
+      if (bracketsG) {
+        target.addChild(bracketsG);
       }
-
-      // 5. Multicolor cable bundles nestled neatly inside the tray deck
-      for (let b = 0; b < activeBundles; b++) {
-        const frac = activeBundles === 1 ? 0 : (b / (activeBundles - 1) - 0.5) * 1.15;
-        trayG
-          .moveTo(p0.x + nx * frac, p0.y + ny * frac - 0.5)
-          .lineTo(p1.x + nx * frac, p1.y + ny * frac - 0.5)
-          .stroke({ color: trayColors[b], width: 1.6, alpha: isBreakerTripped ? 0.45 : 0.96 });
-      }
-
-      // 6. Beveled steel outer side rails framing the cables
-      trayG
-        .moveTo(p0.x - nx, p0.y - ny)
-        .lineTo(p1.x - nx, p1.y - ny)
-        .moveTo(p0.x + nx, p0.y + ny)
-        .lineTo(p1.x + nx, p1.y + ny)
-        .stroke({ color: PALETTE.pixelInk, width: 3.0 });
-      trayG
-        .moveTo(p0.x - nx, p0.y - ny)
-        .lineTo(p1.x - nx, p1.y - ny)
-        .stroke({ color: PALETTE.trayMetalLight, width: 1.4 });
-      trayG
-        .moveTo(p0.x + nx, p0.y + ny)
-        .lineTo(p1.x + nx, p1.y + ny)
-        .stroke({ color: PALETTE.trayMetalDark, width: 1.4 });
     };
 
-    // Backbone ladder tray feeding Row 1 (gy=3) and Row 2 (gy=6) on the 14x14 grid
-    drawOverheadLadderRun(2.4, 2.0, 2.4, 6.8);
-    drawOverheadLadderRun(2.4, 3.0, 10.5, 3.0);
-    if (tierConfig.maxCabinets >= 6 || era >= 2) {
-      drawOverheadLadderRun(2.4, 6.0, 10.5, 6.0);
+    const stampJunction = (
+      target: Container,
+      tex: ReturnType<PixelAtlas['getTexture']>,
+      gx: number,
+      gy: number,
+      elev: number,
+    ): void => {
+      if (!tex) return;
+      const pt = isoToScreen(gx, gy, elev + 7);
+      const sp = new Sprite(tex);
+      sp.anchor.set(0.5, 0.5);
+      sp.position.set(Math.round(pt.x), Math.round(pt.y));
+      target.addChild(sp);
+    };
+
+    const buildPolylineRoute = (
+      points: readonly Point2D[],
+      wireColor: number,
+    ): OverheadTrayRoute => {
+      const segLengths: number[] = [];
+      let totalLength = 0;
+      for (let i = 0; i < points.length - 1; i++) {
+        const seg = Math.hypot(
+          points[i + 1].x - points[i].x,
+          points[i + 1].y - points[i].y,
+        );
+        segLengths.push(seg);
+        totalLength += seg;
+      }
+      return {
+        points,
+        segLengths,
+        totalLength: Math.max(1, totalLength),
+        wireColor,
+      };
+    };
+
+    // 4e-1. Perimeter Wall Steel Ladder Trays along upper third of both back walls (elev = 74..88)
+    const wallElev = OVERHEAD_TRAY_CONFIG.wallElevation;
+    stampLadderRun(this.wallTrayLayer, 'gy', -0.44, -0.44, 13, wallElev, false);
+    stampLadderRun(this.wallTrayLayer, 'gx', -0.44, -0.44, 13, wallElev, false);
+    stampJunction(this.wallTrayLayer, elbowTex, -0.44, -0.44, wallElev);
+    stampJunction(this.wallTrayLayer, endcapGyTex, -0.44, 12.56, wallElev);
+    stampJunction(this.wallTrayLayer, endcapGxTex, 12.56, -0.44, wallElev);
+
+    // 4e-2. Elevated Overhead Rack Ladder Trays (elev = 116, strictly above RACK_CABINET_HEIGHT = 104)
+    const rackTrayElev = OVERHEAD_TRAY_CONFIG.rackTrayElevation;
+    const spineGx = OVERHEAD_TRAY_CONFIG.spineGx;
+    const row1Gy = 3 + OVERHEAD_TRAY_CONFIG.rowGyOffset;
+    const row2Gy = 6 + OVERHEAD_TRAY_CONFIG.rowGyOffset;
+    const installedRackCount = this.state?.racks.length ?? 0;
+    const activeRackSlots = COMPUTE_SLOTS.slice(
+      0,
+      Math.min(8, installedRackCount > 0 ? installedRackCount : 0),
+    );
+    const row1Slots = activeRackSlots.filter((s) => s.gy === 3);
+    const row2Slots = activeRackSlots.filter((s) => s.gy === 6);
+
+    const routes: OverheadTrayRoute[] = [];
+
+    if (row1Slots.length > 0 || row2Slots.length > 0) {
+      const hasRow2 = row2Slots.length > 0;
+      const row1EndGx =
+        row1Slots.length > 0 ? Math.max(...row1Slots.map((s) => s.gx)) : 4;
+      const row2EndGx =
+        row2Slots.length > 0 ? Math.max(...row2Slots.map((s) => s.gx)) : 4;
+
+      if (hasRow2) {
+        // Closed C-bracket spine strictly outside cold aisle (gx = 3.0 < 3.52), zero dangling corners
+        stampLadderRun(
+          this.overheadTrayMeshLayer,
+          'gy',
+          spineGx,
+          row1Gy,
+          Math.round(row2Gy - row1Gy),
+          rackTrayElev,
+          true,
+        );
+        stampLadderRun(
+          this.overheadTrayMeshLayer,
+          'gx',
+          spineGx,
+          row1Gy,
+          Math.max(1, Math.round(row1EndGx - spineGx)),
+          rackTrayElev,
+          true,
+        );
+        stampLadderRun(
+          this.overheadTrayMeshLayer,
+          'gx',
+          spineGx,
+          row2Gy,
+          Math.max(1, Math.round(row2EndGx - spineGx)),
+          rackTrayElev,
+          true,
+        );
+        stampJunction(this.overheadTrayMeshLayer, elbowTex, spineGx, row1Gy, rackTrayElev);
+        stampJunction(this.overheadTrayMeshLayer, elbowTex, spineGx, row2Gy, rackTrayElev);
+        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row1EndGx, row1Gy, rackTrayElev);
+        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row2EndGx, row2Gy, rackTrayElev);
+      } else {
+        // Row 1 only: bounded cleanly between first and last installed rack with end-caps
+        const row1StartGx = Math.min(spineGx, row1Slots[0].gx);
+        stampLadderRun(
+          this.overheadTrayMeshLayer,
+          'gx',
+          row1StartGx,
+          row1Gy,
+          Math.max(1, Math.round(row1EndGx - row1StartGx)),
+          rackTrayElev,
+          true,
+        );
+        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row1StartGx, row1Gy, rackTrayElev);
+        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row1EndGx, row1Gy, rackTrayElev);
+      }
+
+      // Vertical pixel-art steel drop-chutes landing strictly on each rack's rear-center roofY (elev = 104)
+      for (let i = 0; i < activeRackSlots.length; i++) {
+        const slot = activeRackSlots[i];
+        const drop = computeRackRoofDropPoint(slot.gx, slot.gy);
+        const wireIdx = i % activeBundles;
+        const dropTex = this.pixelAtlas.getTexture(
+          isBreakerTripped ? 'tray:drop:dim' : `tray:drop:${wireIdx}`,
+        );
+        if (dropTex) {
+          const sp = new Sprite(dropTex);
+          sp.anchor.set(0.5, 1);
+          sp.position.set(
+            Math.round(drop.roofLanding.x),
+            Math.round(drop.roofLanding.y + 1),
+          );
+          this.overheadTrayMeshLayer.addChild(sp);
+        } else {
+          const fg = new Graphics();
+          fg.moveTo(drop.trayTop.x, drop.trayTop.y)
+            .lineTo(drop.roofLanding.x, drop.roofLanding.y)
+            .stroke({ color: PALETTE.pixelInk, width: 4 });
+          fg.moveTo(drop.trayTop.x, drop.trayTop.y)
+            .lineTo(drop.roofLanding.x, drop.roofLanding.y)
+            .stroke({ color: TRAY_WIRE_COLORS[wireIdx], width: 1.5 });
+          this.overheadTrayMeshLayer.addChild(fg);
+        }
+
+        // Wire-aligned polyline route for 2x2px micro-pulse packets (integrated strictly on 1px wire lane)
+        const wireYOffset = TRAY_WIRE_ROWS[wireIdx] - 14;
+        const rowGy = slot.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset;
+        const startPt = isoToScreen(spineGx, row1Gy, rackTrayElev);
+        const turnPt = isoToScreen(spineGx, rowGy, rackTrayElev);
+        const dropTopPt = isoToScreen(slot.gx, rowGy, rackTrayElev);
+        const pts: Point2D[] =
+          slot.gy === 6
+            ? [
+                { x: startPt.x, y: startPt.y + wireYOffset },
+                { x: turnPt.x, y: turnPt.y + wireYOffset },
+                { x: dropTopPt.x, y: dropTopPt.y + wireYOffset },
+                { x: drop.roofLanding.x, y: drop.roofLanding.y - 1 },
+              ]
+            : [
+                { x: startPt.x, y: startPt.y + wireYOffset },
+                { x: dropTopPt.x, y: dropTopPt.y + wireYOffset },
+                { x: drop.roofLanding.x, y: drop.roofLanding.y - 1 },
+              ];
+        routes.push(buildPolylineRoute(pts, TRAY_WIRE_COLORS[wireIdx]));
+      }
+    } else {
+      // No 5U racks installed yet (Era 1 early start): route subtle 2x2px pulses along perimeter wall tray
+      const wStart = isoToScreen(-0.44, 0.2, wallElev);
+      const wEnd = isoToScreen(-0.44, 7.2, wallElev);
+      const wireYOffset = TRAY_WIRE_ROWS[0] - 14;
+      routes.push(
+        buildPolylineRoute(
+          [
+            { x: wStart.x, y: wStart.y + wireYOffset },
+            { x: wEnd.x, y: wEnd.y + wireYOffset },
+          ],
+          TRAY_WIRE_COLORS[0],
+        ),
+      );
     }
 
-    // Clean vertical drop-chutes with steel collars going behind each rack
-    const dropSlots = COMPUTE_SLOTS.slice(0, Math.min(8, tierConfig.maxCabinets));
-    for (let i = 0; i < dropSlots.length; i++) {
-      const slot = dropSlots[i];
-      const topPt = isoToScreen(slot.gx, slot.gy, trayElev);
-      const botPt = isoToScreen(slot.gx, slot.gy, 58);
-      trayG
-        .moveTo(topPt.x, topPt.y)
-        .lineTo(botPt.x, botPt.y)
-        .stroke({ color: PALETTE.pixelInk, width: 4.2, alpha: 0.8 });
-      trayG
-        .moveTo(topPt.x, topPt.y)
-        .lineTo(botPt.x, botPt.y)
-        .stroke({ color: trayColors[i % activeBundles], width: 1.6, alpha: isBreakerTripped ? 0.45 : 0.92 });
-      // Metallic drop collar flange at tray junction
-      trayG
-        .rect(topPt.x - 3.5, topPt.y - 2, 7, 4)
-        .fill({ color: PALETTE.trayMetalLight })
-        .stroke({ color: PALETTE.pixelInk, width: 1 });
-    }
-    this.overheadTrayLayer.addChild(trayG);
+    this.overheadTrayRoutes = routes;
 
     // Era floor storytelling lighting washes (disabled during blackout)
     if (!isBreakerTripped && era === 1) {
@@ -4072,9 +4261,10 @@ export class ServerRoomScene {
    * marks empty slots with clean subtle dashed lines, tracks pop/squash-stretch spawns, and draws cables.
    */
   private drawMachinesAndCables(): void {
-    // Keep persistent animated characters & staged install crate safe while rebuilding dynamic hardware nodes
+    // Keep persistent containment back layer, animated characters & staged install crate safe
     const toRemove = this.sortableLayer.children.filter(
       (child) =>
+        child !== this.containmentBackLayer &&
         child !== this.engineerSprite.container &&
         child !== this.courierSprite.container &&
         child !== this.stagedInstallCrate &&
@@ -5277,65 +5467,57 @@ export class ServerRoomScene {
       this.overloadEmitClock = 0;
     }
 
-    // 3. Pooled Traffic Packets (Fiber Ingress -> Firewall/Switch -> Isometric Servers)
+    // 3. Pooled 2x2px Wire Micro-Pulse Packets (strictly integrated along overhead ladder tray wires)
     const { incomingRps, droppedRps } = this.state.traffic;
-    const activePackets = isBreakerTripped
-      ? 0
-      : Math.min(
-          MAX_TRAFFIC_PARTICLES,
-          Math.max(4, Math.round(incomingRps / 5)),
-        );
+    const routes = this.overheadTrayRoutes;
+    const activePackets =
+      isBreakerTripped || routes.length === 0
+        ? 0
+        : Math.min(
+            MAX_TRAFFIC_PARTICLES,
+            Math.max(4, Math.round(incomingRps / 5)),
+          );
     const dropRatio = incomingRps > 0 ? droppedRps / incomingRps : 0;
-    const origin = this.fiberIngressPoint;
-    const edgeAnchors = this.switchPacketPoints;
-    const fallbackMid = this.switchPacketPoint;
-    const targets = this.serverPacketTargets;
 
     for (let i = 0; i < this.trafficParticles.length; i++) {
       const p = this.trafficParticles[i];
       if (i >= activePackets) {
-        p.graphic.visible = false;
+        p.visual.visible = false;
         continue;
       }
 
-      p.graphic.visible = true;
+      const route = routes[p.routeIndex % routes.length];
+      p.visual.visible = true;
       p.progress =
         (p.progress + dt * p.speed * speedFactor * (hasTrafficSpike ? 1.45 : 1)) %
         1;
 
-      const mid =
-        edgeAnchors.length > 0
-          ? edgeAnchors[p.routeIndex % edgeAnchors.length]
-          : fallbackMid;
-
       const isError =
         dropRatio > 0.05 &&
         i % Math.max(2, Math.round(1 / Math.max(0.05, dropRatio))) === 0;
-      p.graphic.tint = isError
+      p.visual.tint = isError
         ? PALETTE.danger
         : hasTrafficSpike
           ? PALETTE.gold
-          : i % 2 === 0
-            ? PALETTE.compute
-            : PALETTE.network;
+          : route.wireColor;
 
-      if (p.progress < 0.32 || targets.length === 0) {
-        const seg = Math.min(1, p.progress / 0.32);
-        p.graphic.position.set(
-          origin.x + (mid.x - origin.x) * seg,
-          origin.y + (mid.y - origin.y) * seg,
-        );
-      } else {
-        const target = targets[p.routeIndex % targets.length];
-        const seg = (p.progress - 0.32) / 0.68;
-        const arcY = isError
-          ? Math.sin(seg * Math.PI) * -28
-          : Math.sin(seg * Math.PI) * -8;
-        p.graphic.position.set(
-          mid.x + (target.x - mid.x) * seg,
-          mid.y + (target.y - mid.y) * seg + arcY,
-        );
+      // Sample exact position along wire polyline (zero allocations)
+      let remaining = p.progress * route.totalLength;
+      let px = route.points[0].x;
+      let py = route.points[0].y;
+      for (let s = 0; s < route.segLengths.length; s++) {
+        const segLen = route.segLengths[s];
+        if (remaining <= segLen || s === route.segLengths.length - 1) {
+          const t = segLen > 0 ? Math.max(0, Math.min(1, remaining / segLen)) : 0;
+          const a = route.points[s];
+          const b = route.points[s + 1];
+          px = a.x + (b.x - a.x) * t;
+          py = a.y + (b.y - a.y) * t;
+          break;
+        }
+        remaining -= segLen;
       }
+      p.visual.position.set(Math.round(px), Math.round(py));
     }
 
     // 4. Advance Pooled FX Particles
