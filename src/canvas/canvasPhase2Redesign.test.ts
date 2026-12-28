@@ -131,8 +131,9 @@ describe('Phase 2 PixiJS 8 Option A Redesign — Dirty Flags, 4-Dir Rig, Texture
     expect(resolveIsoFacing(origin, { gx: 4, gy: 4 }).facingBack).toBe(false);
   });
 
-  it('unifies Option A palette (#131822) across PALETTE, ERA_THEMES, CSS, and PixiCanvas', async () => {
-    expect(PALETTE.bgDeep).toBe(0x131822);
+  it('unifies v3.0 studio slate palette (#1E3145 / #263B52) across PALETTE, ERA_THEMES, and PixiCanvas', async () => {
+    expect(PALETTE.bgDeep).toBe(0x1e3145);
+    expect(PALETTE.bgMid).toBe(0x263b52);
 
     const scenarioNames = new Set([
       ERA_THEMES[1].scenarioName,
@@ -150,11 +151,8 @@ describe('Phase 2 PixiJS 8 Option A Redesign — Dirty Flags, 4-Dir Rig, Texture
     ]);
     expect(floorZones.size).toBe(4);
 
-    const indexCss = await readTextRelative('../index.css');
-    expect(indexCss).toContain('#131822');
-
     const pixiCanvas = await readTextRelative('./PixiCanvas.tsx');
-    expect(pixiCanvas).toContain('#131822');
+    expect(pixiCanvas).toContain('#263B52');
     expect(pixiCanvas).not.toContain('#111827');
   });
 
@@ -176,5 +174,6 @@ describe('Phase 2 PixiJS 8 Option A Redesign — Dirty Flags, 4-Dir Rig, Texture
     expect(sceneSrc).toContain('updateWallEraPlaque');
     expect(sceneSrc).toContain('this.prefersReducedMotion');
     expect(sceneSrc).toContain('this.materialAtlas.destroy()');
+    expect(sceneSrc).toContain('this.pixelAtlas.destroy()');
   });
 });

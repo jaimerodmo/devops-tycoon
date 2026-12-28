@@ -1,0 +1,482 @@
+import type { EraId } from '../../data/index.ts';
+import { HALF_TILE_H, HALF_TILE_W, TILE_H, TILE_W } from '../isoMath.ts';
+import { ERA_THEMES, PALETTE } from '../palette.ts';
+import type { PixelAtlas } from './pixelAtlas.ts';
+import {
+  DEFAULT_PIXEL_INK_RGBA,
+  PixelBuffer,
+  hexToRgba,
+  hueShiftShade,
+  rgbaAlpha,
+} from './pixelBuffer.ts';
+
+/**
+ * Deterministic room bakery producing pixel-art architectural tiles, perforated cold-aisle
+ * grates, warm DevOps Office flooring, wall fixtures, and overhead tray packet sprites.
+ *
+ * Strictly applies CEO quality mandates:
+ * - Hue-shifted shading toward cool slate-blue (#18222D / #1E3145) — never muddy pure black
+ * - Selective 1px outer outlines (`#18222D` sel-out)
+ * - Micro-level pixel craft: seams, corner rivets, real perforated grate holes, bevels
+ */
+
+export function buildFloorTileBuffer(
+  baseHex: number,
+  seamHex: number,
+  era: EraId,
+  variant: 'a' | 'b',
+): PixelBuffer {
+  const buf = new PixelBuffer(TILE_W, TILE_H);
+  const baseRgba = hexToRgba(baseHex);
+  const seamRgba = hexToRgba(seamHex);
+  const ditherRgba = hexToRgba(hueShiftShade(baseHex, variant === 'a' ? -0.05 : -0.08));
+  const hiRgba = hexToRgba(hueShiftShade(baseHex, 0.22));
+  const loRgba = hexToRgba(hueShiftShade(baseHex, -0.14));
+
+  // Base seamless 64x32 diamond
+  buf.fillIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W, HALF_TILE_H, baseRgba);
+
+  // Subtle era-specific micro-texture inside the diamond
+  if (era === 1) {
+    // Concrete speckles (deterministic hash pattern)
+    for (let y = 2; y < TILE_H - 2; y++) {
+      for (let x = 4; x < TILE_W - 4; x++) {
+        if (rgbaAlpha(buf.getPixel(x, y)) === 0) continue;
+        const h = ((x * 73 + y * 151 + (variant === 'a' ? 11 : 29)) >>> 0) % 23;
+        if (h === 0) buf.setPixel(x, y, ditherRgba);
+        else if (h === 12) buf.setPixel(x, y, hiRgba);
+      }
+    }
+  } else if (era === 2 || era === 3) {
+    // Subtle Bayer 2x2 satin panel sheen across center of tile
+    for (let y = 5; y < TILE_H - 5; y++) {
+      for (let x = 10; x < TILE_W - 10; x++) {
+        if (rgbaAlpha(buf.getPixel(x, y)) === 0) continue;
+        if (((x + y) & 3) === 0 && (x & 1) === 0) {
+          buf.setPixel(x, y, ditherRgba);
+        }
+      }
+    }
+  } else {
+    // Era 4 crisp ceramic/graphite matte sheen with center specular strip
+    for (let i = -8; i <= 8; i += 2) {
+      const px = HALF_TILE_W + i;
+      const py = HALF_TILE_H - Math.round(i * 0.25) - 2;
+      if (rgbaAlpha(buf.getPixel(px, py)) > 0) {
+        buf.setPixel(px, py, hexToRgba(hueShiftShade(baseHex, 0.14), 160));
+      }
+    }
+  }
+
+  // Crisp 1px stepped mortar / panel seam around the outer diamond
+  buf.strokeIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W, HALF_TILE_H, seamRgba);
+
+  // Subtle top-left bevel highlight (light comes from top-left)
+  for (let i = 1; i < HALF_TILE_H - 1; i++) {
+    const px = HALF_TILE_W - i * 2;
+    const py = i + 1;
+    if (rgbaAlpha(buf.getPixel(px, py)) > 0) {
+      buf.setPixel(px, py, hiRgba);
+    }
+  }
+
+  // Raised floor corner fasteners / mounting rivets (Era 2–4 technical tiles)
+  if (era >= 2) {
+    const rivets: readonly [number, number][] = [
+      [HALF_TILE_W - 1, 3],
+      [HALF_TILE_W, 3],
+      [HALF_TILE_W - 1, TILE_H - 4],
+      [HALF_TILE_W, TILE_H - 4],
+      [6, HALF_TILE_H],
+      [TILE_W - 7, HALF_TILE_H],
+    ];
+    for (const [rx, ry] of rivets) {
+      buf.setPixel(rx, ry, loRgba);
+    }
+  }
+
+  return buf;
+}
+
+/**
+ * Builds a real perforated cold-aisle floor grate tile (64x32 exact) with recessed metal
+ * frame bevel, dark cool-slate perforation holes, and crisp 1px metallic cross-ribs.
+ */
+export function buildColdAisleGrateBuffer(
+  grateBaseHex: number,
+  grateHoleHex: number,
+  frameHex: number,
+  accentHex: number,
+  hasAccentTrim: boolean,
+): PixelBuffer {
+  const buf = new PixelBuffer(TILE_W, TILE_H);
+  const frameRgba = hexToRgba(frameHex);
+  const grateRgba = hexToRgba(grateBaseHex);
+  const holeRgba = hexToRgba(grateHoleHex);
+  const holeDeepRgba = hexToRgba(hueShiftShade(grateHoleHex, -0.35));
+  const ribHiRgba = hexToRgba(hueShiftShade(grateBaseHex, 0.28));
+  const innerBevelDark = hexToRgba(hueShiftShade(grateBaseHex, -0.32));
+  const trimRgba = hexToRgba(accentHex, 200);
+
+  // Outer raised tile rim
+  buf.fillIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W, HALF_TILE_H, frameRgba);
+  buf.strokeIsoDiamond(
+    HALF_TILE_W,
+    HALF_TILE_H,
+    HALF_TILE_W,
+    HALF_TILE_H,
+    hexToRgba(hueShiftShade(frameHex, -0.36)),
+  );
+
+  // Recessed steel grate inset
+  buf.fillIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W - 4, HALF_TILE_H - 2, innerBevelDark);
+  buf.fillIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W - 6, HALF_TILE_H - 3, grateRgba);
+
+  // Real isometric grid of perforated ventilation holes
+  for (let u = -4; u <= 4; u++) {
+    for (let v = -4; v <= 4; v++) {
+      if (Math.abs(u) + Math.abs(v) > 5) continue;
+      const hx = HALF_TILE_W + (u - v) * 4;
+      const hy = HALF_TILE_H + (u + v) * 2;
+      if (hx < 8 || hx >= TILE_W - 9 || hy < 4 || hy >= TILE_H - 5) continue;
+      // 2x1 perforated slot with cool-dark interior + top shadow rim
+      buf.setPixel(hx, hy - 1, holeDeepRgba);
+      buf.setPixel(hx + 1, hy - 1, holeDeepRgba);
+      buf.setPixel(hx, hy, holeRgba);
+      buf.setPixel(hx + 1, hy, holeRgba);
+      // 1px metallic catchlight on lower-right edge of rib
+      buf.setPixel(hx + 2, hy, ribHiRgba);
+    }
+  }
+
+  // Optional subtle cyan/emerald airflow accent bevel for Era 3–4
+  if (hasAccentTrim) {
+    buf.strokeIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W - 5, HALF_TILE_H - 2, trimRgba);
+  }
+
+  return buf;
+}
+
+/**
+ * Builds warm DevOps Office / Breakroom floor tiles (64x32 exact) contrasting gently against
+ * the cool industrial CPD technical floor.
+ */
+export function buildOfficeTileBuffer(variant: 'a' | 'b'): PixelBuffer {
+  const baseHex = variant === 'a' ? PALETTE.officeTileA : PALETTE.officeTileB;
+  const seamHex = hueShiftShade(baseHex, -0.22);
+  const grainHex = hueShiftShade(baseHex, variant === 'a' ? -0.07 : 0.08);
+  const hiHex = hueShiftShade(baseHex, 0.2);
+
+  const buf = new PixelBuffer(TILE_W, TILE_H);
+  buf.fillIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W, HALF_TILE_H, hexToRgba(baseHex));
+
+  // Subtle warm laminate / ceramic speckle
+  for (let y = 2; y < TILE_H - 2; y++) {
+    for (let x = 4; x < TILE_W - 4; x++) {
+      if (rgbaAlpha(buf.getPixel(x, y)) === 0) continue;
+      if (((x + y * 3) & 7) === 0) {
+        buf.setPixel(x, y, hexToRgba(grainHex));
+      }
+    }
+  }
+
+  // Top-left gentle light bevel
+  for (let i = 1; i < HALF_TILE_H - 1; i++) {
+    const px = HALF_TILE_W - i * 2;
+    const py = i + 1;
+    if (rgbaAlpha(buf.getPixel(px, py)) > 0) {
+      buf.setPixel(px, py, hexToRgba(hiHex));
+    }
+  }
+
+  buf.strokeIsoDiamond(HALF_TILE_W, HALF_TILE_H, HALF_TILE_W, HALF_TILE_H, hexToRgba(seamHex));
+  return buf;
+}
+
+/**
+ * Glowing emerald `EXIT` sign mounted above the CPD security door.
+ */
+export function buildExitSignBuffer(isLit: boolean): PixelBuffer {
+  const buf = new PixelBuffer(26, 12);
+  const housingHex = isLit ? 0x22c55e : 0x3b4d5e;
+  const housingShade = hueShiftShade(housingHex, -0.35);
+  const textRgba = hexToRgba(isLit ? 0xf8fafc : 0x7c8e9e);
+
+  buf.fillRect(1, 1, 24, 9, hexToRgba(housingHex));
+  buf.drawHLine(1, 24, 9, hexToRgba(housingShade));
+  buf.drawHLine(1, 24, 1, hexToRgba(hueShiftShade(housingHex, 0.35)));
+
+  // Crisp 3x5 pixel letters: E X I T
+  const glyph = [
+    '###.#.#.###.###',
+    '#...#.#..#...#.',
+    '##...#...#...#.',
+    '#...#.#..#...#.',
+    '###.#.#.###..#.',
+  ];
+  buf.stampSprite(glyph, { '#': textRgba }, 5, 3);
+  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  return buf;
+}
+
+/**
+ * Analog wall clock mounted in the CPD / NOC area.
+ */
+export function buildWallClockBuffer(): PixelBuffer {
+  const buf = new PixelBuffer(16, 16);
+  const bezel = hexToRgba(0x526478);
+  const bezelHi = hexToRgba(0x9cb0c4);
+  const face = hexToRgba(0xeef4fa);
+  const faceShade = hexToRgba(0xcbd8e6);
+  const hand = hexToRgba(0x18222d);
+  const redSec = hexToRgba(0xef4444);
+
+  const cx = 7.5;
+  const cy = 7.5;
+  for (let y = 1; y <= 14; y++) {
+    for (let x = 1; x <= 14; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d <= 6.2) {
+        if (d >= 4.8) {
+          buf.setPixel(x, y, x + y < 14 ? bezelHi : bezel);
+        } else {
+          buf.setPixel(x, y, y < 5 ? faceShade : face);
+        }
+      }
+    }
+  }
+  // Cardinal tick marks
+  buf.setPixel(7, 3, hand);
+  buf.setPixel(8, 3, hand);
+  buf.setPixel(7, 12, hand);
+  buf.setPixel(3, 7, hand);
+  buf.setPixel(12, 7, hand);
+  // Hour & minute hands (10:10 iconic pose)
+  buf.drawLine(7, 7, 5, 5, hand);
+  buf.drawLine(7, 7, 10, 5, hand);
+  buf.setPixel(7, 8, redSec);
+  buf.setPixel(7, 7, hand);
+  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  return buf;
+}
+
+/**
+ * Wall-mounted red CO2 fire extinguisher with pressure gauge, hose, and metal bracket.
+ */
+export function buildFireExtinguisherBuffer(): PixelBuffer {
+  const buf = new PixelBuffer(14, 22);
+  const redBase = hexToRgba(0xde3b3b);
+  const redHi = hexToRgba(0xff7878);
+  const redShade = hexToRgba(hueShiftShade(0xde3b3b, -0.45));
+  const metal = hexToRgba(0x8a9bad);
+  const nozzle = hexToRgba(0x283545);
+  const label = hexToRgba(0xf4f7fb);
+
+  // Cylinder body
+  buf.fillRect(4, 6, 6, 13, redBase);
+  buf.drawVLine(4, 6, 18, redHi);
+  buf.drawVLine(9, 6, 18, redShade);
+  buf.fillRect(5, 5, 4, 1, redBase);
+  // Label stripe
+  buf.fillRect(5, 10, 4, 5, label);
+  buf.drawHLine(5, 8, 12, hexToRgba(0xef4444));
+  // Rounded base bevel
+  buf.drawHLine(5, 8, 19, redShade);
+  // Valve neck & lever
+  buf.fillRect(6, 3, 2, 2, metal);
+  buf.drawHLine(5, 9, 2, nozzle);
+  // Side hose
+  buf.drawVLine(10, 4, 11, nozzle);
+  buf.setPixel(11, 11, nozzle);
+  buf.setPixel(11, 12, nozzle);
+  // Bracket
+  buf.drawHLine(3, 10, 15, metal);
+
+  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  return buf;
+}
+
+/**
+ * Wall exhaust louver / extractor fan (2-frame gentle spinning indicator).
+ */
+export function buildExtractorBuffer(frame: 0 | 1): PixelBuffer {
+  const buf = new PixelBuffer(22, 18);
+  const frameHex = 0x8ea0b2;
+  const frameHi = hueShiftShade(frameHex, 0.28);
+  const frameDark = hueShiftShade(frameHex, -0.35);
+  const interior = hexToRgba(0x212f3f);
+  const blade = hexToRgba(0x5b6e82);
+  const bladeHi = hexToRgba(0x889cb0);
+
+  buf.fillRect(1, 1, 20, 16, hexToRgba(frameHex));
+  buf.drawHLine(1, 20, 1, hexToRgba(frameHi));
+  buf.drawVLine(1, 1, 16, hexToRgba(frameHi));
+  buf.drawHLine(1, 20, 16, hexToRgba(frameDark));
+  buf.drawVLine(20, 1, 16, hexToRgba(frameDark));
+
+  // Recessed vent chamber
+  buf.fillRect(3, 3, 16, 12, interior);
+  // Fan cross blades rotating between frame 0 and 1
+  if (frame === 0) {
+    buf.fillRect(9, 4, 4, 10, blade);
+    buf.fillRect(5, 7, 12, 4, bladeHi);
+  } else {
+    buf.drawLine(6, 4, 15, 13, bladeHi);
+    buf.drawLine(7, 4, 16, 13, blade);
+    buf.drawLine(15, 4, 6, 13, bladeHi);
+    buf.drawLine(14, 4, 5, 13, blade);
+  }
+  // Louver slats across the front
+  for (const ly of [5, 8, 11, 13]) {
+    buf.drawHLine(3, 18, ly, hexToRgba(0x6c7f92, 180));
+  }
+  buf.fillRect(9, 7, 4, 4, hexToRgba(0x3a4b5d));
+  buf.setPixel(10, 8, bladeHi);
+
+  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  return buf;
+}
+
+/**
+ * Industrial wall-mounted electrical panel ("Cuadro Eléctrico") sprite with bevels,
+ * high-voltage warning triangle, status LED, and side breaker lever.
+ */
+export function buildElectricalPanelBuffer(
+  state: 'normal' | 'overload' | 'tripped',
+): PixelBuffer {
+  const buf = new PixelBuffer(30, 38);
+  const bodyHex =
+    state === 'overload' ? 0x6b4d2a : state === 'tripped' ? 0x3b4858 : 0x5c7084;
+  const topHex = hueShiftShade(bodyHex, 0.28);
+  const sideHex = hueShiftShade(bodyHex, -0.32);
+  const doorHex = hueShiftShade(bodyHex, -0.1);
+  const ledHex =
+    state === 'tripped' ? 0xef4444 : state === 'overload' ? 0xfbbf24 : 0x22c55e;
+
+  // Top bevel lid
+  buf.fillRect(2, 2, 23, 3, hexToRgba(topHex));
+  // Front door plate
+  buf.fillRect(2, 5, 22, 30, hexToRgba(bodyHex));
+  buf.fillRect(4, 7, 18, 26, hexToRgba(doorHex));
+  // Top-left specular seam
+  buf.drawHLine(4, 21, 7, hexToRgba(hueShiftShade(bodyHex, 0.35)));
+  buf.drawVLine(4, 7, 32, hexToRgba(hueShiftShade(bodyHex, 0.24)));
+  // Side depth face
+  buf.fillRect(24, 3, 3, 32, hexToRgba(sideHex));
+
+  // Status indicator LED + latch
+  buf.fillRect(6, 9, 4, 3, hexToRgba(0x1e293b));
+  buf.fillRect(7, 10, 2, 1, hexToRgba(ledHex));
+  // Small volt meter bar
+  buf.fillRect(12, 9, 8, 4, hexToRgba(0x182635));
+  buf.drawHLine(13, state === 'tripped' ? 14 : 18, 11, hexToRgba(ledHex));
+
+  // Iconic yellow high-voltage warning triangle
+  const warnYel = hexToRgba(0xfacc15);
+  const warnInk = hexToRgba(0x18222d);
+  buf.stampSprite(
+    [
+      '...#...',
+      '..###..',
+      '..#!#..',
+      '.##!##.',
+      '.#####.',
+      '###!###',
+    ],
+    { '#': warnYel, '!': warnInk },
+    9,
+    16,
+  );
+
+  // Vent louvers on bottom of cabinet
+  for (const ly of [25, 27, 29]) {
+    buf.drawHLine(6, 19, ly, hexToRgba(0x283645));
+    buf.drawHLine(6, 19, ly + 1, hexToRgba(hueShiftShade(bodyHex, 0.16), 120));
+  }
+
+  // Right-side breaker lever (up = ON, down = TRIPPED)
+  const leverY = state === 'tripped' ? 22 : 13;
+  buf.fillRect(26, 16, 2, 3, hexToRgba(0x283645));
+  buf.drawVLine(27, Math.min(16, leverY), Math.max(18, leverY), hexToRgba(0x94a3b8));
+  buf.fillRect(26, leverY, 3, 3, hexToRgba(state === 'tripped' ? 0xef4444 : 0x22c55e));
+
+  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  return buf;
+}
+
+/**
+ * Tiny crisp 4x4 pixel data packet (2x2 bright core + 1px `#18222D` outline) traveling
+ * along overhead cable trays.
+ */
+export function buildPacketBuffer(colorHex: number): PixelBuffer {
+  const buf = new PixelBuffer(4, 4);
+  const hi = hexToRgba(hueShiftShade(colorHex, 0.42));
+  const core = hexToRgba(colorHex);
+  buf.setPixel(1, 1, hi);
+  buf.setPixel(2, 1, core);
+  buf.setPixel(1, 2, core);
+  buf.setPixel(2, 2, core);
+  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  return buf;
+}
+
+/**
+ * Bakes all Phase 1 room architecture textures into the provided `PixelAtlas` and flushes once.
+ */
+export function bakeRoomAtlas(atlas: PixelAtlas): void {
+  const eras: readonly EraId[] = [1, 2, 3, 4];
+
+  for (const era of eras) {
+    const theme = ERA_THEMES[era];
+    atlas.pack(
+      `floor:e${era}:a`,
+      buildFloorTileBuffer(theme.floorAisleA, theme.floorGridLine, era, 'a'),
+    );
+    atlas.pack(
+      `floor:e${era}:b`,
+      buildFloorTileBuffer(theme.floorAisleB, theme.floorGridLine, era, 'b'),
+    );
+    atlas.pack(
+      `floor:e${era}:zone_a`,
+      buildFloorTileBuffer(theme.floorZoneA, theme.floorGridLine, era, 'a'),
+    );
+    atlas.pack(
+      `floor:e${era}:zone_b`,
+      buildFloorTileBuffer(theme.floorZoneB, theme.floorGridLine, era, 'b'),
+    );
+    atlas.pack(
+      `floor:e${era}:grate`,
+      buildColdAisleGrateBuffer(
+        theme.grateBase,
+        theme.grateHole,
+        theme.floorAisleB,
+        theme.accentColor,
+        era >= 3,
+      ),
+    );
+  }
+
+  // DevOps Office warm tiles (shared across eras)
+  atlas.pack('floor:office:a', buildOfficeTileBuffer('a'));
+  atlas.pack('floor:office:b', buildOfficeTileBuffer('b'));
+
+  // Architectural wall fixtures
+  atlas.pack('fixture:exit_sign:on', buildExitSignBuffer(true));
+  atlas.pack('fixture:exit_sign:off', buildExitSignBuffer(false));
+  atlas.pack('fixture:clock', buildWallClockBuffer());
+  atlas.pack('fixture:extinguisher', buildFireExtinguisherBuffer());
+  atlas.pack('fixture:extractor:0', buildExtractorBuffer(0));
+  atlas.pack('fixture:extractor:1', buildExtractorBuffer(1));
+  atlas.pack('fixture:elec_panel:normal', buildElectricalPanelBuffer('normal'));
+  atlas.pack('fixture:elec_panel:overload', buildElectricalPanelBuffer('overload'));
+  atlas.pack('fixture:elec_panel:tripped', buildElectricalPanelBuffer('tripped'));
+
+  // Overhead tray pixel packets
+  atlas.pack('packet:cyan', buildPacketBuffer(PALETTE.cableCyan));
+  atlas.pack('packet:orange', buildPacketBuffer(PALETTE.cableOrange));
+  atlas.pack('packet:yellow', buildPacketBuffer(PALETTE.cableYellow));
+  atlas.pack('packet:green', buildPacketBuffer(PALETTE.cableGreen));
+  atlas.pack('packet:red', buildPacketBuffer(PALETTE.cableRed));
+
+  atlas.flush();
+}

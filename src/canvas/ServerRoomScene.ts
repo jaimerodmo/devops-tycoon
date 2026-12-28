@@ -1,4 +1,4 @@
-import { Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
 import type { Application } from 'pixi.js';
 import type { SoundEffectId } from '../audio/index.ts';
 import {
@@ -60,8 +60,11 @@ import {
   GRID_SIZE,
   HALF_TILE_H,
   HALF_TILE_W,
+  isColdAisleGrateTile,
+  isOfficeTile,
   isoToScreen,
   NETWORK_SLOTS,
+  OFFICE_BOUNDS,
   POWER_SLOTS,
   tileKey,
   WALL_HEIGHT,
@@ -76,6 +79,7 @@ import {
 } from './palette.ts';
 import { createMaterialTextureAtlas } from './materialTextures.ts';
 import type { MaterialTextureAtlas } from './materialTextures.ts';
+import { bakeRoomAtlas, PixelAtlas } from './pixelArt/index.ts';
 import {
   computeElectricalBuses,
   computeThermalField,
@@ -271,17 +275,22 @@ export class ServerRoomScene {
   private readonly onOpenPowerPanel: () => void;
   private readonly onSceneSound: (sfx: SoundEffectId) => void;
   private readonly materialAtlas: MaterialTextureAtlas;
+  private readonly pixelAtlas: PixelAtlas;
 
   private readonly root = new Container();
   private readonly bgFill = new Graphics();
   private readonly worldContainer = new Container();
 
   private readonly roomLayer = new Graphics();
+  private readonly roomTileLayer = new Container();
+  private readonly floorConduitLayer = new Graphics();
+  private readonly wallFixtureLayer = new Container();
   private readonly tacticalFloorLayer = new Graphics();
   private readonly doorLayer = new Container();
   private readonly slotHintLayer = new Container();
   private readonly cableLayer = new Graphics();
   private readonly sortableLayer = new Container();
+  private readonly overheadTrayLayer = new Container();
   private readonly containmentLayer = new Container();
   private readonly tacticalTopLayer = new Container();
   private readonly tacticalDimOverlay = new Graphics();
@@ -318,10 +327,10 @@ export class ServerRoomScene {
     readonly patrolStart: GridPoint;
   }[] = CREW_ROLES.map((role, idx) => {
     const startPts: readonly GridPoint[] = [
-      { gx: 1, gy: 4 },
-      { gx: 4, gy: 1 },
+      { gx: 2, gy: 1 },
+      { gx: 4, gy: 3 },
       { gx: 5, gy: 5 },
-      { gx: 2, gy: 6 },
+      { gx: 6, gy: 7 },
     ];
     const sprite = new DevOpsEngineerSprite({
       hoodieColor: role.hoodieColorHex,
@@ -487,6 +496,8 @@ export class ServerRoomScene {
     this.onOpenPowerPanel = onOpenPowerPanel;
     this.onSceneSound = onSceneSound;
     this.materialAtlas = createMaterialTextureAtlas();
+    this.pixelAtlas = new PixelAtlas();
+    bakeRoomAtlas(this.pixelAtlas);
 
     this.prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -587,6 +598,10 @@ export class ServerRoomScene {
       ...this.crewSprites.map((c) => c.sprite.container),
     );
 
+    this.roomTileLayer.eventMode = 'none';
+    this.floorConduitLayer.eventMode = 'none';
+    this.wallFixtureLayer.eventMode = 'none';
+    this.overheadTrayLayer.eventMode = 'none';
     this.tacticalFloorLayer.eventMode = 'none';
     this.containmentLayer.eventMode = 'none';
     this.tacticalTopLayer.eventMode = 'none';
@@ -598,11 +613,15 @@ export class ServerRoomScene {
 
     this.worldContainer.addChild(
       this.roomLayer,
+      this.roomTileLayer,
+      this.floorConduitLayer,
+      this.wallFixtureLayer,
       this.tacticalFloorLayer,
       this.doorLayer,
       this.slotHintLayer,
       this.cableLayer,
       this.sortableLayer,
+      this.overheadTrayLayer,
       this.containmentLayer,
       this.tacticalTopLayer,
       this.particleLayer,
@@ -1680,8 +1699,10 @@ export class ServerRoomScene {
   public zoomIn(): void {
     if (this.destroyed) return;
     this.camTweenActive = false;
+    const steps = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    const nextStep = steps.find((s) => s > this.camZoom + 0.02) ?? MAX_ZOOM;
     this.setZoomAroundScreenPoint(
-      this.camZoom * 1.22,
+      nextStep,
       this.viewportW / 2,
       this.viewportH / 2,
     );
@@ -1691,8 +1712,16 @@ export class ServerRoomScene {
   public zoomOut(): void {
     if (this.destroyed) return;
     this.camTweenActive = false;
+    const steps = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    let prevStep = MIN_ZOOM;
+    for (let i = steps.length - 1; i >= 0; i--) {
+      if (steps[i] < this.camZoom - 0.02) {
+        prevStep = steps[i];
+        break;
+      }
+    }
     this.setZoomAroundScreenPoint(
-      this.camZoom / 1.22,
+      prevStep,
       this.viewportW / 2,
       this.viewportH / 2,
     );
@@ -1709,20 +1738,19 @@ export class ServerRoomScene {
     const usableW = Math.max(240, this.viewportW - 12);
     const usableH = Math.max(240, this.viewportH - topSafe - bottomSafe);
 
-    // 8x8 isometric CPD world span: width ~710px, height ~485px.
-    // On mobile portrait, zoom closer so the active CPD island fills the screen width crisply without clipping corners.
-    const fitW = usableW / (isCompact ? 595 : 700);
-    const fitH = usableH / 490;
+    // 10x10 isometric CPD world span at 64x32 tiles: width ~660px, height ~440px.
+    const fitW = usableW / (isCompact ? 620 : 680);
+    const fitH = usableH / 460;
     this.defaultZoom = Math.max(
       MIN_ZOOM,
       Math.min(
-        isCompact ? 0.78 : 1.18,
+        isCompact ? 0.78 : 1.25,
         isCompact ? Math.min(fitW, fitH * 1.15) : Math.min(fitW, fitH) * 1.02,
       ),
     );
     this.camZoom = this.defaultZoom;
     this.camX = this.viewportW / 2;
-    this.camY = topSafe + usableH * 0.5 - 104 * this.camZoom;
+    this.camY = topSafe + usableH * 0.5 - 110 * this.camZoom;
     this.cameraUserMoved = false;
     this.applyCameraTransform();
   }
@@ -1777,6 +1805,7 @@ export class ServerRoomScene {
         );
       }
     }
+    this.updateOverheadTrayAlpha();
   }
 
   /**
@@ -1797,7 +1826,17 @@ export class ServerRoomScene {
     if (this.destroyed) return;
     if (this.viewLens === lens) return;
     this.viewLens = lens;
+    this.updateOverheadTrayAlpha();
     this.redrawTacticalOverlay();
+  }
+
+  /**
+   * Auto-fades overhead cable trays to alpha 0.25 during focus mode or tactical lenses
+   * so racks, floor grates, thermal heatmaps and electrical buses stay unobscured.
+   */
+  private updateOverheadTrayAlpha(): void {
+    this.overheadTrayLayer.alpha =
+      this.focusTarget !== null || this.viewLens !== 'normal' ? 0.25 : 1.0;
   }
 
   public getViewLens(): TacticalViewLens {
@@ -2289,6 +2328,7 @@ export class ServerRoomScene {
     if (this.viewLens !== 'normal' || force) {
       this.redrawTacticalOverlay();
     }
+    this.updateOverheadTrayAlpha();
   }
 
   private processJuiceTransitions(state: GameState): void {
@@ -2851,19 +2891,19 @@ export class ServerRoomScene {
     const bottomCorner = isoToScreen(GRID_SIZE - 0.5, GRID_SIZE - 0.5);
     const leftCorner = isoToScreen(-0.5, GRID_SIZE - 0.5);
 
-    const slabDepth = 22;
+    const slabDepth = 18;
 
     // 0. Soft ambient drop shadow beneath the floating diorama island
     g.poly([
       topCorner.x,
-      topCorner.y + slabDepth + 14,
-      rightCorner.x + 12,
-      rightCorner.y + slabDepth + 16,
+      topCorner.y + slabDepth + 12,
+      rightCorner.x + 10,
+      rightCorner.y + slabDepth + 14,
       bottomCorner.x,
-      bottomCorner.y + slabDepth + 20,
-      leftCorner.x - 12,
-      leftCorner.y + slabDepth + 16,
-    ]).fill({ color: 0x020617, alpha: 0.48 });
+      bottomCorner.y + slabDepth + 16,
+      leftCorner.x - 10,
+      leftCorner.y + slabDepth + 14,
+    ]).fill({ color: PALETTE.pixelInk, alpha: 0.34 });
 
     // 1. Raised technical floor 3D slab sides (progressive Era theme grounding)
     g.poly([
@@ -2877,7 +2917,7 @@ export class ServerRoomScene {
       leftCorner.y + slabDepth,
     ])
       .fill({ color: theme.floorSlabLeft })
-      .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
+      .stroke({ color: PALETTE.outline, width: 2 });
 
     g.poly([
       bottomCorner.x,
@@ -2890,9 +2930,9 @@ export class ServerRoomScene {
       bottomCorner.y + slabDepth,
     ])
       .fill({ color: theme.floorSlabRight })
-      .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
+      .stroke({ color: PALETTE.outline, width: 2 });
 
-    // 2. Back-Left Metallic Wall (gx = -0.5, gy = -0.5 .. 7.5)
+    // 2. Back-Left Metallic Wall (gx = -0.5, gy = -0.5 .. GRID_SIZE - 0.5)
     g.poly([
       topCorner.x,
       topCorner.y - WALL_HEIGHT,
@@ -2904,9 +2944,9 @@ export class ServerRoomScene {
       topCorner.y,
     ])
       .fill({ color: theme.wallLeft })
-      .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
+      .stroke({ color: PALETTE.outline, width: 2 });
 
-    // 3. Back-Right Metallic Wall (gy = -0.5, gx = -0.5 .. 7.5)
+    // 3. Back-Right Metallic Wall (gy = -0.5, gx = -0.5 .. GRID_SIZE - 0.5)
     g.poly([
       topCorner.x,
       topCorner.y - WALL_HEIGHT,
@@ -2918,7 +2958,62 @@ export class ServerRoomScene {
       topCorner.y,
     ])
       .fill({ color: theme.wallRight })
-      .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
+      .stroke({ color: PALETTE.outline, width: 2 });
+
+    // 3b. Real architectural wall thickness caps (beveled top trim `#DCE4EC` / Era cap)
+    const capT = 8;
+    const capOuterTop = isoToScreen(-0.5 - 0.25, -0.5 - 0.25, WALL_HEIGHT);
+    const capOuterLeft = isoToScreen(-0.5 - 0.25, GRID_SIZE - 0.5, WALL_HEIGHT);
+    const capOuterRight = isoToScreen(GRID_SIZE - 0.5, -0.5 - 0.25, WALL_HEIGHT);
+    g.poly([
+      capOuterTop.x,
+      capOuterTop.y,
+      capOuterLeft.x,
+      capOuterLeft.y,
+      leftCorner.x,
+      leftCorner.y - WALL_HEIGHT,
+      topCorner.x,
+      topCorner.y - WALL_HEIGHT,
+    ])
+      .fill({ color: theme.wallCapTop })
+      .stroke({ color: PALETTE.outline, width: 1.5 });
+    g.poly([
+      capOuterTop.x,
+      capOuterTop.y,
+      capOuterRight.x,
+      capOuterRight.y,
+      rightCorner.x,
+      rightCorner.y - WALL_HEIGHT,
+      topCorner.x,
+      topCorner.y - WALL_HEIGHT,
+    ])
+      .fill({ color: theme.wallCapTop })
+      .stroke({ color: PALETTE.outline, width: 1.5 });
+    // Outer wall vertical end caps
+    g.poly([
+      capOuterLeft.x,
+      capOuterLeft.y,
+      leftCorner.x,
+      leftCorner.y - WALL_HEIGHT,
+      leftCorner.x,
+      leftCorner.y,
+      capOuterLeft.x,
+      capOuterLeft.y + WALL_HEIGHT + capT * 0.4,
+    ])
+      .fill({ color: theme.wallRight })
+      .stroke({ color: PALETTE.outline, width: 1.5 });
+    g.poly([
+      capOuterRight.x,
+      capOuterRight.y,
+      rightCorner.x,
+      rightCorner.y - WALL_HEIGHT,
+      rightCorner.x,
+      rightCorner.y,
+      capOuterRight.x,
+      capOuterRight.y + WALL_HEIGHT + capT * 0.4,
+    ])
+      .fill({ color: theme.floorSlabRight })
+      .stroke({ color: PALETTE.outline, width: 1.5 });
 
     // Soft overhead LED light wash falling down the upper third of both back walls (off during blackout)
     if (!isBreakerTripped) {
@@ -3510,53 +3605,148 @@ export class ServerRoomScene {
         .stroke({ color: 0x64748b, width: 1.4, alpha: 0.65 });
     }
 
-    // 4. 8x8 Illuminated Raised Technical Floor Tile Grid (evolves across Eras 1–4)
+    // 4. 10x10 Pixel-Art Raised Technical Floor, Perforated Cold-Aisle Grates & Warm DevOps Office
+    for (const child of this.roomTileLayer.removeChildren()) {
+      child.destroy();
+    }
+    this.floorConduitLayer.clear();
+    for (const child of this.wallFixtureLayer.removeChildren()) {
+      child.destroy();
+    }
+    for (const child of this.overheadTrayLayer.removeChildren()) {
+      child.destroy({ children: true });
+    }
+
     for (let gx = 0; gx < GRID_SIZE; gx++) {
       for (let gy = 0; gy < GRID_SIZE; gy++) {
         const center = isoToScreen(gx, gy);
-        const isAisle = gy === 1 || gy === 3 || gy === 5 || gx === 2;
         const checker = (gx + gy) % 2 === 0;
-        const fillColor = isAisle
+        const isOffice = isOfficeTile(gx, gy);
+        const isGrate = theme.hasColdAisleGrates && isColdAisleGrateTile(gx, gy);
+        const isAisle = gy === 1 || gy === 3 || gy === 5 || gx === 2;
+
+        const spriteId = isOffice
           ? checker
-            ? theme.floorAisleA
-            : theme.floorAisleB
-          : checker
-            ? theme.floorZoneA
-            : theme.floorZoneB;
+            ? 'floor:office:a'
+            : 'floor:office:b'
+          : isGrate
+            ? `floor:e${era}:grate`
+            : isAisle
+              ? checker
+                ? `floor:e${era}:a`
+                : `floor:e${era}:b`
+              : checker
+                ? `floor:e${era}:zone_a`
+                : `floor:e${era}:zone_b`;
 
-        drawIsoDiamond(g, center.x, center.y, HALF_TILE_W, HALF_TILE_H)
-          .fill({ color: fillColor })
-          .stroke({ color: theme.floorGridLine, width: 1.2, alpha: 0.85 });
-
-        // Perforated cooling aisle floor vents (gy = 3)
-        if (gy === 3 && gx >= 3 && gx <= 6) {
-          drawIsoDiamond(g, center.x, center.y, 13, 6.5)
-            .fill({ color: theme.accentColor, alpha: 0.14 })
-            .stroke({ color: theme.accentColor, width: 1.1, alpha: 0.48 });
+        const tex = this.pixelAtlas.getTexture(spriteId);
+        if (tex) {
+          const tileSprite = new Sprite(tex);
+          tileSprite.anchor.set(0.5, 0.5);
+          tileSprite.position.set(Math.round(center.x), Math.round(center.y));
+          this.roomTileLayer.addChild(tileSprite);
+        } else {
+          // Headless / fallback diamond matching exact 64x32 tile bounds
+          const fillColor = isOffice
+            ? checker
+              ? PALETTE.officeTileA
+              : PALETTE.officeTileB
+            : isGrate
+              ? theme.grateBase
+              : isAisle
+                ? checker
+                  ? theme.floorAisleA
+                  : theme.floorAisleB
+                : checker
+                  ? theme.floorZoneA
+                  : theme.floorZoneB;
+          drawIsoDiamond(g, center.x, center.y, HALF_TILE_W, HALF_TILE_H)
+            .fill({ color: fillColor })
+            .stroke({ color: theme.floorGridLine, width: 1, alpha: 0.9 });
         }
       }
     }
+
+    // 4b. Dedicated Floor Conduits Layer (generator power lines, Era 3–4 LED aisle guides)
+    const cg = this.floorConduitLayer;
+    // Generator / Power Bay red & dark slate floor conduits running toward Row 1/Row 2
+    const pwrOrigin = isoToScreen(2.2, 7.6);
+    const pwrMid = isoToScreen(2.2, 5.2);
+    const pwrEnd = isoToScreen(6.2, 5.2);
+    cg.moveTo(pwrOrigin.x, pwrOrigin.y)
+      .lineTo(pwrMid.x, pwrMid.y)
+      .lineTo(pwrEnd.x, pwrEnd.y)
+      .stroke({ color: PALETTE.pixelInk, width: 5, alpha: 0.55 });
+    cg.moveTo(pwrOrigin.x, pwrOrigin.y)
+      .lineTo(pwrMid.x, pwrMid.y)
+      .lineTo(pwrEnd.x, pwrEnd.y)
+      .stroke({ color: PALETTE.cableRed, width: 2, alpha: isBreakerTripped ? 0.45 : 0.85 });
 
     // Era 3+ glowing sub-floor aisle light channels along main walkways
     if (theme.hasFloorChannels && !isBreakerTripped) {
       const chColor = theme.accentColor;
       const aislePaths: readonly [Point2D, Point2D][] = [
-        [isoToScreen(2.0, 0.2), isoToScreen(2.0, 6.8)],
+        [isoToScreen(2.0, 0.2), isoToScreen(2.0, 6.2)],
         [isoToScreen(2.5, 3.0), isoToScreen(6.5, 3.0)],
         [isoToScreen(2.5, 5.0), isoToScreen(6.5, 5.0)],
       ];
       for (const [a, b] of aislePaths) {
-        g.moveTo(a.x, a.y)
+        cg.moveTo(a.x, a.y)
           .lineTo(b.x, b.y)
-          .stroke({ color: chColor, width: 4.4, alpha: 0.2 });
-        g.moveTo(a.x, a.y)
+          .stroke({ color: chColor, width: 4, alpha: 0.18 });
+        cg.moveTo(a.x, a.y)
           .lineTo(b.x, b.y)
-          .stroke({ color: chColor, width: 1.6, alpha: 0.78 });
+          .stroke({ color: chColor, width: 1.5, alpha: 0.82 });
       }
     }
 
+    // 4c. Low Cutaway DevOps Office Partition Wall separating CPD floor from warm Office zone
+    const offWallTopL = isoToScreen(OFFICE_BOUNDS.minGx - 0.5, OFFICE_BOUNDS.minGy - 0.5);
+    const offWallTopR = isoToScreen(OFFICE_BOUNDS.maxGx + 0.5, OFFICE_BOUNDS.minGy - 0.5);
+    const offWallDoorGap = isoToScreen(OFFICE_BOUNDS.minGx + 0.65, OFFICE_BOUNDS.minGy - 0.5);
+    const partH = 26;
+    // Right segment of office partition (keeps doorway open at gx = 6.0..6.65)
+    g.poly([
+      offWallDoorGap.x,
+      offWallDoorGap.y - partH,
+      offWallTopR.x,
+      offWallTopR.y - partH,
+      offWallTopR.x,
+      offWallTopR.y,
+      offWallDoorGap.x,
+      offWallDoorGap.y,
+    ])
+      .fill({ color: theme.wallLeft })
+      .stroke({ color: PALETTE.outline, width: 1.5 });
+    // Top cap on office cutaway partition
+    g.poly([
+      offWallDoorGap.x,
+      offWallDoorGap.y - partH - 3,
+      offWallTopR.x,
+      offWallTopR.y - partH - 3,
+      offWallTopR.x,
+      offWallTopR.y - partH,
+      offWallDoorGap.x,
+      offWallDoorGap.y - partH,
+    ])
+      .fill({ color: theme.wallCapTop })
+      .stroke({ color: PALETTE.outline, width: 1 });
+    // Wood doorframe post & corner anchor
+    g.poly([
+      offWallTopL.x - 2,
+      offWallTopL.y - partH,
+      offWallTopL.x + 2,
+      offWallTopL.y - partH,
+      offWallTopL.x + 2,
+      offWallTopL.y,
+      offWallTopL.x - 2,
+      offWallTopL.y,
+    ])
+      .fill({ color: PALETTE.woodDark })
+      .stroke({ color: PALETTE.outline, width: 1 });
+
     // Subtle wall-floor Ambient Occlusion (AO) strips anchoring back walls to technical floor
-    const aoDepth = 0.36;
+    const aoDepth = 0.34;
     const aoLOuter = isoToScreen(-0.5, -0.5);
     const aoLLeft = isoToScreen(-0.5, GRID_SIZE - 0.5);
     const aoLInnerLeft = isoToScreen(-0.5 + aoDepth, GRID_SIZE - 0.5);
@@ -3566,7 +3756,7 @@ export class ServerRoomScene {
       aoLLeft.x, aoLLeft.y,
       aoLInnerLeft.x, aoLInnerLeft.y,
       aoLInnerTop.x, aoLInnerTop.y,
-    ]).fill({ color: 0x090d14, alpha: 0.22 });
+    ]).fill({ color: PALETTE.pixelInk, alpha: 0.16 });
 
     const aoRRight = isoToScreen(GRID_SIZE - 0.5, -0.5);
     const aoRInnerRight = isoToScreen(GRID_SIZE - 0.5, -0.5 + aoDepth);
@@ -3575,7 +3765,103 @@ export class ServerRoomScene {
       aoRRight.x, aoRRight.y,
       aoRInnerRight.x, aoRInnerRight.y,
       aoLInnerTop.x, aoLInnerTop.y,
-    ]).fill({ color: 0x090d14, alpha: 0.2 });
+    ]).fill({ color: PALETTE.pixelInk, alpha: 0.14 });
+
+    // 4d. Pre-baked Pixel-Art Wall Fixtures (EXIT sign, clock, extinguisher, extractors, electrical panel overlay)
+    const addWallFixture = (id: string, gx: number, gy: number, elev: number): void => {
+      const tex = this.pixelAtlas.getTexture(id);
+      if (!tex) return;
+      const pt = isoToScreen(gx, gy, elev);
+      const sp = new Sprite(tex);
+      sp.anchor.set(0.5, 0.5);
+      sp.position.set(Math.round(pt.x), Math.round(pt.y));
+      this.wallFixtureLayer.addChild(sp);
+    };
+    addWallFixture(isBreakerTripped ? 'fixture:exit_sign:off' : 'fixture:exit_sign:on', -0.46, DOOR_WALL_GY, 73);
+    addWallFixture('fixture:clock', 7.8, -0.46, 72);
+    addWallFixture('fixture:extinguisher', 8.9, -0.46, 30);
+    addWallFixture('fixture:extractor:0', 1.1, -0.46, 74);
+    addWallFixture('fixture:extractor:1', 8.2, -0.46, 56);
+    const elecFixtureId = isBreakerTripped
+      ? 'fixture:elec_panel:tripped'
+      : isElectricalOverload
+        ? 'fixture:elec_panel:overload'
+        : 'fixture:elec_panel:normal';
+    addWallFixture(elecFixtureId, 1.89, -0.34, 67);
+
+    // 4e. Overhead Multicolor Ladder Cable Trays (`overheadTrayLayer`, auto-fades to alpha 0.25)
+    const trayG = new Graphics();
+    const trayElev = WALL_HEIGHT - 14;
+    const trayColors: readonly number[] = [
+      PALETTE.cableCyan,
+      PALETTE.cableOrange,
+      PALETTE.cableYellow,
+      PALETTE.cableGreen,
+      PALETTE.cableRed,
+    ];
+    const activeBundles = Math.min(trayColors.length, Math.max(1, theme.overheadCableCount));
+
+    const drawOverheadLadderRun = (startGx: number, startGy: number, endGx: number, endGy: number): void => {
+      const p0 = isoToScreen(startGx, startGy, trayElev);
+      const p1 = isoToScreen(endGx, endGy, trayElev);
+      const sideOffset = 5;
+      // Tray dark outer rails
+      trayG
+        .moveTo(p0.x, p0.y - sideOffset)
+        .lineTo(p1.x, p1.y - sideOffset)
+        .moveTo(p0.x, p0.y + sideOffset)
+        .lineTo(p1.x, p1.y + sideOffset)
+        .stroke({ color: PALETTE.pixelInk, width: 3.5 });
+      trayG
+        .moveTo(p0.x, p0.y - sideOffset)
+        .lineTo(p1.x, p1.y - sideOffset)
+        .moveTo(p0.x, p0.y + sideOffset)
+        .lineTo(p1.x, p1.y + sideOffset)
+        .stroke({ color: PALETTE.trayMetalLight, width: 1.5 });
+      // Cross rungs
+      const steps = 8;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const rx = p0.x + (p1.x - p0.x) * t;
+        const ry = p0.y + (p1.y - p0.y) * t;
+        trayG
+          .moveTo(rx, ry - sideOffset)
+          .lineTo(rx, ry + sideOffset)
+          .stroke({ color: PALETTE.trayMetalDark, width: 1.2 });
+      }
+      // Crisp multicolor cable bundles inside ladder
+      for (let b = 0; b < activeBundles; b++) {
+        const spread = (b - (activeBundles - 1) / 2) * 2;
+        trayG
+          .moveTo(p0.x, p0.y + spread)
+          .lineTo(p1.x, p1.y + spread)
+          .stroke({ color: trayColors[b], width: 1.4, alpha: isBreakerTripped ? 0.5 : 0.95 });
+      }
+    };
+
+    // Backbone ladder tray along left wall connecting to Row 1 (gy=2) and Row 2 (gy=4)
+    drawOverheadLadderRun(0.3, 1.0, 0.3, 5.0);
+    drawOverheadLadderRun(0.3, 2.0, 6.4, 2.0);
+    if (tierConfig.maxCabinets >= 6 || era >= 2) {
+      drawOverheadLadderRun(0.3, 4.0, 6.4, 4.0);
+    }
+
+    // Clean vertical cable drops into rack rows
+    const dropSlots = COMPUTE_SLOTS.slice(0, Math.min(8, tierConfig.maxCabinets));
+    for (let i = 0; i < dropSlots.length; i++) {
+      const slot = dropSlots[i];
+      const topPt = isoToScreen(slot.gx, slot.gy, trayElev);
+      const botPt = isoToScreen(slot.gx, slot.gy, 58);
+      trayG
+        .moveTo(topPt.x, topPt.y)
+        .lineTo(botPt.x, botPt.y)
+        .stroke({ color: PALETTE.pixelInk, width: 3.2, alpha: 0.72 });
+      trayG
+        .moveTo(topPt.x, topPt.y)
+        .lineTo(botPt.x, botPt.y)
+        .stroke({ color: trayColors[i % activeBundles], width: 1.3, alpha: isBreakerTripped ? 0.45 : 0.9 });
+    }
+    this.overheadTrayLayer.addChild(trayG);
 
     // Era floor storytelling lighting washes (disabled during blackout)
     if (!isBreakerTripped && era === 1) {
@@ -3603,7 +3889,7 @@ export class ServerRoomScene {
         .fill({ color: theme.windowLightColor, alpha: 0.07 });
     }
 
-    // Delivery Reception Zone pad beside the CPD Blast Door (gx = 0..1, gy = 3.2..5.2)
+    // Delivery Reception Zone pad beside the CPD Blast Door (gx = 0..1, gy = 3.2..5.4)
     const recTop = isoToScreen(-0.22, 3.0);
     const recRight = isoToScreen(1.48, 3.0);
     const recBot = isoToScreen(1.48, 5.42);
@@ -3619,9 +3905,9 @@ export class ServerRoomScene {
       recLeft.y,
     ])
       .fill({ color: PALETTE.power, alpha: 0.08 })
-      .stroke({ color: PALETTE.power, width: 1.6, alpha: 0.55 });
+      .stroke({ color: PALETTE.power, width: 1.5, alpha: 0.5 });
 
-    // Crisp dark outer perimeter border around the illuminated 8x8 floor diamond
+    // Crisp outer perimeter border around the 10x10 floor diamond
     g.poly([
       topCorner.x,
       topCorner.y,
@@ -3631,7 +3917,7 @@ export class ServerRoomScene {
       bottomCorner.y,
       leftCorner.x,
       leftCorner.y,
-    ]).stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
+    ]).stroke({ color: PALETTE.outline, width: 2 });
   }
 
   /**
@@ -5439,6 +5725,7 @@ export class ServerRoomScene {
     this.app.ticker.remove(this.handleTick);
     this.unbindCameraEvents();
     this.materialAtlas.destroy();
+    this.pixelAtlas.destroy();
     this.root.destroy({ children: true });
   }
 }

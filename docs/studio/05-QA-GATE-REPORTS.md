@@ -328,3 +328,31 @@
 - **Firmado:** `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
 - **Veredicto de Lanzamiento:** **DevOps Tycoon v2.0 Gold Master** cumple integralmente todas las directrices del CEO: rediseño visual *Opción A*, erradicación de bancarrota destructiva en Cozy/Estándar, cero estrés tóxico con automatización completa Runbooks+Crew, Endgame Eras 1–4 con Prestigio, progreso offline respetuoso, OKRs, `0` warnings CI, `35/35` archivos (`245/245` tests) y migraciones `v0..v12`.
 
+---
+
+## REFACTOR VISUAL v3.0 · ART & QUALITY GATE 1 — Fundación Pixel-Art & Arquitectura de Sala (`10×10`)
+
+- **Fecha:** 2026-12-28
+- **Rama:** `feat/visual-v3-phase1-foundation` (desde `main`, PR #59 merged)
+- **Resoluciones CEO aplicadas:** D1 (tipografía híbrida), D2 (dock 5 botones `66×56px`), D3 (logo pixel en AuthGate/Pausa/Eras), D4 (densidad adaptativa por Era, Era 2 referente), D5 (Pixel Bakery procedural → Texture Atlases `nearest` con hook PNG externo).
+- **Agentes Participantes:** `07-art-director-pixi` (`PixelBuffer`, `PixelAtlas`, `roomBakery`, paleta v3.0, muros con grosor, bandejas aéreas y 4 temas de Era), `03-gameplay-level` (grid arquitectónico `10×10`, pasillos, Oficina DevOps y slots sin solapamientos), `09-qa-playtest-lead` (`pixelArtFoundation.test.ts`, validación móvil/VRAM/regresiones y firma Gate 1), `01-game-director` (ratificación Gate 1).
+
+### 1. Matriz de Validación Técnica (v3.0 · Gate 1)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript (`app` + `node strict`)** | `npm run typecheck` | **PASS** | `0` errores |
+| **Lint Estricto (`--deny-warnings`)** | `npm run lint` (`oxlint --deny-warnings`) | **PASS** | **`0` warnings y `0` errores** en `125` archivos (`513ms`, `116` reglas) |
+| **Vitest Suite Completa** | `npm test` (`vitest run`) | **PASS** | **`37/37` archivos · `255/255` tests en verde** (`19.46s`), incl. `pixelArtFoundation.test.ts` (`5/5`), `canvasPhase2Redesign.test.ts` (`5/5`), `canvasPhase3.test.tsx` (`5/5`), `Phase2VisualUx.test.tsx` (`6/6`) |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `971ms` (`905` módulos): `index.js` `237.44 kB` (`59.48 kB` gzip), `game-canvas.js` `485.76 kB` (`136.05 kB` gzip), `vendor-pixi.js` `561.78 kB` (`161.23 kB` gzip) |
+| **Invariante Motor & Guardados** | `git diff --stat main -- src/engine src/data src/services api` | **PASS** | **`0` archivos modificados**; `CURRENT_SAVE_VERSION` y Supabase 100% intactos |
+| **Pixel Bakery & Presupuesto VRAM** | `src/canvas/pixelArt/pixelArtFoundation.test.ts` | **PASS** | `PixelBuffer` puro con *hue-shifting* azul/pizarra (nunca `#000000`) y *sel-out* 1px `#18222D`; `PixelAtlas` headless `<= 4 MB` VRAM (`0` solapamientos de rects); hook `registerExternalTexture` operativo |
+| **Renderer Pixel-Perfect & Grid `10×10`** | `PixiCanvas.tsx` + `pixiCanvas.css` + `isoMath.ts` | **PASS** | `scaleMode = 'nearest'`, `antialias: false`, `roundPixels: true`, `image-rendering: pixelated; crisp-edges`, fondo `#263B52`; round-trip exacto `100` tiles (`64×32`); BFS alcanza Oficina DevOps con 8 racks bloqueados |
+| **Arquitectura de Sala & Auto-Fade** | `ServerRoomScene.ts` | **PASS** | `roomTileLayer` (baldosas técnicas, rejillas perforadas reales, suelo cálido Oficina), `floorConduitLayer`, muros con `wallCapTop`, fixtures pixel (`EXIT`, reloj, extintor, extractores, cuadro eléctrico), `overheadTrayLayer` multicolor con auto-fade (`alpha 0.25`) y `pixelAtlas.destroy()` |
+
+### 2. Veredicto Art & Quality Gate 1 (v3.0)
+- **Bloqueantes `P0`/`P1` abiertos:** **`0`**.
+- **Estado:** **`APPROVED — PENDIENTE DE REVISIÓN DEL CEO (DEPLOY PREVIEW MÓVIL) ANTES DE FASE 2`**
+- **Firmado:** `07-art-director-pixi` · `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
+
+

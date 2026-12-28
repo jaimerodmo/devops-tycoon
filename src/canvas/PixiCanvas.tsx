@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Application } from 'pixi.js';
+import { Application, TextureSource } from 'pixi.js';
 import type { SoundEffectId } from '../audio/index.ts';
 import type { GameState, SmartTapTarget } from '../engine/index.ts';
 import {
@@ -161,11 +161,15 @@ export function PixiCanvas({
           Math.round(container.clientHeight || window.innerHeight || 844),
         );
 
+        // Force global nearest-neighbor filtering for crisp pixel-art textures
+        TextureSource.defaultOptions.scaleMode = 'nearest';
+
         await app.init({
-          background: '#131822',
+          background: '#263B52',
           width: initialWidth,
           height: initialHeight,
-          antialias: true,
+          antialias: false,
+          roundPixels: true,
           preference: ['webgl', 'canvas'],
           resolution: Math.min(window.devicePixelRatio || 1, 2),
           autoDensity: true,
@@ -187,6 +191,7 @@ export function PixiCanvas({
         canvasEl.style.width = '100%';
         canvasEl.style.height = '100%';
         canvasEl.style.touchAction = 'none';
+        canvasEl.style.imageRendering = 'pixelated';
         canvasEl.setAttribute(
           'aria-label',
           `Sala de servidores Era ${latestStateRef.current.currentEra}`,
