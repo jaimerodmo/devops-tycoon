@@ -162,8 +162,8 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     expect(() => atlas.destroy()).not.toThrow();
   });
 
-  it('enforces exact 64x32 (10x10) isometric layout with non-overlapping slots and walkable corridors', () => {
-    expect(GRID_SIZE).toBe(10);
+  it('enforces exact 64x32 (14x14) layout: 100% of hardware slots strictly inside floor bounds with zero overflow or overlap', () => {
+    expect(GRID_SIZE).toBe(14);
     expect(TILE_W).toBe(64);
     expect(TILE_H).toBe(32);
     expect(HALF_TILE_W).toBe(32);
@@ -174,11 +174,14 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
         (OFFICE_BOUNDS.maxGy - OFFICE_BOUNDS.minGy + 1),
     );
     expect(isOfficeTile(DESK_TILE.gx, DESK_TILE.gy)).toBe(true);
-    expect(isOfficeTile(3, 2)).toBe(false);
-    expect(isColdAisleGrateTile(4, 3)).toBe(true);
-    expect(isColdAisleGrateTile(4, 2)).toBe(false);
+    expect(isOfficeTile(4, 3)).toBe(false);
+    // 2-tile perforated cold aisle strictly between Row 1 (gy=3) and Row 2 (gy=6)
+    expect(isColdAisleGrateTile(6, 4)).toBe(true);
+    expect(isColdAisleGrateTile(6, 5)).toBe(true);
+    expect(isColdAisleGrateTile(6, 3)).toBe(false);
+    expect(isColdAisleGrateTile(6, 6)).toBe(false);
 
-    // 100-tile exact round-trip
+    // 196-tile exact round-trip
     for (let gx = 0; gx < GRID_SIZE; gx++) {
       for (let gy = 0; gy < GRID_SIZE; gy++) {
         const pt = isoToScreen(gx, gy);
@@ -188,7 +191,7 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
       }
     }
 
-    // All hardware slots inside 10x10 bounds and unique
+    // 100% of hardware slots strictly inside interior floor bounds & never overlapping
     const allSlots = [
       ...NETWORK_SLOTS,
       ...COOLING_SLOTS,
@@ -198,22 +201,42 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     const seen = new Set<string>();
     for (const s of allSlots) {
       expect(s.gx).toBeGreaterThanOrEqual(0);
-      expect(s.gx).toBeLessThan(GRID_SIZE);
+      expect(s.gx).toBeLessThanOrEqual(GRID_SIZE - 1);
       expect(s.gy).toBeGreaterThanOrEqual(0);
-      expect(s.gy).toBeLessThan(GRID_SIZE);
+      expect(s.gy).toBeLessThanOrEqual(GRID_SIZE - 1);
+      // Zero hardware slots overlapping the DevOps Office
+      expect(isOfficeTile(s.gx, s.gy), `${s.id} overlaps Office`).toBe(false);
       const k = `${s.gx},${s.gy}`;
       expect(seen.has(k), `Duplicate slot at ${k}`).toBe(false);
       seen.add(k);
     }
 
+    // Power Bay (SAIs / Generators) MUST have >= 1 tile margin from all outer edges (zero overflow!)
+    for (const p of POWER_SLOTS) {
+      expect(p.gx, `${p.id} gx margin`).toBeGreaterThanOrEqual(1);
+      expect(p.gx, `${p.id} gx margin`).toBeLessThanOrEqual(GRID_SIZE - 2);
+      expect(p.gy, `${p.id} gy margin`).toBeGreaterThanOrEqual(1);
+      expect(p.gy, `${p.id} gy margin`).toBeLessThanOrEqual(GRID_SIZE - 2);
+    }
+
+    // Desk & stand tile strictly inside Office
+    expect(isOfficeTile(DESK_TILE.gx, DESK_TILE.gy)).toBe(true);
+    expect(isOfficeTile(DESK_STAND_TILE.gx, DESK_STAND_TILE.gy)).toBe(true);
+
+    // Cold aisle containment gy=[3.55..5.45] never cuts through Row 1 (gy=3) or Row 2 (gy=6)
+    for (const c of COMPUTE_SLOTS) {
+      const cutsAisle = c.gy > 3.55 && c.gy < 5.45 && c.gx > 3.5 && c.gx < 10.5;
+      expect(cutsAisle, `${c.id} intersects cold aisle containment`).toBe(false);
+    }
+
     // BFS reaches office from reception even with all 8 main rack slots blocked
     const blocked = new Set(COMPUTE_SLOTS.slice(0, 8).map((s) => tileKey(s.gx, s.gy)));
-    const pathToOffice = findIsoPath({ gx: 1, gy: 4 }, DESK_STAND_TILE, blocked);
+    const pathToOffice = findIsoPath({ gx: 2, gy: 5 }, DESK_STAND_TILE, blocked);
     expect(pathToOffice.length).toBeGreaterThan(2);
     expect(pathToOffice[pathToOffice.length - 1]).toEqual(DESK_STAND_TILE);
   });
 
-  it('certifies PixiCanvas nearest-neighbor config, CSS crisp-edges, and ServerRoomScene v3.0 architecture', async () => {
+  it('certifies PixiCanvas nearest-neighbor config, CSS crisp-edges, and ServerRoomScene v3.0 Gate 1 Revision fixes', async () => {
     const pixiCanvas = await readTextRelative('../PixiCanvas.tsx');
     expect(pixiCanvas).toContain("TextureSource.defaultOptions.scaleMode = 'nearest'");
     expect(pixiCanvas).toContain("background: '#263B52'");
@@ -233,5 +256,8 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     expect(sceneSrc).toContain('this.roomTileLayer');
     expect(sceneSrc).toContain('0.25 : 1.0');
     expect(sceneSrc).toContain('this.pixelAtlas.destroy()');
+    expect(sceneSrc).toContain('updateMachineBadgeVisibility');
+    expect(sceneSrc).toContain('rungCount');
+    expect(sceneSrc).not.toContain('❄ PASILLO FRÍO');
   });
 });

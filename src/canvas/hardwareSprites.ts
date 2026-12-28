@@ -96,6 +96,8 @@ export interface IsoMachineHandle {
   readonly monitorGlow?: Graphics;
   readonly coffeeSteam?: Graphics;
   readonly extraContainers?: readonly Container[];
+  readonly labelBadge?: Container;
+  readonly secondaryBadge?: Container;
 }
 
 export interface SpriteTextStyles {
@@ -1132,6 +1134,7 @@ export function buildDevOpsDeskSprite(params: {
     monitorGlow,
     coffeeSteam,
     extraContainers: [chairBaseContainer, chairBackContainer],
+    labelBadge: pill,
   };
 }
 
@@ -1401,6 +1404,7 @@ export function buildIsoTowerSprite(params: {
     blinkLeds,
     alertBadge,
     danglingCable,
+    labelBadge: pill,
   };
 }
 
@@ -1715,6 +1719,7 @@ export function buildIsoRackServerSprite(params: {
     blinkLeds,
     alertBadge,
     danglingCable,
+    labelBadge: pill,
   };
 }
 
@@ -1920,6 +1925,7 @@ export function buildIsoNetworkFirewallSprite(params: {
     blinkLeds,
     alertBadge,
     danglingCable,
+    labelBadge: pill,
   };
 }
 
@@ -2274,6 +2280,7 @@ export function buildIsoWallAcSprite(params: {
     louver,
     blinkLeds: [powerLed],
     alertBadge,
+    labelBadge: pill,
   };
 }
 
@@ -2421,6 +2428,7 @@ export function buildIsoUpsSprite(params: {
     selectionHalo,
     pulseBar,
     alertBadge,
+    labelBadge: pill,
   };
 }
 
@@ -3762,11 +3770,12 @@ export function buildIsoRackCabinet5uSprite(params: {
   visualRoot.addChild(rackBadge);
 
   // Compact RPS pill below cabinet when servers are mounted
+  let rpsPill: Container | undefined;
   if (computeMounted.length > 0) {
     const allComputeOff = computeMounted.every(
       (u) => !u.isPoweredOn || u.status === 'OFFLINE_MANUAL',
     );
-    const rpsPill = createPillBadge({
+    rpsPill = createPillBadge({
       text: missingOperationalTor
         ? '0 RPS · SIN ToR'
         : allComputeOff
@@ -3832,5 +3841,7 @@ export function buildIsoRackCabinet5uSprite(params: {
     blinkLeds,
     alertBadge,
     danglingCable,
+    labelBadge: rackBadge,
+    secondaryBadge: rpsPill,
   };
 }
