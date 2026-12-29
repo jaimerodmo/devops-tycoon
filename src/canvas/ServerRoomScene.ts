@@ -4,7 +4,7 @@ import type { SoundEffectId } from '../audio/index.ts';
 import {
   CREW_ROLES,
   HARDWARE_BY_ID,
-  ROOM_TIERS_BY_TIER,
+  ROOM_EXPANSIONS_BY_LEVEL,
   SIMULATION_CONFIG,
 } from '../data/index.ts';
 import type { CrewRoleId } from '../data/index.ts';
@@ -44,15 +44,7 @@ import type {
   SpriteTextStyles,
 } from './hardwareSprites.ts';
 import {
-  COLD_AISLE_BOUNDS,
-  COMPUTE_SLOTS,
   computeRackRoofDropPoint,
-  COOLING_SLOTS,
-  DESK_SEAT_TILE,
-  DESK_STAND_TILE,
-  DESK_TILE,
-  DOOR_PICKUP_TILE,
-  DOOR_RECEPTION_SLOTS,
   DOOR_WALL_GY,
   drawDashedIsoDiamond,
   drawIsoBox,
@@ -60,20 +52,17 @@ import {
   easeInOutCubic,
   findAdjacentWalkableTile,
   getReceptionSlotPosition,
-  GRID_SIZE,
+  getRoomLayout,
   HALF_TILE_H,
   HALF_TILE_W,
-  isColdAisleGrateTile,
-  isOfficeTile,
+  isColdAisleGrateTileInLayout,
+  isOfficeTileInLayout,
   isoToScreen,
-  NETWORK_SLOTS,
-  OFFICE_BOUNDS,
   OVERHEAD_TRAY_CONFIG,
-  POWER_SLOTS,
   tileKey,
   WALL_HEIGHT,
 } from './isoMath.ts';
-import type { GridPoint, Point2D, TacticalViewLens } from './isoMath.ts';
+import type { GridPoint, Point2D, RoomLayout, TacticalViewLens } from './isoMath.ts';
 import {
   getEraVisualTheme,
   getThermalVisual,
@@ -89,7 +78,7 @@ import {
   bakeOfficeAtlas,
   bakeRoomAtlas,
   bakeVfxAtlas,
-  OFFICE_PROP_PLACEMENTS,
+  getOfficePropPlacements,
   PixelAtlas,
   TRAY_WIRE_COLORS,
   TRAY_WIRE_ROWS,
@@ -184,33 +173,38 @@ const MAX_FLOATING_TEXTS = 6;
 const MAX_TACTICAL_FLOW_DOTS = 10;
 const MAX_UPS_BLACKOUT_BEACONS = 4;
 
-// Pre-allocated distinct walkable aisle loops for the 4 specialized Crew roles
-const CREW_PATROL_LOOPS: readonly (readonly GridPoint[])[] = [
-  [
-    { gx: 2, gy: 2 },
-    { gx: 2, gy: 4 },
-    { gx: 3, gy: 4 },
-    { gx: 3, gy: 2 },
-  ],
-  [
-    { gx: 4, gy: 1 },
-    { gx: 6, gy: 1 },
-    { gx: 8, gy: 1 },
-    { gx: 4, gy: 2 },
-  ],
-  [
-    { gx: 5, gy: 4 },
-    { gx: 8, gy: 4 },
-    { gx: 8, gy: 5 },
-    { gx: 5, gy: 5 },
-  ],
-  [
-    { gx: 4, gy: 7 },
-    { gx: 8, gy: 7 },
-    { gx: 8, gy: 8 },
-    { gx: 4, gy: 8 },
-  ],
-];
+// Dynamic walkable aisle loops computed from the active RoomLayout
+function getCrewPatrolLoop(layout: RoomLayout, index: number): readonly GridPoint[] {
+  const maxGx = layout.gridSize - 2;
+  const maxGy = layout.gridSize - 2;
+  const loops: readonly (readonly GridPoint[])[] = [
+    [
+      { gx: 2, gy: 2 },
+      { gx: 2, gy: Math.min(4, maxGy) },
+      { gx: 3, gy: Math.min(4, maxGy) },
+      { gx: 3, gy: 2 },
+    ],
+    [
+      { gx: Math.min(4, maxGx), gy: 1 },
+      { gx: Math.min(6, maxGx), gy: 1 },
+      { gx: Math.min(maxGx, 8), gy: 1 },
+      { gx: Math.min(4, maxGx), gy: 2 },
+    ],
+    [
+      { gx: Math.min(4, maxGx), gy: Math.min(4, maxGy) },
+      { gx: Math.min(maxGx, 7), gy: Math.min(4, maxGy) },
+      { gx: Math.min(maxGx, 7), gy: Math.min(5, maxGy) },
+      { gx: Math.min(4, maxGx), gy: Math.min(5, maxGy) },
+    ],
+    [
+      { gx: Math.min(4, maxGx), gy: Math.max(2, layout.officeBounds.minGy - 2) },
+      { gx: Math.min(maxGx, 7), gy: Math.max(2, layout.officeBounds.minGy - 2) },
+      { gx: Math.min(maxGx, 7), gy: Math.max(2, layout.officeBounds.minGy - 1) },
+      { gx: Math.min(4, maxGx), gy: Math.max(2, layout.officeBounds.minGy - 1) },
+    ],
+  ];
+  return loops[index % loops.length];
+}
 
 const CREW_SYNTHETIC_ENGINEER: EngineerState = {
   burnout: 10,
@@ -226,7 +220,7 @@ const CREW_NOOP_REPAIR_COMPLETE = (): void => {
   // Visual-only patrol/task completion callback; authoritative state lives in engine/crew.ts
 };
 
-const MIN_ZOOM = 0.32;
+const MIN_ZOOM = 0.28;
 const MAX_ZOOM = 2.0;
 const DRAG_THRESHOLD_PX = 10;
 const MIN_SCREEN_TOUCH_PX = 44;
@@ -276,6 +270,7 @@ export function computeStructuralSpritesSignature(
     selectedRackId ?? '',
     state.currentEra,
     state.room.roomTier,
+    state.room.roomExpansionLevel,
     state.room.ecoModeActive ? 1 : 0,
     state.room.powerZoneUnlocked ? 1 : 0,
     state.room.isBreakerTripped ? 1 : 0,
@@ -391,7 +386,6 @@ export class ServerRoomScene {
   private tacticalElecNodeTex: Texture | null = null;
   private deskSteamEmitClock = 0;
 
-  private readonly titleStyle: TextStyle;
   private readonly spriteStyles: SpriteTextStyles;
   private readonly floatingTextStyle: TextStyle;
 
@@ -399,6 +393,8 @@ export class ServerRoomScene {
   private selectedHardwareId: string | null = null;
   private selectedRackId: string | null = null;
   private viewLens: TacticalViewLens = 'normal';
+  private showServerTelemetryLabels = false;
+  private lastRoomExpansionLevel: number | null = null;
   private viewportW = 390;
   private viewportH = 844;
 
@@ -461,9 +457,7 @@ export class ServerRoomScene {
     { readonly gx: number; readonly gy: number; readonly isRack: boolean; readonly isWallAc: boolean }
   >();
   private blockedTiles = new Set<string>();
-  private patrolTiles: GridPoint[] = [DESK_STAND_TILE];
-  private fiberIngressPoint: Point2D = isoToScreen(0, 1, 50);
-  private switchPacketPoint: Point2D = isoToScreen(0, 1, 35);
+  private patrolTiles: GridPoint[] = [getRoomLayout(0).deskStandTile];
   private electricalPanelPoint: Point2D = isoToScreen(1.89, -0.34, 70);
   private emergencyBeaconPoint: Point2D = isoToScreen(1.72, -0.34, 82);
   private electricalPanelHitBox: {
@@ -570,14 +564,6 @@ export class ServerRoomScene {
 
     const monoFamily = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
-    this.titleStyle = new TextStyle({
-      fontFamily: monoFamily,
-      fontSize: 10.5,
-      fontWeight: '700',
-      fill: PALETTE.pillText,
-      letterSpacing: 0.6,
-    });
-
     this.floatingTextStyle = new TextStyle({
       fontFamily: monoFamily,
       fontSize: 11.5,
@@ -647,7 +633,8 @@ export class ServerRoomScene {
     });
 
     this.sortableLayer.sortableChildren = true;
-    this.containmentBackLayer.zIndex = COLD_AISLE_BOUNDS.backZIndex;
+    this.containmentBackLayer.zIndex =
+      getRoomLayout(2).coldAisleBounds?.backZIndex ?? 9.95;
     this.containmentBackLayer.eventMode = 'none';
     this.sortableLayer.addChild(
       this.containmentBackLayer,
@@ -1518,22 +1505,37 @@ export class ServerRoomScene {
     slot.label.tint = textColor;
 
     const useLarge = text.length > 6;
-    const bubbleTex = useLarge ? this.bubbleIncomeLgTex : this.bubbleIncomeSmTex;
-    if (bubbleTex) {
-      slot.bubbleSprite.texture = bubbleTex;
+    const textW = Math.ceil(slot.label.width);
+    const fitsBakedSm = !useLarge && textW <= 40 && this.bubbleIncomeSmTex !== null;
+    const fitsBakedLg = textW <= 64 && this.bubbleIncomeLgTex !== null;
+    if (fitsBakedSm && this.bubbleIncomeSmTex) {
+      slot.bubbleSprite.texture = this.bubbleIncomeSmTex;
+      slot.bubbleSprite.visible = true;
+      slot.bgFallback.visible = false;
+      slot.label.position.set(0, -12);
+    } else if (fitsBakedLg && this.bubbleIncomeLgTex) {
+      slot.bubbleSprite.texture = this.bubbleIncomeLgTex;
       slot.bubbleSprite.visible = true;
       slot.bgFallback.visible = false;
       slot.label.position.set(0, -12);
     } else {
       slot.bubbleSprite.visible = false;
       slot.bgFallback.visible = true;
-      const width = Math.max(46, Math.ceil(slot.label.width) + 12);
+      const width = Math.max(54, textW + 16);
+      const halfW = Math.round(width / 2);
       slot.bgFallback.clear();
+      // White pixel-art speech bubble with #18222D outline and bottom pointer
       slot.bgFallback
-        .rect(-width / 2, -21, width, 17)
+        .rect(-halfW, -22, width, 18)
         .fill({ color: 0xf8fafc })
         .stroke({ color: PALETTE.outline, width: 1.5 });
-      slot.label.position.set(0, -12.5);
+      slot.bgFallback
+        .poly([-4, -4, 4, -4, 0, 1])
+        .fill({ color: 0xf8fafc })
+        .stroke({ color: PALETTE.outline, width: 1.5 });
+      // Cover inner stroke seam between box and pointer
+      slot.bgFallback.rect(-3, -5, 6, 2).fill({ color: 0xf8fafc });
+      slot.label.position.set(0, -13);
     }
 
     // Anti-overlap staggering against currently active bubbles
@@ -1585,9 +1587,10 @@ export class ServerRoomScene {
     let anchorPos: Point2D;
     let checkTile: GridPoint | null = null;
 
+    const layout = this.getLayout();
     if (fb.targetKind === 'desk') {
-      anchorPos = isoToScreen(DESK_TILE.gx, DESK_TILE.gy, 66);
-      checkTile = DESK_TILE;
+      anchorPos = isoToScreen(layout.deskTile.gx, layout.deskTile.gy, 66);
+      checkTile = layout.deskTile;
     } else if (fb.targetKind === 'hardware' && fb.targetHardwareId !== null) {
       const handle = this.machineById.get(fb.targetHardwareId);
       if (handle) {
@@ -1600,10 +1603,16 @@ export class ServerRoomScene {
         anchorPos = isoToScreen(3.5, 3, 72);
       }
     } else {
-      anchorPos = isoToScreen(3.5, 3, 78);
+      anchorPos = isoToScreen(layout.gridSize * 0.45, layout.gridSize * 0.35, 78);
     }
 
-    this.spawnFloatingText(anchorPos.x, anchorPos.y, fb.text, fb.tone);
+    const compactText =
+      fb.text === 'Logs purgados'
+        ? '✓ Logs'
+        : fb.text.length > 18
+          ? `${fb.text.slice(0, 16)}…`
+          : fb.text;
+    this.spawnFloatingText(anchorPos.x, anchorPos.y, compactText, fb.tone);
     if (fb.tone !== 'warning' && checkTile !== null) {
       this.triggerRepairCheckmark(checkTile);
     }
@@ -1844,30 +1853,41 @@ export class ServerRoomScene {
     this.cameraUserMoved = true;
   }
 
+  private getLayout(): RoomLayout {
+    return getRoomLayout(this.state?.room.roomExpansionLevel ?? 0);
+  }
+
   public resetCamera(): void {
     if (this.destroyed) return;
     this.camTweenActive = false;
     this.savedCameraBeforeFocus = null;
+    const layout = this.getLayout();
     const isCompact = this.viewportW < 700;
-    const topSafe = isCompact ? 132 : 116;
-    const bottomSafe = isCompact ? 86 : 78;
-    const usableW = Math.max(240, this.viewportW - 10);
+    const topSafe = isCompact ? 112 : 106;
+    const bottomSafe = isCompact ? 84 : 78;
+    const usableW = Math.max(240, this.viewportW - 12);
     const usableH = Math.max(240, this.viewportH - topSafe - bottomSafe);
 
-    // 14x14 isometric CPD world span at 64x32 tiles: width ~920px, height ~565px.
-    // On mobile (390x844), frame tightly (~0.50 zoom) so generators, racks, cooling & office fill width unclipped.
-    const fitW = usableW / (isCompact ? 760 : 940);
-    const fitH = usableH / (isCompact ? 520 : 580);
+    // Dynamic world bounds scaled from exact isometric gridSize (10, 12, 14, 16)
+    const worldSpanW = layout.gridSize * 64 + 34;
+    const worldSpanH = layout.gridSize * 32 + WALL_HEIGHT + 34;
+    const fitW = usableW / worldSpanW;
+    const fitH = usableH / worldSpanH;
     this.defaultZoom = Math.max(
       MIN_ZOOM,
       Math.min(
-        isCompact ? 0.54 : 1.05,
-        isCompact ? Math.min(fitW, fitH) : Math.min(fitW, fitH) * 1.02,
+        isCompact ? 0.68 : 1.08,
+        Math.min(fitW, fitH) * (isCompact ? 0.98 : 1.0),
       ),
     );
     this.camZoom = this.defaultZoom;
-    this.camX = this.viewportW / 2;
-    this.camY = topSafe + usableH * 0.49 - (isCompact ? 175 : 155) * this.camZoom;
+    const centerWorld = isoToScreen(
+      (layout.gridSize - 1) * 0.5,
+      (layout.gridSize - 1) * 0.5,
+      WALL_HEIGHT * 0.34,
+    );
+    this.camX = this.viewportW / 2 - centerWorld.x * this.camZoom;
+    this.camY = topSafe + usableH * 0.52 - centerWorld.y * this.camZoom;
     this.cameraUserMoved = false;
     this.applyCameraTransform();
   }
@@ -2002,29 +2022,42 @@ export class ServerRoomScene {
   }
 
   /**
-   * Keeps the overview diorama uncluttered by showing floating machine badges only when
-   * zoomed in, selected/focused, or showing an active alert/incident.
+   * Explicitly toggles permanent telemetry pills (rack occupancy, RPS, SAI/FW ratings)
+   * over hardware and empty slot hint labels. Default is strictly `false` for a clean diorama.
+   */
+  public setShowServerTelemetryLabels(show: boolean): void {
+    if (this.destroyed) return;
+    if (this.showServerTelemetryLabels === show) return;
+    this.showServerTelemetryLabels = show;
+    this.updateMachineBadgeVisibility();
+  }
+
+  public getShowServerTelemetryLabels(): boolean {
+    return this.showServerTelemetryLabels;
+  }
+
+  /**
+   * Keeps the CPD diorama 100% free of permanent text pills over hardware by default.
+   * When the user activates the telemetry toggle, shows rack/server/SAI/FW labels cleanly.
+   * Diegetic pixel-art alert bubbles (`!`, wrench, disk, cable) remain visible independent of text labels.
    */
   private updateMachineBadgeVisibility(): void {
-    const showAll = this.camZoom >= Math.max(0.88, this.defaultZoom * 1.38);
+    const showLabels = this.showServerTelemetryLabels;
+    this.slotHintLayer.children.forEach((child) => {
+      if (!(child instanceof Graphics)) {
+        child.visible = showLabels;
+      }
+    });
+    if (this.deskHandle?.labelBadge) {
+      this.deskHandle.labelBadge.visible = showLabels;
+    }
+    if (this.deskHandle?.secondaryBadge) {
+      this.deskHandle.secondaryBadge.visible = showLabels;
+    }
     for (let i = 0; i < this.machineHandles.length; i++) {
       const h = this.machineHandles[i];
-      if (!h.labelBadge && !h.secondaryBadge) continue;
-      const isSelected =
-        (this.selectedHardwareId !== null &&
-          h.hardwareInstanceId === this.selectedHardwareId) ||
-        (this.selectedRackId !== null &&
-          h.rackCabinetId === this.selectedRackId) ||
-        (this.focusTarget !== null &&
-          ((this.focusTarget.kind === 'rack' &&
-            h.rackCabinetId === this.focusTarget.id) ||
-            (this.focusTarget.kind === 'hardware' &&
-              h.hardwareInstanceId === this.focusTarget.id) ||
-            (this.focusTarget.kind === 'desk' && h.kind === 'desk')));
-      const hasAlert = h.hasIncident || (h.kind !== 'desk' && !h.isOperational);
-      const visible = showAll || isSelected || hasAlert;
-      if (h.labelBadge) h.labelBadge.visible = visible;
-      if (h.secondaryBadge) h.secondaryBadge.visible = visible;
+      if (h.labelBadge) h.labelBadge.visible = showLabels;
+      if (h.secondaryBadge) h.secondaryBadge.visible = showLabels;
     }
   }
 
@@ -2092,8 +2125,9 @@ export class ServerRoomScene {
     const isDesk = target.kind === 'desk';
 
     if (target.kind === 'desk') {
-      gx = DESK_TILE.gx + 0.35;
-      gy = DESK_TILE.gy;
+      const layout = this.getLayout();
+      gx = layout.deskTile.gx + 0.35;
+      gy = layout.deskTile.gy;
       elevation = 28;
     } else if (target.kind === 'rack') {
       const handle = this.machineHandles.find(
@@ -2103,9 +2137,10 @@ export class ServerRoomScene {
         gx = handle.gx;
         gy = handle.gy;
       } else if (this.state) {
+        const layout = this.getLayout();
         const idx = this.state.racks.findIndex((r) => r.id === target.id);
-        if (idx < 0 || idx >= COMPUTE_SLOTS.length) return null;
-        const slot = COMPUTE_SLOTS[idx];
+        if (idx < 0 || idx >= layout.rackSlots.length) return null;
+        const slot = layout.rackSlots[idx];
         gx = slot.gx;
         gy = slot.gy;
       } else {
@@ -2182,11 +2217,18 @@ export class ServerRoomScene {
     rawY: number,
     rawZoom: number,
   ): { readonly x: number; readonly y: number; readonly zoom: number } {
+    const layout = this.getLayout();
     const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rawZoom));
-    const maxPanX = Math.max(260, 620 * zoom);
-    const maxPanY = Math.max(240, 480 * zoom);
-    const centerX = this.viewportW / 2;
-    const centerY = this.viewportH / 2 - 140 * zoom;
+    const scaleFactor = layout.gridSize / 14;
+    const maxPanX = Math.max(260, 680 * scaleFactor * zoom);
+    const maxPanY = Math.max(240, 540 * scaleFactor * zoom);
+    const centerWorld = isoToScreen(
+      (layout.gridSize - 1) * 0.5,
+      (layout.gridSize - 1) * 0.5,
+      WALL_HEIGHT * 0.34,
+    );
+    const centerX = this.viewportW / 2 - centerWorld.x * zoom;
+    const centerY = this.viewportH / 2 - centerWorld.y * zoom;
 
     return {
       x: Math.max(centerX - maxPanX, Math.min(centerX + maxPanX, rawX)),
@@ -2378,9 +2420,10 @@ export class ServerRoomScene {
       return;
     }
 
+    const layout = this.getLayout();
     this.engineerSprite.commandRepairAt(
-      DESK_STAND_TILE,
-      DESK_TILE,
+      layout.deskStandTile,
+      layout.deskTile,
       'coffee',
       this.blockedTiles,
       0.34,
@@ -2454,16 +2497,43 @@ export class ServerRoomScene {
     selectedRackId: string | null = null,
   ): void {
     if (this.destroyed) return;
+    const prevExpansion = this.lastRoomExpansionLevel;
     this.state = state;
     this.selectedHardwareId = selectedHardwareId;
     this.selectedRackId = selectedRackId;
     this.trackDeliveryTransitions(state);
     this.syncSceneIncremental(false);
+
+    if (prevExpansion !== state.room.roomExpansionLevel) {
+      this.lastRoomExpansionLevel = state.room.roomExpansionLevel;
+      const layout = getRoomLayout(state.room.roomExpansionLevel);
+      const baseDoor = isoToScreen(-0.5, DOOR_WALL_GY);
+      const nextDoor = isoToScreen(-0.5, layout.doorWallGy);
+      this.doorLayer.position.set(
+        Math.round(nextDoor.x - baseDoor.x),
+        Math.round(nextDoor.y - baseDoor.y),
+      );
+      if (prevExpansion === null || !this.focusTarget) {
+        this.resetCamera();
+      }
+      if (prevExpansion === null) {
+        this.engineerSprite.setGridPosition(
+          layout.deskStandTile.gx,
+          layout.deskStandTile.gy,
+        );
+      }
+    }
+
     this.processNewFeedback(state);
     this.processJuiceTransitions(state);
   }
 
   private buildRoomSignature(state: GameState): string {
+    const fwCount = state.hardware.filter(
+      (u) =>
+        u.category === 'network' &&
+        HARDWARE_BY_ID[u.hardwareId].mountType === 'floor',
+    ).length;
     const cableTier =
       state.hardware.length >= 6 ? 2 : state.hardware.length >= 4 ? 1 : 0;
     const isOverload =
@@ -2475,7 +2545,9 @@ export class ServerRoomScene {
     return [
       state.currentEra,
       state.room.roomTier,
+      state.room.roomExpansionLevel,
       state.racks.length,
+      fwCount,
       state.room.isBreakerTripped ? 1 : 0,
       isOverload ? 1 : 0,
       coldAisle ? 1 : 0,
@@ -2542,7 +2614,8 @@ export class ServerRoomScene {
       return;
     }
 
-    const deskAnchor = isoToScreen(DESK_TILE.gx, DESK_TILE.gy, 58);
+    const deskTile = this.getLayout().deskTile;
+    const deskAnchor = isoToScreen(deskTile.gx, deskTile.gy, 58);
     const centerAnchor = isoToScreen(3.5, 2.5, 72);
 
     // 1. Breaker blackout shake (strongest damped punch, disabled under reduced-motion)
@@ -2626,33 +2699,12 @@ export class ServerRoomScene {
   }
 
   private updateWallEraPlaque(): void {
-    const state = this.state;
-    const era = state?.currentEra ?? 1;
-    const isBreakerTripped = Boolean(state?.room.isBreakerTripped);
-    const theme = getEraVisualTheme(era);
-    const plaqueText = isBreakerTripped
-      ? `ERA ${era} · APAGÓN`
-      : `ERA ${era} · ${theme.scenarioName}`;
-
-    const plaqueSig = `${plaqueText}|${isBreakerTripped ? 1 : 0}|${theme.accentColor}`;
-    if (plaqueSig === this.lastHeaderSignature) return;
-    this.lastHeaderSignature = plaqueSig;
-
+    // Era is displayed cleanly in the top HUD badge; keep canvas perimeter 100% free of clipped banners.
+    if (this.lastHeaderSignature === 'empty') return;
+    this.lastHeaderSignature = 'empty';
     for (const child of this.roomLabelLayer.removeChildren()) {
       child.destroy({ children: true });
     }
-
-    const wallTitlePos = isoToScreen(-0.4, 2.2, WALL_HEIGHT + 16);
-    const plaque = createPillBadge({
-      text: plaqueText,
-      style: isBreakerTripped ? this.spriteStyles.pillDangerMono : this.titleStyle,
-      borderColor: isBreakerTripped ? PALETTE.danger : theme.trimColor,
-      padX: 8,
-      padY: 3,
-    });
-    plaque.alpha = 0.88;
-    plaque.position.set(Math.round(wallTitlePos.x), Math.round(wallTitlePos.y));
-    this.roomLabelLayer.addChild(plaque);
   }
 
   private redrawTacticalOverlay(): void {
@@ -2682,8 +2734,13 @@ export class ServerRoomScene {
     this.tacticalFloorLayer.visible = true;
     this.tacticalTopLayer.visible = true;
 
+    const layout = this.getLayout();
     if (this.viewLens === 'thermal') {
-      const field = computeThermalField(state, this.tacticalSources);
+      const field = computeThermalField(
+        state,
+        this.tacticalSources,
+        layout.gridSize,
+      );
 
       // 1. 14x14 pixel-art Bayer 2x2 dithered thermal floor tiles (exact 64x32 isometric grid)
       for (const tile of field.tiles) {
@@ -2771,11 +2828,11 @@ export class ServerRoomScene {
         this.tacticalBadgesLayer.addChild(pill);
       }
     } else if (this.viewLens === 'electrical') {
-      // Subtle schematic contrast wash over the 14x14 floor diamond
+      // Subtle schematic contrast wash over the dynamic floor diamond
       const topCorner = isoToScreen(-0.5, -0.5);
-      const rightCorner = isoToScreen(GRID_SIZE - 0.5, -0.5);
-      const bottomCorner = isoToScreen(GRID_SIZE - 0.5, GRID_SIZE - 0.5);
-      const leftCorner = isoToScreen(-0.5, GRID_SIZE - 0.5);
+      const rightCorner = isoToScreen(layout.gridSize - 0.5, -0.5);
+      const bottomCorner = isoToScreen(layout.gridSize - 0.5, layout.gridSize - 0.5);
+      const leftCorner = isoToScreen(-0.5, layout.gridSize - 0.5);
       this.tacticalDimOverlay
         .poly([
           topCorner.x,
@@ -2885,7 +2942,10 @@ export class ServerRoomScene {
             0,
             doorVisibleList.findIndex((d) => d.id === delivery.id),
           );
-          const slot = getReceptionSlotPosition(slotIdx);
+          const slot = getReceptionSlotPosition(
+            slotIdx,
+            this.getLayout().doorReceptionSlots,
+          );
           this.pendingCourierDropIds.add(delivery.id);
           this.courierSprite.enqueueDelivery({
             deliveryId: delivery.id,
@@ -2919,11 +2979,18 @@ export class ServerRoomScene {
    * inside `sortableLayer` (above `roomTileLayer`), split per tile so interior props, desks,
    * shelves, doorway traffic, and exterior racks sort cleanly with zero clipping.
    */
-  private addOfficeCutawayWallsToSortableLayer(state: GameState): void {
+  private addOfficeCutawayWallsToSortableLayer(
+    state: GameState,
+    layout: RoomLayout,
+  ): void {
     const theme = getEraVisualTheme(state.currentEra);
     const t = 0.14; // wall thickness in grid tiles
-    const backGy = OFFICE_BOUNDS.minGy - 0.5; // 9.5
-    const leftGx = OFFICE_BOUNDS.minGx - 0.5; // 8.5
+    const bounds = layout.officeBounds;
+    const backGy = bounds.minGy - 0.5;
+    const leftGx = bounds.minGx - 0.5;
+    const doorGx = layout.officeDoorGx;
+    const doorStartGx = doorGx - 0.45;
+    const doorEndGx = doorGx + 0.45;
 
     const drawIsoWallBox = (
       g: Graphics,
@@ -2946,12 +3013,12 @@ export class ServerRoomScene {
       const tSE = isoToScreen(gx1, gy1, height);
       const tSW = isoToScreen(gx0, gy1, height);
 
-      // Left-front (+gy) face (visible along back wall gy = 9.5)
+      // Left-front (+gy) face (visible along back wall gy = minGy - 0.5)
       g.poly([tSW.x, tSW.y, tSE.x, tSE.y, bSE.x, bSE.y, bSW.x, bSW.y])
         .fill({ color: frontGyColor })
         .stroke({ color: PALETTE.outline, width: 1.5 });
 
-      // Right-front (+gx) face (visible along left wall gx = 8.5)
+      // Right-front (+gx) face (visible along left wall gx = minGx - 0.5)
       g.poly([tNE.x, tNE.y, tSE.x, tSE.y, bSE.x, bSE.y, bNE.x, bNE.y])
         .fill({ color: frontGxColor })
         .stroke({ color: PALETTE.outline, width: 1.5 });
@@ -3000,14 +3067,12 @@ export class ServerRoomScene {
         color: 0x7dd3fc,
         alpha: 0.34,
       });
-      // Center mullion
       const midX = (gx0 + gx1) * 0.5;
       const mT = isoToScreen(midX, gyFace, topElev - 2);
       const mB = isoToScreen(midX, gyFace, botElev + 2);
       g.moveTo(mT.x, mT.y)
         .lineTo(mB.x, mB.y)
         .stroke({ color: PALETTE.trayMetalDark, width: 1.6 });
-      // Crisp diagonal glass glint
       const glA = isoToScreen(gx0 + 0.16, gyFace, botElev + 5);
       const glB = isoToScreen(gx0 + 0.38, gyFace, topElev - 4);
       g.moveTo(glA.x, glA.y)
@@ -3053,151 +3118,81 @@ export class ServerRoomScene {
       this.sortableLayer.addChild(g);
     };
 
-    // 1. Back wall corner pillar (gx = 8.5..9.05, gy = 9.5)
-    addSeg(18.0, (g) => {
-      drawIsoWallBox(
-        g,
-        leftGx,
-        backGy,
-        9.05,
-        backGy + t,
-        42,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-    });
-
-    // 2. Framed open doorway (gx = 9.05..10.25) with wooden jambs, lintel & ajar door leaf
-    addSeg(19.3, (g) => {
-      // Left & right wooden jambs
-      drawIsoWallBox(g, 9.05, backGy, 9.15, backGy + t + 0.02, 34, PALETTE.woodLight, PALETTE.woodDark, PALETTE.woodDark, false);
-      drawIsoWallBox(g, 10.15, backGy, 10.25, backGy + t + 0.02, 34, PALETTE.woodLight, PALETTE.woodDark, PALETTE.woodDark, false);
-      // Thin overhead wall header above doorway
-      const hNW = isoToScreen(9.05, backGy, 42);
-      const hNE = isoToScreen(10.25, backGy, 42);
-      const hSE = isoToScreen(10.25, backGy + t, 42);
-      const hSW = isoToScreen(9.05, backGy + t, 42);
-      const hBSW = isoToScreen(9.05, backGy + t, 34);
-      const hBSE = isoToScreen(10.25, backGy + t, 34);
+    // 1. Back wall framed open doorway aligned strictly to BFS doorway (doorGx, minGy-1 <-> minGy)
+    addSeg(doorGx + backGy, (g) => {
+      drawIsoWallBox(g, doorStartGx, backGy, doorStartGx + 0.08, backGy + t + 0.02, 34, PALETTE.woodLight, PALETTE.woodDark, PALETTE.woodDark, false);
+      drawIsoWallBox(g, doorEndGx - 0.08, backGy, doorEndGx, backGy + t + 0.02, 34, PALETTE.woodLight, PALETTE.woodDark, PALETTE.woodDark, false);
+      const hNW = isoToScreen(doorStartGx, backGy, 42);
+      const hNE = isoToScreen(doorEndGx, backGy, 42);
+      const hSE = isoToScreen(doorEndGx, backGy + t, 42);
+      const hSW = isoToScreen(doorStartGx, backGy + t, 42);
+      const hBSW = isoToScreen(doorStartGx, backGy + t, 34);
+      const hBSE = isoToScreen(doorEndGx, backGy + t, 34);
       g.poly([hSW.x, hSW.y, hSE.x, hSE.y, hBSE.x, hBSE.y, hBSW.x, hBSW.y])
         .fill({ color: theme.wallLeft })
         .stroke({ color: PALETTE.outline, width: 1.4 });
       g.poly([hNW.x, hNW.y, hNE.x, hNE.y, hSE.x, hSE.y, hSW.x, hSW.y])
         .fill({ color: theme.wallCapTop })
         .stroke({ color: PALETTE.outline, width: 1.4 });
-      // Subtle ajar wooden door leaf angled into office at gx=9.15
-      const dA = isoToScreen(9.15, backGy + t, 0);
-      const dB = isoToScreen(9.4, backGy + 0.52, 0);
-      const dBT = isoToScreen(9.4, backGy + 0.52, 32);
-      const dAT = isoToScreen(9.15, backGy + t, 32);
+      // Ajar wooden door leaf swung inward cleanly clear of doorway center
+      const dA = isoToScreen(doorStartGx + 0.08, backGy + t, 0);
+      const dB = isoToScreen(doorStartGx + 0.28, backGy + 0.5, 0);
+      const dBT = isoToScreen(doorStartGx + 0.28, backGy + 0.5, 32);
+      const dAT = isoToScreen(doorStartGx + 0.08, backGy + t, 32);
       g.poly([dAT.x, dAT.y, dBT.x, dBT.y, dB.x, dB.y, dA.x, dA.y])
         .fill({ color: PALETTE.woodLight })
         .stroke({ color: PALETTE.outline, width: 1.4 });
-      const knob = isoToScreen(9.34, backGy + 0.42, 15);
+      const knob = isoToScreen(doorStartGx + 0.22, backGy + 0.4, 15);
       g.circle(knob.x, knob.y, 1.5).fill({ color: PALETTE.hazardYellow });
     });
 
-    // 3. Back wall solid segment + panoramic interior glazed window (gx = 10.25..11.5)
-    addSeg(20.4, (g) => {
-      drawIsoWallBox(
-        g,
-        10.25,
-        backGy,
-        11.5,
-        backGy + t,
-        42,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-      drawBackWallWindow(g, 10.45, 11.35, backGy + t, 14, 34);
-    });
+    // 2. Remaining solid back wall segments right of the doorway up to outer wall edge
+    for (let gx = Math.floor(doorEndGx); gx <= bounds.maxGx; gx++) {
+      const segStart = Math.max(doorEndGx, gx - 0.5);
+      const segEnd = gx + 0.5;
+      if (segEnd <= segStart + 0.01) continue;
+      const isWindow = gx === doorGx + 1;
+      addSeg(gx + backGy - 0.1, (g) => {
+        drawIsoWallBox(
+          g,
+          segStart,
+          backGy,
+          segEnd,
+          backGy + t,
+          42,
+          theme.wallCapTop,
+          theme.wallLeft,
+          theme.wallRight,
+        );
+        if (isWindow && segEnd - segStart >= 0.7) {
+          drawBackWallWindow(g, segStart + 0.1, segEnd - 0.1, backGy + t, 14, 34);
+        }
+      });
+    }
 
-    // 4. Back wall behind whiteboard (gx = 11.5..12.5, z = 21.4 < whiteboard 21.9)
-    addSeg(21.4, (g) => {
-      drawIsoWallBox(
-        g,
-        11.5,
-        backGy,
-        12.5,
-        backGy + t,
-        42,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-    });
-
-    // 5. Back wall behind coffee station (gx = 12.5..13.5, z = 22.4 < coffee 22.92)
-    addSeg(22.4, (g) => {
-      drawIsoWallBox(
-        g,
-        12.5,
-        backGy,
-        OFFICE_BOUNDS.maxGx + 0.5,
-        backGy + t,
-        42,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-    });
-
-    // 6. Left cutaway wall segments along gx = 8.5 (gy = 9.5..13.5)
-    addSeg(18.4, (g) => {
-      drawIsoWallBox(
-        g,
-        leftGx,
-        backGy + t,
-        leftGx + t,
-        10.5,
-        42,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-    });
-    addSeg(19.4, (g) => {
-      drawIsoWallBox(
-        g,
-        leftGx,
-        10.5,
-        leftGx + t,
-        11.5,
-        42,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-      drawLeftWallWindow(g, leftGx + t, 10.65, 11.35, 14, 34);
-    });
-    addSeg(20.4, (g) => {
-      drawIsoWallBox(
-        g,
-        leftGx,
-        11.5,
-        leftGx + t,
-        12.5,
-        42,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-    });
-    addSeg(21.4, (g) => {
-      drawIsoWallBox(
-        g,
-        leftGx,
-        12.5,
-        leftGx + t,
-        OFFICE_BOUNDS.maxGy + 0.5,
-        26,
-        theme.wallCapTop,
-        theme.wallLeft,
-        theme.wallRight,
-      );
-    });
+    // 3. Solid left cutaway wall segments along gx = leftGx (no gap — strictly impassable!)
+    for (let gy = bounds.minGy; gy <= bounds.maxGy; gy++) {
+      const segStart = gy === bounds.minGy ? backGy : gy - 0.5;
+      const segEnd = gy + 0.5;
+      const isLast = gy === bounds.maxGy;
+      const isWindow = gy === bounds.minGy + 1;
+      addSeg(leftGx + gy - 0.1, (g) => {
+        drawIsoWallBox(
+          g,
+          leftGx,
+          segStart,
+          leftGx + t,
+          segEnd,
+          isLast ? 26 : 42,
+          theme.wallCapTop,
+          theme.wallLeft,
+          theme.wallRight,
+        );
+        if (isWindow && !isLast) {
+          drawLeftWallWindow(g, leftGx + t, segStart + 0.15, segEnd - 0.15, 14, 34);
+        }
+      });
+    }
   }
 
   private drawColdAisleContainment(): void {
@@ -3212,13 +3207,17 @@ export class ServerRoomScene {
     }
 
     const state = this.state;
+    const layout = this.getLayout();
+    const bounds = layout.coldAisleBounds;
     const coldAisleActive = Boolean(
-      state?.room.hasColdAisleContainment || state?.hasColdAisleContainment,
+      bounds !== null &&
+        (state?.racks.length ?? 0) >= 5 &&
+        (state?.room.hasColdAisleContainment || state?.hasColdAisleContainment),
     );
-    if (!coldAisleActive) return;
+    if (!coldAisleActive || !bounds) return;
 
     const { gxMin, gxMax, gyMin, gyMax, roofElevation, backZIndex, glassAlpha } =
-      COLD_AISLE_BOUNDS;
+      bounds;
     this.containmentBackLayer.zIndex = backZIndex;
 
     const flTL = isoToScreen(gxMin, gyMin, 0);
@@ -3324,8 +3323,12 @@ export class ServerRoomScene {
     }
 
     if (roofTileTex) {
-      for (let gx = 5; gx <= 8; gx++) {
-        for (let gy = 4; gy <= 5; gy++) {
+      const gxStart = Math.ceil(gxMin);
+      const gxEnd = Math.floor(gxMax);
+      const gyStart = Math.ceil(gyMin);
+      const gyEnd = Math.floor(gyMax);
+      for (let gx = gxStart; gx <= gxEnd; gx++) {
+        for (let gy = gyStart; gy <= gyEnd; gy++) {
           const tilePt = isoToScreen(gx, gy, roofElevation);
           const tileSp = new Sprite(roofTileTex);
           tileSp.anchor.set(0.5, 0.5);
@@ -3462,19 +3465,23 @@ export class ServerRoomScene {
     const g = this.roomLayer;
     g.clear();
 
+    const layout = this.getLayout();
+    const gridSize = layout.gridSize;
+    const doorWallGy = layout.doorWallGy;
     const installedCount = this.state?.hardware.length ?? 0;
     const isBreakerTripped = Boolean(this.state?.room.isBreakerTripped);
     const isElectricalOverload =
       !isBreakerTripped &&
       this.state !== null &&
       this.state.room.totalPowerWatts > this.state.room.contractedGridWatts + 1e-6;
-    const theme = getEraVisualTheme(this.state?.currentEra ?? 1);
+    const era = this.state?.currentEra ?? 1;
+    const theme = getEraVisualTheme(era);
 
-    // 4 outer corners of the 8x8 floor grid
+    // 4 outer corners of the dynamic gridSize x gridSize floor diamond
     const topCorner = isoToScreen(-0.5, -0.5);
-    const rightCorner = isoToScreen(GRID_SIZE - 0.5, -0.5);
-    const bottomCorner = isoToScreen(GRID_SIZE - 0.5, GRID_SIZE - 0.5);
-    const leftCorner = isoToScreen(-0.5, GRID_SIZE - 0.5);
+    const rightCorner = isoToScreen(gridSize - 0.5, -0.5);
+    const bottomCorner = isoToScreen(gridSize - 0.5, gridSize - 0.5);
+    const leftCorner = isoToScreen(-0.5, gridSize - 0.5);
 
     const slabDepth = 18;
 
@@ -3490,7 +3497,7 @@ export class ServerRoomScene {
       leftCorner.y + slabDepth + 14,
     ]).fill({ color: PALETTE.pixelInk, alpha: 0.34 });
 
-    // 1. Raised technical floor 3D slab sides (progressive Era theme grounding)
+    // 1. Raised technical floor 3D slab sides
     g.poly([
       leftCorner.x,
       leftCorner.y,
@@ -3517,7 +3524,7 @@ export class ServerRoomScene {
       .fill({ color: theme.floorSlabRight })
       .stroke({ color: PALETTE.outline, width: 2 });
 
-    // 2. Back-Left Metallic Wall (gx = -0.5, gy = -0.5 .. GRID_SIZE - 0.5)
+    // 2. Back-Left Metallic Wall (gx = -0.5, gy = -0.5 .. gridSize - 0.5)
     g.poly([
       topCorner.x,
       topCorner.y - WALL_HEIGHT,
@@ -3531,7 +3538,7 @@ export class ServerRoomScene {
       .fill({ color: theme.wallLeft })
       .stroke({ color: PALETTE.outline, width: 2 });
 
-    // 3. Back-Right Metallic Wall (gy = -0.5, gx = -0.5 .. GRID_SIZE - 0.5)
+    // 3. Back-Right Metallic Wall (gy = -0.5, gx = -0.5 .. gridSize - 0.5)
     g.poly([
       topCorner.x,
       topCorner.y - WALL_HEIGHT,
@@ -3545,11 +3552,11 @@ export class ServerRoomScene {
       .fill({ color: theme.wallRight })
       .stroke({ color: PALETTE.outline, width: 2 });
 
-    // 3b. Real architectural wall thickness caps (beveled top trim `#DCE4EC` / Era cap)
+    // 3b. Architectural wall thickness caps
     const capT = 8;
     const capOuterTop = isoToScreen(-0.5 - 0.25, -0.5 - 0.25, WALL_HEIGHT);
-    const capOuterLeft = isoToScreen(-0.5 - 0.25, GRID_SIZE - 0.5, WALL_HEIGHT);
-    const capOuterRight = isoToScreen(GRID_SIZE - 0.5, -0.5 - 0.25, WALL_HEIGHT);
+    const capOuterLeft = isoToScreen(-0.5 - 0.25, gridSize - 0.5, WALL_HEIGHT);
+    const capOuterRight = isoToScreen(gridSize - 0.5, -0.5 - 0.25, WALL_HEIGHT);
     g.poly([
       capOuterTop.x,
       capOuterTop.y,
@@ -3574,7 +3581,6 @@ export class ServerRoomScene {
     ])
       .fill({ color: theme.wallCapTop })
       .stroke({ color: PALETTE.outline, width: 1.5 });
-    // Outer wall vertical end caps
     g.poly([
       capOuterLeft.x,
       capOuterLeft.y,
@@ -3600,193 +3606,57 @@ export class ServerRoomScene {
       .fill({ color: theme.floorSlabRight })
       .stroke({ color: PALETTE.outline, width: 1.5 });
 
-    // Soft overhead LED light wash falling down the upper third of both back walls (off during blackout)
+    // Subtle upper architectural panel seams along both back walls
+    for (let i = 1; i < gridSize; i++) {
+      const bl = isoToScreen(-0.5, i - 0.5);
+      g.moveTo(bl.x, bl.y - WALL_HEIGHT + 8)
+        .lineTo(bl.x, bl.y - 8)
+        .stroke({ color: theme.wallLeftSeam, width: 1.4, alpha: 0.72 });
+
+      const br = isoToScreen(i - 0.5, -0.5);
+      g.moveTo(br.x, br.y - WALL_HEIGHT + 8)
+        .lineTo(br.x, br.y - 8)
+        .stroke({ color: theme.wallRightSeam, width: 1.4, alpha: 0.72 });
+    }
+
+    // Soft upper wall crown light wash (matte architectural steel — zero neon strips)
     if (!isBreakerTripped) {
-      const washH = 38;
+      const washH = 26;
       g.poly([
         topCorner.x,
-        topCorner.y - WALL_HEIGHT + 4,
+        topCorner.y - WALL_HEIGHT + 2,
         leftCorner.x,
-        leftCorner.y - WALL_HEIGHT + 4,
+        leftCorner.y - WALL_HEIGHT + 2,
         leftCorner.x,
         leftCorner.y - WALL_HEIGHT + washH,
         topCorner.x,
         topCorner.y - WALL_HEIGHT + washH,
-      ]).fill({ color: theme.wallLedCore, alpha: 0.16 });
-
+      ]).fill({ color: 0xf1f5f9, alpha: 0.14 });
       g.poly([
         topCorner.x,
-        topCorner.y - WALL_HEIGHT + 4,
+        topCorner.y - WALL_HEIGHT + 2,
         rightCorner.x,
-        rightCorner.y - WALL_HEIGHT + 4,
+        rightCorner.y - WALL_HEIGHT + 2,
         rightCorner.x,
         rightCorner.y - WALL_HEIGHT + washH,
         topCorner.x,
         topCorner.y - WALL_HEIGHT + washH,
-      ]).fill({ color: theme.wallLedCore, alpha: 0.2 });
+      ]).fill({ color: 0xf1f5f9, alpha: 0.18 });
     }
 
-    // Industrial riveted metallic wall panel dividers along both back walls
-    for (let i = 1; i < GRID_SIZE; i++) {
-      const bl = isoToScreen(-0.5, i - 0.5);
-      g.moveTo(bl.x, bl.y - WALL_HEIGHT + 12)
-        .lineTo(bl.x, bl.y - 10)
-        .stroke({ color: theme.wallLeftSeam, width: 1.6, alpha: 0.85 });
-
-      const br = isoToScreen(i - 0.5, -0.5);
-      g.moveTo(br.x, br.y - WALL_HEIGHT + 12)
-        .lineTo(br.x, br.y - 10)
-        .stroke({ color: theme.wallRightSeam, width: 1.6, alpha: 0.85 });
-    }
-
-    // Era 2+ clean architectural wall moldings (cyan/emerald/gold trim band along mid-upper wall)
-    if (theme.hasWallMoldings) {
-      const moldElev = WALL_HEIGHT - 28;
-      const mTop = isoToScreen(-0.5, -0.5, moldElev);
-      const mLeft = isoToScreen(-0.5, GRID_SIZE - 0.5, moldElev);
-      const mRight = isoToScreen(GRID_SIZE - 0.5, -0.5, moldElev);
-      g.moveTo(mTop.x, mTop.y)
-        .lineTo(mLeft.x, mLeft.y)
-        .moveTo(mTop.x, mTop.y)
-        .lineTo(mRight.x, mRight.y)
-        .stroke({
-          color: isBreakerTripped ? 0x334155 : theme.accentColor,
-          width: 2.2,
-          alpha: isBreakerTripped ? 0.45 : 0.72,
-        });
-    }
-
-    // Era 4 Hyperscaler holographic SLO 99.999% rail mounted cleanly on Back-Right Wall
-    if (theme.hasHolographicSloBar && !isBreakerTripped) {
-      const holoL = isoToScreen(2.55, -0.46, 84);
-      const holoR = isoToScreen(5.45, -0.46, 84);
-      const holoRB = isoToScreen(5.45, -0.46, 72);
-      const holoLB = isoToScreen(2.55, -0.46, 72);
-      g.poly([
-        holoL.x,
-        holoL.y,
-        holoR.x,
-        holoR.y,
-        holoRB.x,
-        holoRB.y,
-        holoLB.x,
-        holoLB.y,
-      ])
-        .fill({ color: 0x0f172a, alpha: 0.78 })
-        .stroke({ color: theme.accentColor, width: 1.8, alpha: 0.92 });
-      const barL = isoToScreen(2.75, -0.46, 78);
-      const barR = isoToScreen(5.25, -0.46, 78);
-      g.moveTo(barL.x, barL.y)
-        .lineTo(barR.x, barR.y)
-        .stroke({ color: 0x22d3ee, width: 3.2, alpha: 0.85 });
-      g.moveTo(barL.x, barL.y)
-        .lineTo(barR.x, barR.y)
-        .stroke({ color: 0xfef3c7, width: 1.4, alpha: 0.92 });
-    }
-
-    // Option A — Era 1–4 architectural storytelling mounted flush to back walls (0 per-frame allocations)
-    const era = this.state?.currentEra ?? 1;
-    if (era === 1) {
-      // Era 1 Garaje Startup: horizontal clerestory window on Back-Left wall + timber utility shelf
-      const wBL = isoToScreen(-0.48, 2.3, 68);
-      const wBR = isoToScreen(-0.48, 0.9, 68);
-      const wTR = isoToScreen(-0.48, 0.9, 92);
-      const wTL = isoToScreen(-0.48, 2.3, 92);
-      g.poly([wBL.x, wBL.y, wBR.x, wBR.y, wTR.x, wTR.y, wTL.x, wTL.y])
-        .fill({ color: isBreakerTripped ? 0x1e293b : theme.windowLightColor, alpha: isBreakerTripped ? 0.65 : 0.72 })
-        .stroke({ color: PALETTE.outline, width: 2.2 });
-      const wMidB = isoToScreen(-0.48, 1.6, 68);
-      const wMidT = isoToScreen(-0.48, 1.6, 92);
-      g.moveTo(wMidB.x, wMidB.y)
-        .lineTo(wMidT.x, wMidT.y)
-        .stroke({ color: theme.trimColor, width: 1.8 });
-      // Wall-mounted timber utility shelf on Back-Right wall
-      const shL = isoToScreen(0.9, -0.45, 58);
-      const shR = isoToScreen(2.6, -0.45, 58);
-      const shRB = isoToScreen(2.6, -0.45, 53);
-      const shLB = isoToScreen(0.9, -0.45, 53);
-      g.poly([shL.x, shL.y, shR.x, shR.y, shRB.x, shRB.y, shLB.x, shLB.y])
-        .fill({ color: theme.trimColor, alpha: 0.9 })
-        .stroke({ color: PALETTE.outline, width: 1.6 });
-    } else if (era === 2) {
-      // Era 2 Oficina Tech NOC: glazed acoustic partition with brushed aluminum mullions
-      const pBL = isoToScreen(-0.48, 3.0, 26);
-      const pBR = isoToScreen(-0.48, 0.6, 26);
-      const pTR = isoToScreen(-0.48, 0.6, 92);
-      const pTL = isoToScreen(-0.48, 3.0, 92);
-      g.poly([pBL.x, pBL.y, pBR.x, pBR.y, pTR.x, pTR.y, pTL.x, pTL.y])
-        .fill({ color: isBreakerTripped ? 0x1e293b : theme.windowLightColor, alpha: isBreakerTripped ? 0.25 : 0.22 })
-        .stroke({ color: theme.trimColor, width: 2.0 });
-      for (const mGy of [1.4, 2.2]) {
-        const mB = isoToScreen(-0.48, mGy, 26);
-        const mT = isoToScreen(-0.48, mGy, 92);
-        g.moveTo(mB.x, mB.y)
-          .lineTo(mT.x, mT.y)
-          .stroke({ color: theme.trimColor, width: 1.5, alpha: 0.85 });
-      }
-    } else if (era === 3) {
-      // Era 3 Nave Datacenter: subtle brushed-steel vertical architectural wall ribs
-      for (const gxRib of [3.0, 7.0, 11.0]) {
-        const rBot = isoToScreen(gxRib, -0.47, 12);
-        const rTop = isoToScreen(gxRib, -0.47, WALL_HEIGHT - 24);
-        g.moveTo(rBot.x, rBot.y)
-          .lineTo(rTop.x, rTop.y)
-          .stroke({ color: theme.wallRightSeam, width: 1.5, alpha: 0.72 });
-      }
-    } else {
-      // Era 4 Campus Hyperscaler: brushed brass vertical wall inlays
-      for (const gxInlay of [1.5, 6.0]) {
-        const bBot = isoToScreen(gxInlay, -0.47, 12);
-        const bTop = isoToScreen(gxInlay, -0.47, WALL_HEIGHT - 24);
-        g.moveTo(bBot.x, bBot.y)
-          .lineTo(bTop.x, bTop.y)
-          .stroke({ color: theme.trimColor, width: 2.0, alpha: isBreakerTripped ? 0.35 : 0.72 });
-      }
-    }
-
-    // Glowing Overhead LED Lighting Strips crowning both back walls (dimmed when breaker tripped)
-    const drawWallLedStrip = (p0: Point2D, p1: Point2D): void => {
-      if (isBreakerTripped) {
-        g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
-          .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
-          .stroke({ color: 0x334155, width: 4, alpha: 0.7 });
-      } else {
-        g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
-          .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
-          .stroke({ color: theme.wallLedGlow, width: 8, alpha: 0.35 });
-        g.moveTo(p0.x, p0.y - WALL_HEIGHT + 5)
-          .lineTo(p1.x, p1.y - WALL_HEIGHT + 5)
-          .stroke({ color: theme.wallLedCore, width: 3.8, alpha: 0.96 });
-      }
-    };
-    drawWallLedStrip(topCorner, leftCorner);
-    drawWallLedStrip(topCorner, rightCorner);
-
-    // Baseboard trim stripe anchoring walls to floor (evolves from industrial yellow to cyan/emerald/gold)
-    const drawWallStripe = (p0: Point2D, p1: Point2D, h: number): void => {
+    // Matte architectural baseboard skirting anchoring walls to floor (zero neon cyan/green lines)
+    const drawMatteBaseboard = (p0: Point2D, p1: Point2D, h: number): void => {
       g.poly([p0.x, p0.y - h, p1.x, p1.y - h, p1.x, p1.y, p0.x, p0.y])
-        .fill({ color: theme.baseboardColor })
-        .stroke({ color: PALETTE.outline, width: 2 });
+        .fill({ color: PALETTE.wallBaseboard })
+        .stroke({ color: PALETTE.outline, width: 1.8 });
     };
-    drawWallStripe(topCorner, leftCorner, 8);
-    drawWallStripe(topCorner, rightCorner, 8);
+    drawMatteBaseboard(topCorner, leftCorner, 6);
+    drawMatteBaseboard(topCorner, rightCorner, 6);
 
-    // Armored Fiber Ingress bulkhead pipe entering Back-Left Wall at (gx = -0.5, gy = 1)
-    const fiberWall = isoToScreen(-0.5, 1, 46);
-    g.circle(fiberWall.x, fiberWall.y, 11)
-      .fill({ color: 0x475569 })
-      .stroke({ color: PALETTE.outline, width: 2.5 });
-    g.circle(fiberWall.x, fiberWall.y, 5)
-      .fill({ color: PALETTE.networkBright })
-      .stroke({ color: PALETTE.outline, width: 1.5 });
-    this.fiberIngressPoint = fiberWall;
-
-    // High-Security CPD Double Sliding Door recessed opening on Back-Left Wall (gy = DOOR_WALL_GY)
-    // (Animated twin sliding leaves, 3D industrial jambs, lintel & beacon render above this in this.doorLayer)
-    const doorLeft = isoToScreen(-0.5, DOOR_WALL_GY + 0.65);
-    const doorRight = isoToScreen(-0.5, DOOR_WALL_GY - 0.65);
+    // High-Security CPD Double Sliding Door recessed opening on Back-Left Wall (gy = doorWallGy)
+    const doorLeft = isoToScreen(-0.5, doorWallGy + 0.65);
+    const doorRight = isoToScreen(-0.5, doorWallGy - 0.65);
     const doorH = 74;
-    // Dark exterior loading-bay interior revealed when sliding door opens
     g.poly([
       doorRight.x,
       doorRight.y - doorH,
@@ -3799,7 +3669,6 @@ export class ServerRoomScene {
     ])
       .fill({ color: 0x0b1324 })
       .stroke({ color: PALETTE.outline, width: STROKE_HEAVY });
-    // Subtle illuminated exterior hallway floor & ceiling light strip inside the open doorway
     g.poly([
       doorRight.x - 2,
       doorRight.y - 12,
@@ -3810,15 +3679,12 @@ export class ServerRoomScene {
       doorRight.x - 2,
       doorRight.y,
     ]).fill({ color: 0x1e3a5f, alpha: 0.72 });
-    g.moveTo(doorRight.x - 4, doorRight.y - doorH + 5)
-      .lineTo(doorLeft.x + 4, doorLeft.y - doorH + 5)
-      .stroke({ color: PALETTE.computeBright, width: 1.6, alpha: 0.4 });
 
-    // Subtle metallic floor threshold sill plate flush along doorway base
-    const sillBL = isoToScreen(-0.5, DOOR_WALL_GY + 0.68);
-    const sillBR = isoToScreen(-0.5, DOOR_WALL_GY - 0.68);
-    const sillFL = isoToScreen(-0.32, DOOR_WALL_GY + 0.68);
-    const sillFR = isoToScreen(-0.32, DOOR_WALL_GY - 0.68);
+    // Metallic floor threshold sill plate flush along doorway base
+    const sillBL = isoToScreen(-0.5, doorWallGy + 0.68);
+    const sillBR = isoToScreen(-0.5, doorWallGy - 0.68);
+    const sillFL = isoToScreen(-0.32, doorWallGy + 0.68);
+    const sillFR = isoToScreen(-0.32, doorWallGy - 0.68);
     g.poly([
       sillBR.x,
       sillBR.y,
@@ -3832,59 +3698,16 @@ export class ServerRoomScene {
       .fill({ color: 0x64748b, alpha: 0.85 })
       .stroke({ color: PALETTE.outline, width: 1.6 });
 
-    // Clean 3D Isometric Biometric / RFID Reader mounted flush to the right of the security door
-    const rfidGyL = DOOR_WALL_GY - 0.82;
-    const rfidGyR = DOOR_WALL_GY - 1.04;
+    // Clean RFID reader beside the security door
+    const rfidGyL = doorWallGy - 0.82;
+    const rfidGyR = doorWallGy - 1.04;
     const rfidBot = 29;
     const rfidTop = 48;
     const rfidDepthGx = -0.43;
-
-    const rBLT = isoToScreen(-0.5, rfidGyL, rfidTop);
-    const rBRT = isoToScreen(-0.5, rfidGyR, rfidTop);
-    const rBLB = isoToScreen(-0.5, rfidGyL, rfidBot);
     const rFLT = isoToScreen(rfidDepthGx, rfidGyL, rfidTop);
     const rFRT = isoToScreen(rfidDepthGx, rfidGyR, rfidTop);
     const rFLB = isoToScreen(rfidDepthGx, rfidGyL, rfidBot);
     const rFRB = isoToScreen(rfidDepthGx, rfidGyR, rfidBot);
-
-    // Subtle wall shadow behind RFID reader
-    g.poly([
-      rBLT.x - 1,
-      rBLT.y + 2,
-      rBRT.x + 1,
-      rBRT.y + 2,
-      rFRB.x + 1,
-      rFRB.y + 3,
-      rBLB.x - 1,
-      rBLB.y + 3,
-    ]).fill({ color: PALETTE.outline, alpha: 0.28 });
-    // Left side depth face (+gy visible)
-    g.poly([
-      rBLT.x,
-      rBLT.y,
-      rFLT.x,
-      rFLT.y,
-      rFLB.x,
-      rFLB.y,
-      rBLB.x,
-      rBLB.y,
-    ])
-      .fill({ color: 0x0f172a })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
-    // Top lit metallic bevel
-    g.poly([
-      rBRT.x,
-      rBRT.y,
-      rBLT.x,
-      rBLT.y,
-      rFLT.x,
-      rFLT.y,
-      rFRT.x,
-      rFRT.y,
-    ])
-      .fill({ color: 0x64748b })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
-    // Front housing face aligned to Back-Left Wall plane
     g.poly([
       rFRT.x,
       rFRT.y,
@@ -3896,257 +3719,16 @@ export class ServerRoomScene {
       rFRB.y,
     ])
       .fill({ color: 0x1e293b })
-      .stroke({ color: PALETTE.outline, width: 1.9 });
-
-    // Glowing cyan biometric/RFID scan screen inset on front face
-    const rfidFacePt = (u: number, v: number): readonly [number, number] => {
-      const gy = rfidGyR + (rfidGyL - rfidGyR) * u;
-      const elev = rfidTop - (rfidTop - rfidBot) * v;
-      const pt = isoToScreen(rfidDepthGx, gy, elev);
-      return [pt.x, pt.y];
-    };
-    const [s0x, s0y] = rfidFacePt(0.18, 0.26);
-    const [s1x, s1y] = rfidFacePt(0.82, 0.26);
-    const [s2x, s2y] = rfidFacePt(0.82, 0.62);
-    const [s3x, s3y] = rfidFacePt(0.18, 0.62);
-    g.poly([s0x, s0y, s1x, s1y, s2x, s2y, s3x, s3y])
-      .fill({ color: 0x0284c7 })
-      .stroke({ color: 0x0f172a, width: 1 });
-    // Crisp cyan scan highlight line inside biometric pad
-    const [sl0x, sl0y] = rfidFacePt(0.26, 0.44);
-    const [sl1x, sl1y] = rfidFacePt(0.74, 0.44);
-    g.moveTo(sl0x, sl0y)
-      .lineTo(sl1x, sl1y)
-      .stroke({ color: 0xbae6fd, width: 1.3, alpha: 0.92 });
-    // Top green ready LED indicator on RFID reader
-    const [ledX, ledY] = rfidFacePt(0.5, 0.13);
-    g.circle(ledX, ledY, 1.55).fill({ color: PALETTE.ledGreen });
-    // Compact keypad indicator dots below scan pad
-    for (let row = 0; row < 2; row++) {
-      for (let col = 0; col < 2; col++) {
-        const [kx, ky] = rfidFacePt(0.34 + col * 0.32, 0.74 + row * 0.13);
-        g.circle(kx, ky, 0.85).fill({ color: 0x94a3b8 });
-      }
-    }
-
-    // Chunky 3D Isometric Industrial Wall Electrical Cabinet ("Cuadro Eléctrico")
-    // Positioned on a clear stretch of the Back-Right Wall (gx = 1.58..2.20, elev = 50..90)
-    // strictly clear of R1/R2 rack badges, Wall A/C-1, and top wall edge.
-    const panelGx0 = 1.58;
-    const panelGx1 = 2.2;
-    const panelMidGx = (panelGx0 + panelGx1) / 2;
-    const panelWallGy = -0.5;
-    const panelDepthGy = 0.16;
-    const panelFrontGy = panelWallGy + panelDepthGy;
-    const panelBotElev = 48;
-    const panelTopElev = 87;
-
-    // 3D Isometric prism corners (flush back against wall gy = -0.5, protruding into room to gy = -0.34)
-    const bTL = isoToScreen(panelGx0, panelWallGy, panelTopElev);
-    const bTR = isoToScreen(panelGx1, panelWallGy, panelTopElev);
-    const bBR = isoToScreen(panelGx1, panelWallGy, panelBotElev);
-    const bBL = isoToScreen(panelGx0, panelWallGy, panelBotElev);
-
-    const fTL = isoToScreen(panelGx0, panelFrontGy, panelTopElev);
-    const fTR = isoToScreen(panelGx1, panelFrontGy, panelTopElev);
-    const fBR = isoToScreen(panelGx1, panelFrontGy, panelBotElev);
-    const fBL = isoToScreen(panelGx0, panelFrontGy, panelBotElev);
-
-    // 1. Short, contained electrical conduits strictly inside wall boundaries
-    // Top pipes rise only to elev = 96 (meeting the underside of the overhead duct at 102, well below WALL_HEIGHT = 118)
-    const condGy = panelWallGy + 0.04;
-    const condTopElev = Math.min(WALL_HEIGHT - 22, panelTopElev + 9);
-    const condBotElev = Math.max(14, panelBotElev - 10);
-    const condTopL0 = isoToScreen(panelGx0 + 0.16, condGy, panelTopElev - 1);
-    const condTopL1 = isoToScreen(panelGx0 + 0.16, condGy, condTopElev);
-    const condTopR0 = isoToScreen(panelGx1 - 0.16, condGy, panelTopElev - 1);
-    const condTopR1 = isoToScreen(panelGx1 - 0.16, condGy, condTopElev);
-    const condBot0 = isoToScreen(panelMidGx, condGy, panelBotElev + 1);
-    const condBot1 = isoToScreen(panelMidGx, condGy, condBotElev);
-
-    g.moveTo(condTopL0.x, condTopL0.y)
-      .lineTo(condTopL1.x, condTopL1.y)
-      .moveTo(condTopR0.x, condTopR0.y)
-      .lineTo(condTopR1.x, condTopR1.y)
-      .moveTo(condBot0.x, condBot0.y)
-      .lineTo(condBot1.x, condBot1.y)
-      .stroke({ color: PALETTE.outline, width: 5.6, cap: 'round' });
-    g.moveTo(condTopL0.x, condTopL0.y)
-      .lineTo(condTopL1.x, condTopL1.y)
-      .moveTo(condTopR0.x, condTopR0.y)
-      .lineTo(condTopR1.x, condTopR1.y)
-      .moveTo(condBot0.x, condBot0.y)
-      .lineTo(condBot1.x, condBot1.y)
-      .stroke({ color: 0x64748b, width: 2.4, cap: 'round' });
-    // Compact bottom wall junction collar
-    g.roundRect(condBot1.x - 4.5, condBot1.y - 2.5, 9, 5, 1.5)
-      .fill({ color: 0x475569 })
-      .stroke({ color: PALETTE.outline, width: 1.5 });
-
-    // 2. Soft contact shadow cast on the back-right wall
-    g.poly([
-      bTL.x - 2,
-      bTL.y + 4,
-      bTR.x + 2,
-      bTR.y + 5,
-      bBR.x + 2,
-      bBR.y + 6,
-      bBL.x - 3,
-      bBL.y + 5,
-    ]).fill({ color: PALETTE.outline, alpha: 0.28 });
-
-    // 3. 3D Metallic Slate Cabinet Enclosure (top-face lighting + real wall protrusion)
-    const cabTopColor = isElectricalOverload ? 0x78350f : 0x7689a3;
-    const cabFrontColor = isElectricalOverload ? 0x573415 : 0x475569;
-    const cabSideColor = isElectricalOverload ? 0x451a03 : 0x334155;
-    const cabStroke = isElectricalOverload ? PALETTE.powerBright : PALETTE.outline;
-
-    // Top face
-    g.poly([bTL.x, bTL.y, bTR.x, bTR.y, fTR.x, fTR.y, fTL.x, fTL.y])
-      .fill({ color: cabTopColor })
-      .stroke({ color: cabStroke, width: STROKE_CHUNKY });
-
-    // Right side face (gx = panelGx1) — houses the short side breaker lever
-    g.poly([bTR.x, bTR.y, fTR.x, fTR.y, fBR.x, fBR.y, bBR.x, bBR.y])
-      .fill({ color: cabSideColor })
-      .stroke({ color: cabStroke, width: STROKE_CHUNKY });
-
-    // Front door face (strictly aligned with the back-right wall plane)
-    g.poly([fTL.x, fTL.y, fTR.x, fTR.y, fBR.x, fBR.y, fBL.x, fBL.y])
-      .fill({ color: cabFrontColor })
-      .stroke({ color: cabStroke, width: STROKE_CHUNKY });
-
-    // Subtle top/left metallic bevel highlight on front door edge
-    g.moveTo(fBL.x + 1.5, fBL.y - 2)
-      .lineTo(fTL.x + 1.5, fTL.y + 2)
-      .lineTo(fTR.x - 1.5, fTR.y + 2)
-      .stroke({ color: 0x94a3b8, width: 1.4, alpha: 0.55 });
-
-    // 4. Beveled recessed inner door panel
-    const inTL = isoToScreen(panelGx0 + 0.08, panelFrontGy, panelTopElev - 4.5);
-    const inTR = isoToScreen(panelGx1 - 0.08, panelFrontGy, panelTopElev - 4.5);
-    const inBR = isoToScreen(panelGx1 - 0.08, panelFrontGy, panelBotElev + 8);
-    const inBL = isoToScreen(panelGx0 + 0.08, panelFrontGy, panelBotElev + 8);
-    g.poly([inTL.x, inTL.y, inTR.x, inTR.y, inBR.x, inBR.y, inBL.x, inBL.y])
-      .fill({ color: PALETTE.chassisDark })
       .stroke({ color: PALETTE.outline, width: 1.8 });
+    const ledDot = isoToScreen(rfidDepthGx, (rfidGyL + rfidGyR) * 0.5, rfidTop - 4);
+    g.circle(ledDot.x, ledDot.y, 1.5).fill({ color: PALETTE.ledGreen });
 
-    // Subtle hinge pins on left edge of cabinet door
-    for (const hingeElev of [panelTopElev - 10, panelBotElev + 13]) {
-      const hPt = isoToScreen(panelGx0 + 0.03, panelFrontGy, hingeElev);
-      g.roundRect(hPt.x - 1.2, hPt.y - 2.2, 2.4, 4.4, 1)
-        .fill({ color: 0x94a3b8 })
-        .stroke({ color: PALETTE.outline, width: 1 });
-    }
-
-    // Bottom safety hazard trim bar on front door
-    const hzTL = isoToScreen(panelGx0 + 0.06, panelFrontGy, panelBotElev + 6.5);
-    const hzTR = isoToScreen(panelGx1 - 0.06, panelFrontGy, panelBotElev + 6.5);
-    const hzBR = isoToScreen(panelGx1 - 0.06, panelFrontGy, panelBotElev + 2.2);
-    const hzBL = isoToScreen(panelGx0 + 0.06, panelFrontGy, panelBotElev + 2.2);
-    g.poly([hzTL.x, hzTL.y, hzTR.x, hzTR.y, hzBR.x, hzBR.y, hzBL.x, hzBL.y])
-      .fill({
-        color: isBreakerTripped ? PALETTE.danger : PALETTE.hazardYellow,
-      })
-      .stroke({ color: PALETTE.outline, width: 1.4 });
-
-    // 5. Centered, proportional yellow lightning bolt strictly aligned to the isometric door plane
-    const doorMidElev = (panelBotElev + 8 + (panelTopElev - 4.5)) / 2;
-    const panelCenter = isoToScreen(panelMidGx, panelFrontGy, doorMidElev);
-    this.electricalPanelPoint = panelCenter;
-    const doorPt = (u: number, v: number): Point2D =>
-      isoToScreen(panelMidGx + u * 0.16, panelFrontGy, doorMidElev + v * 9.5);
-    const boltVerts = [
-      doorPt(-0.18, 0.92),
-      doorPt(0.55, 0.92),
-      doorPt(0.05, 0.1),
-      doorPt(0.62, 0.1),
-      doorPt(-0.32, -0.95),
-      doorPt(-0.02, -0.08),
-      doorPt(-0.58, -0.08),
-    ];
-    const boltColor = isBreakerTripped ? PALETTE.danger : PALETTE.powerBright;
-    g.poly(boltVerts.flatMap((pt) => [pt.x, pt.y]))
-      .fill({ color: boltColor })
-      .stroke({ color: PALETTE.outline, width: 1.4 });
-
-    // 6. Status LED socket on upper-left of front door (live color & tripped blink animated in onTick)
-    const ledPos = isoToScreen(panelGx0 + 0.15, panelFrontGy, panelTopElev - 8.5);
-    this.emergencyBeaconPoint = ledPos;
-    g.circle(ledPos.x, ledPos.y, 4.1)
-      .fill({ color: 0x0f172a })
-      .stroke({ color: 0x64748b, width: 1 });
-    this.electricalPanelLed.position.set(ledPos.x, ledPos.y);
-
-    // 7. Short, contained lateral breaker lever on the right side face (UP green = ON, DOWN red = tripped)
-    const leverPivot = isoToScreen(
-      panelGx1,
-      panelWallGy + panelDepthGy * 0.52,
-      68,
-    );
-    const leverTipX = leverPivot.x + 5.2;
-    const leverTipY = isBreakerTripped ? leverPivot.y + 8.5 : leverPivot.y - 8.5;
-    const leverColor = isBreakerTripped ? PALETTE.danger : PALETTE.ledGreen;
-
-    // Compact pivot mount on right side face
-    g.circle(leverPivot.x, leverPivot.y, 3)
-      .fill({ color: 0x1e293b })
-      .stroke({ color: PALETTE.outline, width: 1.5 });
-    // Short contained lever arm
-    g.moveTo(leverPivot.x, leverPivot.y)
-      .lineTo(leverTipX, leverTipY)
-      .stroke({ color: PALETTE.outline, width: 4.8, cap: 'round' });
-    g.moveTo(leverPivot.x, leverPivot.y)
-      .lineTo(leverTipX, leverTipY)
-      .stroke({ color: leverColor, width: 2.2, cap: 'round' });
-    // Chunky lever handle knob
-    g.circle(leverTipX, leverTipY, 2.7)
-      .fill({ color: leverColor })
-      .stroke({ color: PALETTE.outline, width: 1.4 });
-
-    // 8. Update interactive cabinet silhouette glow & world hitbox
-    const minX = Math.min(bTL.x, fTL.x, fBL.x);
-    const maxX = Math.max(bTR.x, bBR.x, leverTipX + 3);
-    const minY = Math.min(bTL.y, bTR.y, fTL.y);
-    const maxY = Math.max(fBR.y, bBR.y, fBL.y);
-    this.electricalPanelHitBox = {
-      x: minX,
-      y: minY,
-      w: maxX - minX,
-      h: maxY - minY,
-    };
-
-    this.electricalPanelHoverGlow.clear();
-    this.electricalPanelHoverGlow
-      .poly([
-        bTL.x,
-        bTL.y,
-        bTR.x,
-        bTR.y,
-        bBR.x,
-        bBR.y,
-        fBR.x,
-        fBR.y,
-        fBL.x,
-        fBL.y,
-        fTL.x,
-        fTL.y,
-      ])
-      .stroke({
-        color: isBreakerTripped
-          ? PALETTE.danger
-          : isElectricalOverload
-            ? PALETTE.powerBright
-            : PALETTE.selectedGlow,
-        width: 3.6,
-        alpha: 0.9,
-      });
-
-    // 4. 14x14 Pixel-Art Raised Technical Floor, Perforated Cold-Aisle Grates & Warm DevOps Office
+    // Clear tile, conduit, fixture, and tray layers
     for (const child of this.roomTileLayer.removeChildren()) {
       child.destroy();
     }
     this.floorConduitLayer.clear();
+    // wallTrayLayer stays strictly empty (zero cable conduits stuck to walls!)
     for (const child of this.wallTrayLayer.removeChildren()) {
       child.destroy({ children: true });
     }
@@ -4158,14 +3740,20 @@ export class ServerRoomScene {
     }
     this.overheadTrayRoutes = [];
 
-    for (let gx = 0; gx < GRID_SIZE; gx++) {
-      for (let gy = 0; gy < GRID_SIZE; gy++) {
+    // 4. Dynamic gridSize x gridSize Pixel-Art Raised Technical Floor, Perforated Grates & Office Floor
+    for (let gx = 0; gx < gridSize; gx++) {
+      for (let gy = 0; gy < gridSize; gy++) {
         const center = isoToScreen(gx, gy);
         const checker = (gx + gy) % 2 === 0;
-        const isOffice = isOfficeTile(gx, gy);
-        const isGrate = theme.hasColdAisleGrates && isColdAisleGrateTile(gx, gy);
+        const isOffice = isOfficeTileInLayout(gx, gy, layout);
+        const isGrate =
+          theme.hasColdAisleGrates &&
+          isColdAisleGrateTileInLayout(gx, gy, layout);
         const isAisle =
-          gy === 1 || gy === 2 || gy === 7 || gy === 8 || gx === 2 || gx === 3 || gx === 4 || gx === 9;
+          gx === 2 ||
+          gx === 3 ||
+          gy === 1 ||
+          gy === layout.officeBounds.minGy - 1;
 
         const spriteId = isOffice
           ? checker
@@ -4188,7 +3776,6 @@ export class ServerRoomScene {
           tileSprite.position.set(Math.round(center.x), Math.round(center.y));
           this.roomTileLayer.addChild(tileSprite);
         } else {
-          // Headless / fallback diamond matching exact 64x32 tile bounds
           const fillColor = isOffice
             ? checker
               ? PALETTE.officeTileA
@@ -4209,86 +3796,117 @@ export class ServerRoomScene {
       }
     }
 
-    // 4b. Dedicated Floor Conduits Layer (Power Bay feeds & Era 3–4 LED aisle guides)
+    // 4b. Clean Matte Floor Power Bus Conduits ONLY from Yellow Generators (zero neon aisle guides!)
     const cg = this.floorConduitLayer;
-    const pwrOrigin = isoToScreen(2.8, 10.5);
-    const pwrMid = isoToScreen(2.8, 7.5);
-    const pwrEnd = isoToScreen(8.8, 7.5);
-    cg.moveTo(pwrOrigin.x, pwrOrigin.y)
-      .lineTo(pwrMid.x, pwrMid.y)
-      .lineTo(pwrEnd.x, pwrEnd.y)
-      .stroke({ color: PALETTE.pixelInk, width: 5, alpha: 0.55 });
-    cg.moveTo(pwrOrigin.x, pwrOrigin.y)
-      .lineTo(pwrMid.x, pwrMid.y)
-      .lineTo(pwrEnd.x, pwrEnd.y)
-      .stroke({ color: PALETTE.cableRed, width: 2, alpha: isBreakerTripped ? 0.45 : 0.85 });
-
-    // Era 3+ glowing sub-floor aisle light channels along main walkways
-    if (theme.hasFloorChannels && !isBreakerTripped) {
-      const chColor = theme.accentColor;
-      const aislePaths: readonly [Point2D, Point2D][] = [
-        [isoToScreen(2.5, 1.5), isoToScreen(2.5, 9.0)],
-        [isoToScreen(4.5, 4.5), isoToScreen(8.5, 4.5)],
-        [isoToScreen(4.5, 7.5), isoToScreen(8.5, 7.5)],
-      ];
-      for (const [a, b] of aislePaths) {
-        cg.moveTo(a.x, a.y)
-          .lineTo(b.x, b.y)
-          .stroke({ color: chColor, width: 4, alpha: 0.16 });
-        cg.moveTo(a.x, a.y)
-          .lineTo(b.x, b.y)
-          .stroke({ color: chColor, width: 1.5, alpha: 0.78 });
+    const activePowerSlots = layout.powerSlots.slice(
+      0,
+      ROOM_EXPANSIONS_BY_LEVEL[layout.level].maxFloorUps,
+    );
+    if (activePowerSlots.length > 0) {
+      const busGy = Math.min(...activePowerSlots.map((s) => s.gy));
+      const busMinGx = Math.min(...activePowerSlots.map((s) => s.gx));
+      const busMaxGx = Math.max(...activePowerSlots.map((s) => s.gx));
+      const busA = isoToScreen(busMinGx, busGy);
+      const busB = isoToScreen(Math.min(gridSize - 2, busMaxGx + 1.2), busGy);
+      cg.moveTo(busA.x, busA.y)
+        .lineTo(busB.x, busB.y)
+        .stroke({ color: PALETTE.pixelInk, width: 5, alpha: 0.55 });
+      cg.moveTo(busA.x, busA.y)
+        .lineTo(busB.x, busB.y)
+        .stroke({
+          color: PALETTE.cableRed,
+          width: 2,
+          alpha: isBreakerTripped ? 0.4 : 0.78,
+        });
+      for (const s of activePowerSlots) {
+        if (s.gy === busGy) continue;
+        const pFrom = isoToScreen(s.gx, s.gy);
+        const pTo = isoToScreen(s.gx, busGy);
+        cg.moveTo(pFrom.x, pFrom.y)
+          .lineTo(pTo.x, pTo.y)
+          .stroke({ color: PALETTE.pixelInk, width: 4, alpha: 0.45 });
+        cg.moveTo(pFrom.x, pFrom.y)
+          .lineTo(pTo.x, pTo.y)
+          .stroke({
+            color: 0x3f4e5e,
+            width: 1.5,
+            alpha: isBreakerTripped ? 0.4 : 0.72,
+          });
       }
     }
 
-    // 4c. Cutaway DevOps Office Partition Walls render depth-sorted inside `sortableLayer`
-    //     (above `roomTileLayer`) so walls, doorway, window, racks and furniture never clip.
-
-    // Subtle wall-floor Ambient Occlusion (AO) strips anchoring back walls to technical floor
-    const aoDepth = 0.36;
+    // Subtle wall-floor Ambient Occlusion strips
+    const aoDepth = 0.34;
     const aoLOuter = isoToScreen(-0.5, -0.5);
-    const aoLLeft = isoToScreen(-0.5, GRID_SIZE - 0.5);
-    const aoLInnerLeft = isoToScreen(-0.5 + aoDepth, GRID_SIZE - 0.5);
+    const aoLLeft = isoToScreen(-0.5, gridSize - 0.5);
+    const aoLInnerLeft = isoToScreen(-0.5 + aoDepth, gridSize - 0.5);
     const aoLInnerTop = isoToScreen(-0.5 + aoDepth, -0.5 + aoDepth);
     g.poly([
       aoLOuter.x, aoLOuter.y,
       aoLLeft.x, aoLLeft.y,
       aoLInnerLeft.x, aoLInnerLeft.y,
       aoLInnerTop.x, aoLInnerTop.y,
-    ]).fill({ color: PALETTE.pixelInk, alpha: 0.16 });
+    ]).fill({ color: PALETTE.pixelInk, alpha: 0.14 });
 
-    const aoRRight = isoToScreen(GRID_SIZE - 0.5, -0.5);
-    const aoRInnerRight = isoToScreen(GRID_SIZE - 0.5, -0.5 + aoDepth);
+    const aoRRight = isoToScreen(gridSize - 0.5, -0.5);
+    const aoRInnerRight = isoToScreen(gridSize - 0.5, -0.5 + aoDepth);
     g.poly([
       aoLOuter.x, aoLOuter.y,
       aoRRight.x, aoRRight.y,
       aoRInnerRight.x, aoRInnerRight.y,
       aoLInnerTop.x, aoLInnerTop.y,
-    ]).fill({ color: PALETTE.pixelInk, alpha: 0.14 });
+    ]).fill({ color: PALETTE.pixelInk, alpha: 0.12 });
 
-    // 4d. Pre-baked Pixel-Art Wall Fixtures (14x14 positions)
-    const addWallFixture = (id: string, gx: number, gy: number, elev: number): void => {
-      const tex = this.pixelAtlas.getTexture(id);
-      if (!tex) return;
+    // 4d. Pre-baked Pixel-Art Wall Fixtures — SINGLE aligned breaker panel + clear spacing
+    const addWallFixture = (id: string, gx: number, gy: number, elev: number): Point2D => {
       const pt = isoToScreen(gx, gy, elev);
-      const sp = new Sprite(tex);
-      sp.anchor.set(0.5, 0.5);
-      sp.position.set(Math.round(pt.x), Math.round(pt.y));
-      this.wallFixtureLayer.addChild(sp);
+      const tex = this.pixelAtlas.getTexture(id);
+      if (tex) {
+        const sp = new Sprite(tex);
+        sp.anchor.set(0.5, 0.5);
+        sp.position.set(Math.round(pt.x), Math.round(pt.y));
+        this.wallFixtureLayer.addChild(sp);
+      }
+      return { x: Math.round(pt.x), y: Math.round(pt.y) };
     };
-    addWallFixture(isBreakerTripped ? 'fixture:exit_sign:off' : 'fixture:exit_sign:on', -0.46, DOOR_WALL_GY, 73);
-    addWallFixture('fixture:clock', 11.8, -0.46, 72);
-    addWallFixture('fixture:extinguisher', 12.8, -0.46, 30);
-    addWallFixture('fixture:extractor:0', 1.1, -0.46, 74);
-    addWallFixture('fixture:extractor:1', 12.2, -0.46, 56);
+
+    // Single exact 2:1 isometric pixel-art Electrical Breaker Cabinet ("Cuadro Eléctrico")
     const elecFixtureId = isBreakerTripped
       ? 'fixture:elec_panel:tripped'
       : isElectricalOverload
         ? 'fixture:elec_panel:overload'
         : 'fixture:elec_panel:normal';
-    addWallFixture(elecFixtureId, 1.89, -0.34, 67);
+    const panelPt = addWallFixture(elecFixtureId, 0.95, -0.44, 40);
+    this.electricalPanelPoint = panelPt;
+    this.emergencyBeaconPoint = { x: panelPt.x - 6, y: panelPt.y - 10 };
+    this.electricalPanelLed.position.set(panelPt.x - 6, panelPt.y - 7);
+    this.electricalPanelHitBox = {
+      x: panelPt.x - 20,
+      y: panelPt.y - 26,
+      w: 40,
+      h: 52,
+    };
+    this.electricalPanelHoverGlow.clear();
+    this.electricalPanelHoverGlow
+      .rect(panelPt.x - 20, panelPt.y - 25, 40, 50)
+      .stroke({
+        color: isBreakerTripped
+          ? PALETTE.danger
+          : isElectricalOverload
+            ? PALETTE.powerBright
+            : PALETTE.selectedGlow,
+        width: 3,
+        alpha: 0.9,
+      });
 
-    // 4e. Baked Pixel-Art Metallic Ladder Cable Trays (Perimeter Walls upper third + Elevated Rack Trays)
+    // Clear Back-Right & Back-Left wall fixtures (zero overlap with panel or A/C units)
+    addWallFixture(isBreakerTripped ? 'fixture:exit_sign:off' : 'fixture:exit_sign:on', -0.46, doorWallGy, 74);
+    addWallFixture('fixture:clock', gridSize - 1.4, -0.46, 74);
+    addWallFixture('fixture:extinguisher', gridSize - 1.1, -0.46, 28);
+    addWallFixture('fixture:extractor:0', gridSize - 1.8, -0.46, 52);
+    addWallFixture('fixture:extractor:1', -0.46, Math.min(gridSize - 1.4, doorWallGy + 2.0), 62);
+
+    // 4e. Suspended Overhead Metallic Ladder Cable Trays ORIGINATING DIRECTLY FROM EDGE FIREWALLS
     const activeBundles = Math.max(
       1,
       Math.min(
@@ -4307,6 +3925,7 @@ export class ServerRoomScene {
     const elbowTex = this.pixelAtlas.getTexture('tray:junction:elbow');
     const endcapGxTex = this.pixelAtlas.getTexture('tray:junction:endcap_gx');
     const endcapGyTex = this.pixelAtlas.getTexture('tray:junction:endcap_gy');
+    const riserTex = this.pixelAtlas.getTexture(isBreakerTripped ? 'tray:riser:dim' : 'tray:riser:on');
 
     const stampLadderRun = (
       target: Container,
@@ -4335,7 +3954,6 @@ export class ServerRoomScene {
           );
           target.addChild(sp);
         } else {
-          // Headless fallback matching exact 1-tile pixel-art steel ladder footprint
           const p1 = isoToScreen(
             axis === 'gx' ? segGx + 1 : segGx,
             axis === 'gy' ? segGy + 1 : segGy,
@@ -4351,7 +3969,6 @@ export class ServerRoomScene {
           target.addChild(fg);
         }
 
-        // Subtle ceiling suspension rods every 3 tiles (strictly above tray top, never hanging below)
         if (bracketsG && (i === 0 || i % 3 === 0 || i === count - 1)) {
           const anchorGx = axis === 'gx' ? segGx + 0.5 : segGx;
           const anchorGy = axis === 'gy' ? segGy + 0.5 : segGy;
@@ -4359,7 +3976,7 @@ export class ServerRoomScene {
           bracketsG
             .moveTo(Math.round(hPt.x), Math.round(hPt.y))
             .lineTo(Math.round(hPt.x), Math.round(hPt.y - 10))
-            .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.65 });
+            .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.6 });
           bracketsG
             .moveTo(Math.round(hPt.x), Math.round(hPt.y))
             .lineTo(Math.round(hPt.x), Math.round(hPt.y - 10))
@@ -4409,86 +4026,118 @@ export class ServerRoomScene {
       };
     };
 
-    // 4e-1. Perimeter Wall Steel Ladder Trays along upper third of both back walls (elev = 74..88)
-    const wallElev = OVERHEAD_TRAY_CONFIG.wallElevation;
-    stampLadderRun(this.wallTrayLayer, 'gy', -0.44, -0.44, 13, wallElev, false);
-    stampLadderRun(this.wallTrayLayer, 'gx', -0.44, -0.44, 13, wallElev, false);
-    stampJunction(this.wallTrayLayer, elbowTex, -0.44, -0.44, wallElev);
-    stampJunction(this.wallTrayLayer, endcapGyTex, -0.44, 12.56, wallElev);
-    stampJunction(this.wallTrayLayer, endcapGxTex, 12.56, -0.44, wallElev);
-
-    // 4e-2. Elevated Overhead Rack Ladder Trays (elev = 116, strictly above RACK_CABINET_HEIGHT = 104)
     const rackTrayElev = OVERHEAD_TRAY_CONFIG.rackTrayElevation;
-    const spineGx = OVERHEAD_TRAY_CONFIG.spineGx;
-    const row1Gy = 3 + OVERHEAD_TRAY_CONFIG.rowGyOffset;
-    const row2Gy = 6 + OVERHEAD_TRAY_CONFIG.rowGyOffset;
-    const installedRackCount = this.state?.racks.length ?? 0;
-    const activeRackSlots = COMPUTE_SLOTS.slice(
-      0,
-      Math.min(8, installedRackCount > 0 ? installedRackCount : 0),
+    const networkUnits = (this.state?.hardware ?? []).filter(
+      (u) =>
+        u.category === 'network' &&
+        HARDWARE_BY_ID[u.hardwareId].mountType === 'floor',
     );
-    const row1Slots = activeRackSlots.filter((s) => s.gy === 3);
-    const row2Slots = activeRackSlots.filter((s) => s.gy === 6);
+    const activeFwSlots = layout.networkSlots.slice(
+      0,
+      Math.max(1, Math.min(layout.networkSlots.length, networkUnits.length)),
+    );
+    const fwGx = activeFwSlots[0].gx; // 0
+    const fwMinGy = Math.min(...activeFwSlots.map((s) => s.gy));
+    const fwMaxGy = Math.max(...activeFwSlots.map((s) => s.gy));
 
+    // Vertical multicolor cable risers rising straight from each installed Edge Firewall roof up to overhead tray
+    for (const fwSlot of activeFwSlots) {
+      const roofPt = isoToScreen(fwSlot.gx, fwSlot.gy, 55);
+      if (riserTex) {
+        const sp = new Sprite(riserTex);
+        sp.anchor.set(0.5, 1);
+        sp.position.set(Math.round(roofPt.x), Math.round(roofPt.y + 3));
+        this.overheadTrayMeshLayer.addChild(sp);
+      } else {
+        const topPt = isoToScreen(fwSlot.gx, fwSlot.gy, rackTrayElev);
+        const fg = new Graphics();
+        fg.moveTo(roofPt.x, roofPt.y)
+          .lineTo(topPt.x, topPt.y)
+          .stroke({ color: PALETTE.pixelInk, width: 5 });
+        fg.moveTo(roofPt.x, roofPt.y)
+          .lineTo(topPt.x, topPt.y)
+          .stroke({ color: TRAY_WIRE_COLORS[0], width: 2 });
+        this.overheadTrayMeshLayer.addChild(fg);
+      }
+    }
+
+    const activeRackSlots = layout.rackSlots.slice(
+      0,
+      Math.min(layout.rackSlots.length, this.state?.racks.length ?? 0),
+    );
     const routes: OverheadTrayRoute[] = [];
 
-    if (row1Slots.length > 0 || row2Slots.length > 0) {
-      const hasRow2 = row2Slots.length > 0;
-      const row1EndGx =
-        row1Slots.length > 0 ? Math.max(...row1Slots.map((s) => s.gx)) : 4;
-      const row2EndGx =
-        row2Slots.length > 0 ? Math.max(...row2Slots.map((s) => s.gx)) : 4;
+    if (activeRackSlots.length > 0) {
+      const spineGx = Math.max(fwGx + 1, Math.min(...activeRackSlots.map((s) => s.gx)) - 1);
+      const uniqueRowGys = Array.from(
+        new Set(activeRackSlots.map((s) => s.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset)),
+      ).sort((a, b) => a - b);
+      const firstRowGy = uniqueRowGys[0];
+      const lastRowGy = uniqueRowGys[uniqueRowGys.length - 1];
 
-      if (hasRow2) {
-        // Closed C-bracket spine strictly outside cold aisle (gx = 3.0 < 3.52), zero dangling corners
+      // 1. Feeder tray directly above Edge Firewalls (connecting all firewall risers)
+      const feederMinGy = Math.min(fwMinGy, firstRowGy);
+      const feederMaxGy = Math.max(fwMaxGy, firstRowGy);
+      if (feederMaxGy > feederMinGy) {
+        stampLadderRun(
+          this.overheadTrayMeshLayer,
+          'gy',
+          fwGx,
+          feederMinGy,
+          Math.max(1, Math.round(feederMaxGy - feederMinGy)),
+          rackTrayElev,
+          true,
+        );
+      }
+
+      // 2. Horizontal overhead bridge straight from Edge Firewall feeder tray -> rack spine
+      stampLadderRun(
+        this.overheadTrayMeshLayer,
+        'gx',
+        fwGx,
+        firstRowGy,
+        Math.max(1, Math.round(spineGx - fwGx)),
+        rackTrayElev,
+        true,
+      );
+      stampJunction(this.overheadTrayMeshLayer, elbowTex, fwGx, firstRowGy, rackTrayElev);
+      if (feederMaxGy > firstRowGy) {
+        stampJunction(this.overheadTrayMeshLayer, endcapGyTex, fwGx, feederMaxGy, rackTrayElev);
+      }
+
+      // 3. Vertical spine connecting all active rack rows
+      if (uniqueRowGys.length > 1) {
         stampLadderRun(
           this.overheadTrayMeshLayer,
           'gy',
           spineGx,
-          row1Gy,
-          Math.round(row2Gy - row1Gy),
+          firstRowGy,
+          Math.max(1, Math.round(lastRowGy - firstRowGy)),
           rackTrayElev,
           true,
         );
-        stampLadderRun(
-          this.overheadTrayMeshLayer,
-          'gx',
-          spineGx,
-          row1Gy,
-          Math.max(1, Math.round(row1EndGx - spineGx)),
-          rackTrayElev,
-          true,
-        );
-        stampLadderRun(
-          this.overheadTrayMeshLayer,
-          'gx',
-          spineGx,
-          row2Gy,
-          Math.max(1, Math.round(row2EndGx - spineGx)),
-          rackTrayElev,
-          true,
-        );
-        stampJunction(this.overheadTrayMeshLayer, elbowTex, spineGx, row1Gy, rackTrayElev);
-        stampJunction(this.overheadTrayMeshLayer, elbowTex, spineGx, row2Gy, rackTrayElev);
-        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row1EndGx, row1Gy, rackTrayElev);
-        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row2EndGx, row2Gy, rackTrayElev);
-      } else {
-        // Row 1 only: bounded cleanly between first and last installed rack with end-caps
-        const row1StartGx = Math.min(spineGx, row1Slots[0].gx);
-        stampLadderRun(
-          this.overheadTrayMeshLayer,
-          'gx',
-          row1StartGx,
-          row1Gy,
-          Math.max(1, Math.round(row1EndGx - row1StartGx)),
-          rackTrayElev,
-          true,
-        );
-        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row1StartGx, row1Gy, rackTrayElev);
-        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row1EndGx, row1Gy, rackTrayElev);
       }
 
-      // Organic pixel-art cable waterfalls peeling from tray underside into dark roof grommet (roofY = 104)
+      // 4. Horizontal ladder run over every active rack row + elbow/endcap junctions
+      for (const rowGy of uniqueRowGys) {
+        const rowSlots = activeRackSlots.filter(
+          (s) => Math.abs(s.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset - rowGy) < 0.05,
+        );
+        const rowEndGx = Math.max(...rowSlots.map((s) => s.gx));
+        stampLadderRun(
+          this.overheadTrayMeshLayer,
+          'gx',
+          spineGx,
+          rowGy,
+          Math.max(1, Math.round(rowEndGx - spineGx)),
+          rackTrayElev,
+          true,
+        );
+        stampJunction(this.overheadTrayMeshLayer, elbowTex, spineGx, rowGy, rackTrayElev);
+        stampJunction(this.overheadTrayMeshLayer, endcapGxTex, rowEndGx, rowGy, rackTrayElev);
+      }
+
+      // 5. Organic 3-strand pixel cable waterfalls dropping into every rack roof grommet
       for (let i = 0; i < activeRackSlots.length; i++) {
         const slot = activeRackSlots[i];
         const drop = computeRackRoofDropPoint(slot.gx, slot.gy);
@@ -4504,97 +4153,52 @@ export class ServerRoomScene {
             Math.round(drop.roofLanding.y + 2),
           );
           this.overheadTrayMeshLayer.addChild(sp);
-        } else {
-          const fg = new Graphics();
-          fg.moveTo(drop.trayTop.x, drop.trayTop.y)
-            .quadraticCurveTo(
-              drop.trayTop.x - 2,
-              (drop.trayTop.y + drop.roofLanding.y) * 0.5,
-              drop.roofLanding.x,
-              drop.roofLanding.y,
-            )
-            .stroke({ color: PALETTE.pixelInk, width: 4 });
-          fg.moveTo(drop.trayTop.x, drop.trayTop.y)
-            .quadraticCurveTo(
-              drop.trayTop.x - 2,
-              (drop.trayTop.y + drop.roofLanding.y) * 0.5,
-              drop.roofLanding.x,
-              drop.roofLanding.y,
-            )
-            .stroke({ color: TRAY_WIRE_COLORS[wireIdx], width: 1.5 });
-          this.overheadTrayMeshLayer.addChild(fg);
         }
 
-        // Wire-aligned polyline route for 2x2px micro-pulse packets (integrated strictly on 1px wire lane)
+        // Route 2x2px micro-pulse packets directly FROM Edge Firewalls -> bridge -> spine -> rack
         const wireYOffset = TRAY_WIRE_ROWS[wireIdx] - 14;
         const rowGy = slot.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset;
-        const startPt = isoToScreen(spineGx, row1Gy, rackTrayElev);
-        const turnPt = isoToScreen(spineGx, rowGy, rackTrayElev);
+        const fwStart = isoToScreen(fwGx, fwMinGy, rackTrayElev);
+        const fwBridge = isoToScreen(fwGx, firstRowGy, rackTrayElev);
+        const spineEntry = isoToScreen(spineGx, firstRowGy, rackTrayElev);
+        const spineTurn = isoToScreen(spineGx, rowGy, rackTrayElev);
         const dropTopPt = isoToScreen(slot.gx, rowGy, rackTrayElev);
-        const pts: Point2D[] =
-          slot.gy === 6
-            ? [
-                { x: startPt.x, y: startPt.y + wireYOffset },
-                { x: turnPt.x, y: turnPt.y + wireYOffset },
-                { x: dropTopPt.x, y: dropTopPt.y + wireYOffset },
-                { x: drop.roofLanding.x, y: drop.roofLanding.y - 1 },
-              ]
-            : [
-                { x: startPt.x, y: startPt.y + wireYOffset },
-                { x: dropTopPt.x, y: dropTopPt.y + wireYOffset },
-                { x: drop.roofLanding.x, y: drop.roofLanding.y - 1 },
-              ];
+        const pts: Point2D[] = [
+          { x: fwStart.x, y: fwStart.y + wireYOffset },
+          { x: fwBridge.x, y: fwBridge.y + wireYOffset },
+          { x: spineEntry.x, y: spineEntry.y + wireYOffset },
+          ...(Math.abs(rowGy - firstRowGy) > 0.05
+            ? [{ x: spineTurn.x, y: spineTurn.y + wireYOffset }]
+            : []),
+          { x: dropTopPt.x, y: dropTopPt.y + wireYOffset },
+          { x: drop.roofLanding.x, y: drop.roofLanding.y - 1 },
+        ];
         routes.push(buildPolylineRoute(pts, TRAY_WIRE_COLORS[wireIdx]));
       }
-    } else {
-      // No 5U racks installed yet (Era 1 early start): route subtle 2x2px pulses along perimeter wall tray
-      const wStart = isoToScreen(-0.44, 0.2, wallElev);
-      const wEnd = isoToScreen(-0.44, 7.2, wallElev);
-      const wireYOffset = TRAY_WIRE_ROWS[0] - 14;
-      routes.push(
-        buildPolylineRoute(
-          [
-            { x: wStart.x, y: wStart.y + wireYOffset },
-            { x: wEnd.x, y: wEnd.y + wireYOffset },
-          ],
-          TRAY_WIRE_COLORS[0],
-        ),
+    } else if (feederLenNeeded(fwMinGy, fwMaxGy)) {
+      stampLadderRun(
+        this.overheadTrayMeshLayer,
+        'gy',
+        fwGx,
+        fwMinGy,
+        Math.max(1, Math.round(fwMaxGy - fwMinGy)),
+        rackTrayElev,
+        true,
       );
+      stampJunction(this.overheadTrayMeshLayer, endcapGyTex, fwGx, fwMaxGy, rackTrayElev);
+    }
+
+    function feederLenNeeded(minGy: number, maxGy: number): boolean {
+      return maxGy > minGy;
     }
 
     this.overheadTrayRoutes = routes;
 
-    // Era floor storytelling lighting washes (disabled during blackout)
-    if (!isBreakerTripped && era === 1) {
-      const s0 = isoToScreen(-0.45, 1.2);
-      const s1 = isoToScreen(-0.45, 3.2);
-      const s2 = isoToScreen(2.8, 3.4);
-      const s3 = isoToScreen(2.8, 1.4);
-      g.poly([s0.x, s0.y, s1.x, s1.y, s2.x, s2.y, s3.x, s3.y])
-        .fill({ color: theme.windowLightColor, alpha: 0.08 });
-    } else if (!isBreakerTripped && era === 3) {
-      // Industrial safety lane markers along reception boundary
-      for (let sy = 4.2; sy < 6.8; sy += 0.65) {
-        const d0 = isoToScreen(2.25, sy);
-        const d1 = isoToScreen(2.25, sy + 0.35);
-        g.moveTo(d0.x, d0.y)
-          .lineTo(d1.x, d1.y)
-          .stroke({ color: PALETTE.power, width: 2.0, alpha: 0.55 });
-      }
-    } else if (!isBreakerTripped && era === 4) {
-      const sky0 = isoToScreen(4.5, 2.5);
-      const sky1 = isoToScreen(8.5, 2.5);
-      const sky2 = isoToScreen(8.5, 6.8);
-      const sky3 = isoToScreen(4.5, 6.8);
-      g.poly([sky0.x, sky0.y, sky1.x, sky1.y, sky2.x, sky2.y, sky3.x, sky3.y])
-        .fill({ color: theme.windowLightColor, alpha: 0.07 });
-    }
-
-    // Delivery Reception Zone pad beside the CPD Blast Door (gx = 0.1..2.1, gy = 4.0..6.8)
-    const recTop = isoToScreen(0.1, 4.0);
-    const recRight = isoToScreen(2.1, 4.0);
-    const recBot = isoToScreen(2.1, 6.8);
-    const recLeft = isoToScreen(0.1, 6.8);
+    // Delivery Reception Zone pad beside the CPD Blast Door
+    const recTop = isoToScreen(0.1, doorWallGy - 1.2);
+    const recRight = isoToScreen(2.1, doorWallGy - 1.2);
+    const recBot = isoToScreen(2.1, doorWallGy + 1.2);
+    const recLeft = isoToScreen(0.1, doorWallGy + 1.2);
     g.poly([
       recTop.x,
       recTop.y,
@@ -4606,9 +4210,9 @@ export class ServerRoomScene {
       recLeft.y,
     ])
       .fill({ color: PALETTE.power, alpha: 0.08 })
-      .stroke({ color: PALETTE.power, width: 1.5, alpha: 0.5 });
+      .stroke({ color: PALETTE.power, width: 1.5, alpha: 0.45 });
 
-    // Crisp outer perimeter border around the 10x10 floor diamond
+    // Crisp outer perimeter border around the floor diamond
     g.poly([
       topCorner.x,
       topCorner.y,
@@ -4675,13 +4279,15 @@ export class ServerRoomScene {
     this.upsWorldPoints = [];
 
     const state = this.state;
+    const layout = this.getLayout();
+    const expansionCfg = ROOM_EXPANSIONS_BY_LEVEL[layout.level];
     const tempC = state?.room.temperatureC ?? 22;
 
-    // 1. Always render starter DevOps Desk at DESK_TILE (1, 6) with environmental progress details
+    // 1. Always render starter DevOps Desk inside the active RoomLayout office
     const installedCount = state?.hardware.length ?? 0;
     this.deskHandle = buildDevOpsDeskSprite({
-      gx: DESK_TILE.gx,
-      gy: DESK_TILE.gy,
+      gx: layout.deskTile.gx,
+      gy: layout.deskTile.gy,
       installedCount,
       atlas: this.pixelAtlas,
       styles: this.spriteStyles,
@@ -4696,11 +4302,12 @@ export class ServerRoomScene {
         this.sortableLayer.addChild(extra);
       }
     }
-    this.blockedTiles.add(tileKey(DESK_TILE.gx, DESK_TILE.gy));
+    this.blockedTiles.add(tileKey(layout.deskTile.gx, layout.deskTile.gy));
 
     // 1b. Progressive Era 1-4 DevOps Office & Breakroom pixel-art props (Decision D4)
     const currentEra = state?.currentEra ?? 1;
-    for (const prop of OFFICE_PROP_PLACEMENTS) {
+    const officeProps = getOfficePropPlacements(layout);
+    for (const prop of officeProps) {
       if (prop.minEra > currentEra) continue;
       const propTex = this.pixelAtlas.getTexture(prop.spriteId);
       if (!propTex) continue;
@@ -4718,7 +4325,7 @@ export class ServerRoomScene {
 
     // 1c. Depth-sorted 3D cutaway DevOps Office partition walls (above roomTileLayer!)
     if (state) {
-      this.addOfficeCutawayWallsToSortableLayer(state);
+      this.addOfficeCutawayWallsToSortableLayer(state, layout);
     }
 
     if (!state) return;
@@ -4734,8 +4341,8 @@ export class ServerRoomScene {
     const rateLimitActive = state.traffic.rateLimitRemainingTicks > 0;
 
     // Partition owned hardware by physical zone (deterministic order by purchase/id)
-    // Perimeter Firewalls (floor) render on NETWORK_SLOTS; ToR switches (rack_tor) render inside 5U cabinets.
-    // Floor Centralized UPS (power_zone) renders on POWER_SLOTS; 2U Rack UPS (rack) renders inside 5U cabinets.
+    // Perimeter Firewalls (floor) render on layout.networkSlots; ToR switches (rack_tor) render inside 5U cabinets.
+    // Floor Centralized UPS (power_zone) renders on layout.powerSlots; 2U Rack UPS (rack) renders inside 5U cabinets.
     const networkUnits = state.hardware.filter(
       (u) =>
         u.category === 'network' &&
@@ -4807,26 +4414,30 @@ export class ServerRoomScene {
       }
     };
 
-    const tierConfig = ROOM_TIERS_BY_TIER[state.room.roomTier];
+    const maxFirewalls = Math.min(
+      layout.networkSlots.length,
+      expansionCfg.maxFirewalls,
+    );
     const maxCoolingSlots = Math.min(
-      COOLING_SLOTS.length,
-      tierConfig.maxCoolingSlots,
+      layout.coolingSlots.length,
+      expansionCfg.maxCoolingSlots,
     );
-    const maxCabinets = Math.min(COMPUTE_SLOTS.length, tierConfig.maxCabinets);
-    const maxFloorUps = Math.min(POWER_SLOTS.length, tierConfig.maxFloorUps);
+    const maxCabinets = Math.min(
+      layout.rackSlots.length,
+      expansionCfg.maxCabinets,
+    );
+    const maxFloorUps = Math.min(
+      layout.powerSlots.length,
+      expansionCfg.maxFloorUps,
+    );
 
-    // 2. Perimeter Firewall / Edge Router Ingress Zone (gx = 0)
-    this.switchPacketPoint = isoToScreen(
-      NETWORK_SLOTS[0].gx,
-      NETWORK_SLOTS[0].gy,
-      36,
-    );
+    // 2. Perimeter Firewall / Edge Router Ingress Zone (gx = 0, Back-Left demarcation wall)
     this.switchPacketPoints = [];
     const hasMultipleEdges =
       networkUnits.length > 1 || pendingNetwork.length > 0;
-    for (let i = 0; i < networkUnits.length && i < NETWORK_SLOTS.length; i++) {
+    for (let i = 0; i < networkUnits.length && i < maxFirewalls; i++) {
       const unit = networkUnits[i];
-      const slot = NETWORK_SLOTS[i];
+      const slot = layout.networkSlots[i];
       const spec = HARDWARE_BY_ID[unit.hardwareId];
       const baseMaxRps = spec.specs.kind === 'network' ? spec.specs.maxRps : 600;
       const maxRps =
@@ -4856,16 +4467,13 @@ export class ServerRoomScene {
         anchor: handle.packetAnchor,
         units: [unit],
       });
-      if (i === 0) {
-        this.switchPacketPoint = handle.packetAnchor;
-      }
       if (handle.isOperational) {
         this.switchPacketPoints.push(handle.packetAnchor);
       }
     }
     for (let i = 0; i < pendingNetwork.length; i++) {
-      const slot = NETWORK_SLOTS[networkUnits.length + i];
-      if (!slot) break;
+      const slot = layout.networkSlots[networkUnits.length + i];
+      if (!slot || networkUnits.length + i >= maxFirewalls) break;
       const del = pendingNetwork[i];
       this.deliveryDestTileById.set(del.id, {
         gx: slot.gx,
@@ -4884,10 +4492,10 @@ export class ServerRoomScene {
       );
     }
 
-    // 3. Wall-Mounted Split A/C Zone (gy = 0, expands up to 4 slots in Tier 3-4)
+    // 3. Wall-Mounted Split A/C Zone (gy = 0, scales with roomExpansionLevel)
     for (let i = 0; i < coolingUnits.length && i < maxCoolingSlots; i++) {
       const unit = coolingUnits[i];
-      const slot = COOLING_SLOTS[i];
+      const slot = layout.coolingSlots[i];
       const handle = buildIsoWallAcSprite({
         unit,
         gx: slot.gx,
@@ -4911,7 +4519,7 @@ export class ServerRoomScene {
       });
     }
     for (let i = 0; i < pendingCooling.length; i++) {
-      const slot = COOLING_SLOTS[coolingUnits.length + i];
+      const slot = layout.coolingSlots[coolingUnits.length + i];
       if (!slot || coolingUnits.length + i >= maxCoolingSlots) break;
       const del = pendingCooling[i];
       this.deliveryDestTileById.set(del.id, {
@@ -4931,14 +4539,13 @@ export class ServerRoomScene {
       );
     }
 
-    // 4. Central 5U Rack Cabinets (expands up to 8 cabinets across Rows 1-2 in Tier 2-4)
+    // 4. Central 5U Rack Cabinets (scales up to 16 racks across multi-aisle CPD at level 3)
     const mountedComputeIds = new Set<string>();
     const rackPendingIds = new Set<string>();
-    const rackById = new Map(state.racks.map((r) => [r.id, r]));
 
     for (let i = 0; i < state.racks.length && i < maxCabinets; i++) {
       const rack = state.racks[i];
-      const slot = COMPUTE_SLOTS[i];
+      const slot = layout.rackSlots[i];
       const mountedUnits = state.hardware.filter((u) => u.rackId === rack.id);
       const mountedCompute = mountedUnits.filter((u) => u.category === 'compute');
       for (const u of mountedCompute) {
@@ -5052,13 +4659,17 @@ export class ServerRoomScene {
       }
     }
 
-    // Any standalone floor compute units (e.g., hw_tower_recycled with rackId === null) render on free compute slots
+    // Any standalone floor compute units (e.g., hw_tower_recycled with rackId === null) render on layout.towerSlots
     const standaloneCompute = computeUnits.filter(
       (u) => !mountedComputeIds.has(u.id),
     );
-    const freeStandaloneSlots = COMPUTE_SLOTS.filter(
-      (s, idx) => idx >= 4 && !occupiedSlotKeys.has(tileKey(s.gx, s.gy)),
+    const maxFloorTowers = Math.min(
+      layout.towerSlots.length,
+      expansionCfg.maxFloorTowers,
     );
+    const freeStandaloneSlots = layout.towerSlots
+      .slice(0, maxFloorTowers)
+      .filter((s) => !occupiedSlotKeys.has(tileKey(s.gx, s.gy)));
     for (
       let i = 0;
       i < standaloneCompute.length && i < freeStandaloneSlots.length;
@@ -5130,10 +4741,10 @@ export class ServerRoomScene {
       );
     }
 
-    // 5. External Floor Power Zone (gx = 7 — Centralized Floor UPS, 0U, scales up to 4 slots in Tier 3-4)
+    // 5. External Floor Power Zone (Centralized Floor UPS / Yellow Industrial Generators, scales with roomExpansionLevel)
     for (let i = 0; i < powerUnits.length && i < maxFloorUps; i++) {
       const unit = powerUnits[i];
-      const slot = POWER_SLOTS[i];
+      const slot = layout.powerSlots[i];
       const handle = buildIsoUpsSprite({
         unit,
         gx: slot.gx,
@@ -5160,7 +4771,7 @@ export class ServerRoomScene {
       }
     }
     for (let i = 0; i < pendingPower.length; i++) {
-      const slot = POWER_SLOTS[powerUnits.length + i];
+      const slot = layout.powerSlots[powerUnits.length + i];
       if (!slot || powerUnits.length + i >= maxFloorUps) break;
       const del = pendingPower[i];
       this.deliveryDestTileById.set(del.id, {
@@ -5181,7 +4792,6 @@ export class ServerRoomScene {
     }
 
     // 5b. Reception Door Crates (DELIVERED_AT_DOOR + INSTALLING boxes not yet picked up by DevOps)
-    // Arranged in a non-overlapping 2x3 isometric grid (stacked vertically if >6) beside the blast door.
     const doorDeliveries = state.pendingDeliveries.filter(
       (d) =>
         d.status === 'DELIVERED_AT_DOOR' ||
@@ -5189,7 +4799,7 @@ export class ServerRoomScene {
     );
     for (let i = 0; i < doorDeliveries.length; i++) {
       const delivery = doorDeliveries[i];
-      const recSlot = getReceptionSlotPosition(i);
+      const recSlot = getReceptionSlotPosition(i, layout.doorReceptionSlots);
       const crateHandle = buildIsoDoorCrateSprite({
         delivery,
         gx: recSlot.gx,
@@ -5226,7 +4836,7 @@ export class ServerRoomScene {
     const hintGraphics = new Graphics();
     const powerZoneUnlocked = state.room.powerZoneUnlocked;
 
-    for (const slot of COMPUTE_SLOTS.slice(0, maxCabinets)) {
+    for (const slot of layout.rackSlots.slice(0, maxCabinets)) {
       if (occupiedSlotKeys.has(tileKey(slot.gx, slot.gy))) continue;
       const p = isoToScreen(slot.gx, slot.gy);
       drawIsoDiamond(
@@ -5258,14 +4868,13 @@ export class ServerRoomScene {
       this.slotHintLayer.addChild(slotTag);
     }
 
-    // Dedicated External Floor Power Zone (POWER_SLOTS at gx = 7, scales with roomTier)
+    // Dedicated External Floor Power Zone (scales with roomExpansionLevel)
     for (let i = 0; i < maxFloorUps; i++) {
-      const slot = POWER_SLOTS[i];
-      if (occupiedSlotKeys.has(tileKey(slot.gx, slot.gy))) continue;
+      const slot = layout.powerSlots[i];
+      if (!slot || occupiedSlotKeys.has(tileKey(slot.gx, slot.gy))) continue;
       const p = isoToScreen(slot.gx, slot.gy);
 
       if (!powerZoneUnlocked) {
-        // Locked / reserved floor pad with diagonal caution hatch + padlock icon
         drawIsoDiamond(
           hintGraphics,
           p.x,
@@ -5285,7 +4894,6 @@ export class ServerRoomScene {
           dashesPerEdge: 4,
         });
 
-        // Subtle caution cross-lines inside reserved pad
         hintGraphics
           .moveTo(p.x - 16, p.y - 3)
           .lineTo(p.x + 16, p.y - 3)
@@ -5293,7 +4901,6 @@ export class ServerRoomScene {
           .lineTo(p.x + 16, p.y + 3)
           .stroke({ color: PALETTE.power, width: 1.1, alpha: 0.35 });
 
-        // Mini chunky padlock icon & single clean label on top slot (SAI-1)
         if (i === 0) {
           hintGraphics
             .arc(p.x, p.y - 7, 4.2, Math.PI, 0)
@@ -5314,7 +4921,6 @@ export class ServerRoomScene {
           this.slotHintLayer.addChild(lockPill);
         }
       } else {
-        // Unlocked floor power pad ready for Centralized Floor UPS (0U)
         drawIsoDiamond(
           hintGraphics,
           p.x,
@@ -5350,9 +4956,9 @@ export class ServerRoomScene {
     this.updateMachineBadgeVisibility();
 
     // 7. Build patrol waypoints: DevOps Desk + adjacent walkable aisle tile of every installed machine!
-    const patrolList: GridPoint[] = [DESK_STAND_TILE];
+    const patrolList: GridPoint[] = [layout.deskStandTile];
     const seenPatrol = new Set<string>([
-      tileKey(DESK_STAND_TILE.gx, DESK_STAND_TILE.gy),
+      tileKey(layout.deskStandTile.gx, layout.deskStandTile.gy),
     ]);
     for (const handle of this.machineHandles) {
       if (
@@ -5366,6 +4972,7 @@ export class ServerRoomScene {
         handle.gx,
         handle.gy,
         this.blockedTiles,
+        layout,
       );
       const key = tileKey(adj.gx, adj.gy);
       if (!seenPatrol.has(key)) {
@@ -5374,94 +4981,8 @@ export class ServerRoomScene {
       }
     }
     this.patrolTiles = patrolList;
-
-    // 8. Draw chunky under-floor/aisle isometric cables: Fiber -> Perimeter Firewall -> 5U Rack ToR
-    const cableColor =
-      state.traffic.networkDroppedRps > 0.1
-        ? PALETTE.danger
-        : rateLimitActive
-          ? PALETTE.power
-          : PALETTE.networkBright;
-
-    this.drawChunkyIsoCable(
-      this.fiberIngressPoint,
-      this.switchPacketPoint,
-      cableColor,
-      3,
-    );
-    if (this.switchPacketPoints.length > 1) {
-      this.drawChunkyIsoCable(
-        this.fiberIngressPoint,
-        this.switchPacketPoints[1],
-        cableColor,
-        2.5,
-      );
-    }
-
-    const switchBase = isoToScreen(NETWORK_SLOTS[0].gx, NETWORK_SLOTS[0].gy);
-    for (const handle of this.machineHandles) {
-      if (handle.kind === 'rackCabinet5u' && handle.rackCabinetId != null) {
-        const rack = rackById.get(handle.rackCabinetId);
-        if (!rack) continue;
-        const hasTorLink = rack.hasOperationalTor;
-        const srvBase = isoToScreen(handle.gx, handle.gy);
-        const cornerA = isoToScreen(handle.gx, NETWORK_SLOTS[0].gy);
-        this.cableLayer
-          .moveTo(switchBase.x, switchBase.y)
-          .lineTo(cornerA.x, cornerA.y)
-          .lineTo(srvBase.x, srvBase.y)
-          .stroke({
-            color: PALETTE.outline,
-            width: 4.5,
-            alpha: hasTorLink ? 0.65 : 0.35,
-          });
-        this.cableLayer
-          .moveTo(switchBase.x, switchBase.y)
-          .lineTo(cornerA.x, cornerA.y)
-          .lineTo(srvBase.x, srvBase.y)
-          .stroke({
-            color: hasTorLink ? PALETTE.compute : PALETTE.power,
-            width: 2,
-            alpha: hasTorLink ? 0.72 : 0.45,
-          });
-      } else if (
-        (handle.kind === 'tower' ||
-          handle.kind === 'rack1u' ||
-          handle.kind === 'rack2u') &&
-        handle.isOperational
-      ) {
-        const srvBase = isoToScreen(handle.gx, handle.gy);
-        const cornerA = isoToScreen(handle.gx, NETWORK_SLOTS[0].gy);
-        this.cableLayer
-          .moveTo(switchBase.x, switchBase.y)
-          .lineTo(cornerA.x, cornerA.y)
-          .lineTo(srvBase.x, srvBase.y)
-          .stroke({ color: PALETTE.outline, width: 4.5, alpha: 0.6 });
-        this.cableLayer
-          .moveTo(switchBase.x, switchBase.y)
-          .lineTo(cornerA.x, cornerA.y)
-          .lineTo(srvBase.x, srvBase.y)
-          .stroke({ color: PALETTE.compute, width: 2, alpha: 0.65 });
-      }
-    }
-  }
-
-  private drawChunkyIsoCable(
-    p0: Point2D,
-    p1: Point2D,
-    color: number,
-    coreWidth: number,
-  ): void {
-    const midX = (p0.x + p1.x) / 2;
-    const midY = (p0.y + p1.y) / 2 + 6;
-    this.cableLayer
-      .moveTo(p0.x, p0.y)
-      .quadraticCurveTo(midX, midY, p1.x, p1.y)
-      .stroke({ color: PALETTE.outline, width: coreWidth + 2.4, alpha: 0.8 });
-    this.cableLayer
-      .moveTo(p0.x, p0.y)
-      .quadraticCurveTo(midX, midY, p1.x, p1.y)
-      .stroke({ color, width: coreWidth, alpha: 0.85 });
+    // Network wiring is carried cleanly by the overhead metallic ladder trays
+    // originating from the Edge Firewalls on the Back-Left demarcation wall (no neon floor/wall cables).
   }
 
   private resolveEngineTaskDestination(): {
@@ -5475,21 +4996,24 @@ export class ServerRoomScene {
       return { standTile: null, faceTile: null, tool: null };
     }
 
+    const layout = this.getLayout();
+
     if (task.kind === 'micro_break') {
       return {
-        standTile: DESK_STAND_TILE,
-        faceTile: DESK_TILE,
+        standTile: layout.deskStandTile,
+        faceTile: layout.deskTile,
         tool: 'coffee',
       };
     }
 
     if (task.kind === 'enable_rate_limit') {
-      const fwTile = NETWORK_SLOTS[0];
+      const fwTile = layout.networkSlots[0];
       return {
         standTile: findAdjacentWalkableTile(
           fwTile.gx,
           fwTile.gy,
           this.blockedTiles,
+          layout,
         ),
         faceTile: { gx: fwTile.gx, gy: fwTile.gy },
         tool: 'laptop',
@@ -5518,6 +5042,7 @@ export class ServerRoomScene {
           handle.gx,
           handle.gy,
           this.blockedTiles,
+          layout,
         ),
         faceTile: { gx: handle.gx, gy: handle.gy },
         tool,
@@ -5526,24 +5051,26 @@ export class ServerRoomScene {
 
     // Room/global incidents (e.g. overheating or traffic spike)
     if (targetInc?.incidentId === 'inc_overheating') {
-      const acSlot = COOLING_SLOTS[0];
+      const acSlot = layout.coolingSlots[0];
       return {
         standTile: findAdjacentWalkableTile(
           acSlot.gx,
           acSlot.gy,
           this.blockedTiles,
+          layout,
         ),
         faceTile: { gx: acSlot.gx, gy: acSlot.gy },
         tool: 'wrench',
       };
     }
 
-    const fwSlot = NETWORK_SLOTS[0];
+    const fwSlot = layout.networkSlots[0];
     return {
       standTile: findAdjacentWalkableTile(
         fwSlot.gx,
         fwSlot.gy,
         this.blockedTiles,
+        layout,
       ),
       faceTile: { gx: fwSlot.gx, gy: fwSlot.gy },
       tool: 'laptop',
@@ -5845,7 +5372,8 @@ export class ServerRoomScene {
     // Subtle pixel coffee steam rising from the DevOps Desk ceramic mug
     if (this.deskHandle && this.deskSteamEmitClock >= 0.95) {
       this.deskSteamEmitClock = 0;
-      const deskPt = isoToScreen(DESK_TILE.gx, DESK_TILE.gy);
+      const deskTile = this.getLayout().deskTile;
+      const deskPt = isoToScreen(deskTile.gx, deskTile.gy);
       this.spawnFxParticle({
         x: deskPt.x + 15,
         y: deskPt.y - 31,
@@ -6330,6 +5858,7 @@ export class ServerRoomScene {
       this.deskHandle.coffeeSteam.skew.x = steamWave * 0.1;
     }
 
+    const activeLayout = this.getLayout();
     const activeDelivery = this.resolveActiveDeliveryInstall();
     const taskDest = activeDelivery
       ? { standTile: null, faceTile: null, tool: null }
@@ -6339,6 +5868,7 @@ export class ServerRoomScene {
       dt,
       engineer: this.state.engineer,
       blockedTiles: this.blockedTiles,
+      roomLayout: activeLayout,
       taskStandTile: taskDest.standTile,
       taskFaceTile: taskDest.faceTile,
       taskTool: taskDest.tool,
@@ -6376,6 +5906,7 @@ export class ServerRoomScene {
             targetMeta.gx,
             targetMeta.gy,
             this.blockedTiles,
+            activeLayout,
           )
         : null;
       const faceTile = targetMeta
@@ -6391,12 +5922,13 @@ export class ServerRoomScene {
         dt,
         engineer: CREW_SYNTHETIC_ENGINEER,
         blockedTiles: this.blockedTiles,
+        roomLayout: activeLayout,
         taskStandTile: standTile,
         taskFaceTile: faceTile,
         taskTool: tool,
         deliveryInstall: null,
         debugAtDesk: false,
-        patrolTiles: CREW_PATROL_LOOPS[i],
+        patrolTiles: getCrewPatrolLoop(activeLayout, i),
         isPaused:
           isPaused ||
           hiredMember.shiftMode === 'rest' ||
@@ -6504,19 +6036,21 @@ export class ServerRoomScene {
     );
     if (!delivery) return null;
 
+    const layout = this.getLayout();
     const destMeta = this.deliveryDestTileById.get(delivery.id) ?? {
-      gx: COMPUTE_SLOTS[0].gx,
-      gy: COMPUTE_SLOTS[0].gy,
+      gx: layout.rackSlots[0].gx,
+      gy: layout.rackSlots[0].gy,
       isRack: delivery.targetRackId !== null,
       isWallAc: HARDWARE_BY_ID[delivery.hardwareId].category === 'cooling',
     };
 
     const pickupFaceTile =
-      this.doorCrateTileById.get(delivery.id) ?? DOOR_RECEPTION_SLOTS[0];
+      this.doorCrateTileById.get(delivery.id) ?? layout.doorReceptionSlots[0];
     const destStandTile = findAdjacentWalkableTile(
       destMeta.gx,
       destMeta.gy,
       this.blockedTiles,
+      layout,
     );
 
     return {
@@ -6524,7 +6058,7 @@ export class ServerRoomScene {
       destMeta,
       directive: {
         deliveryId: delivery.id,
-        pickupStandTile: DOOR_PICKUP_TILE,
+        pickupStandTile: layout.doorPickupTile,
         pickupFaceTile,
         destStandTile,
         destFaceTile: { gx: destMeta.gx, gy: destMeta.gy },
@@ -6555,6 +6089,7 @@ export class ServerRoomScene {
     preset: 'crew' | 'debug' | 'blackout' | 'thermal',
   ): void {
     if (this.destroyed) return;
+    const layout = this.getLayout();
     if (preset === 'crew') {
       this.setViewLens('normal');
       this.setDebugMode(false);
@@ -6609,13 +6144,13 @@ export class ServerRoomScene {
       this.setDebugMode(true);
       this.courierSprite.clearShowcasePose();
       this.engineerSprite.setPoseOverrideForShowcase({
-        gx: DESK_SEAT_TILE.gx,
-        gy: DESK_SEAT_TILE.gy,
+        gx: layout.deskSeatTile.gx,
+        gy: layout.deskSeatTile.gy,
         dir: 'ne',
         pose: 'sit_debug_0',
-        zIndexOverride: DESK_TILE.gx + DESK_TILE.gy + 0.36,
+        zIndexOverride: layout.deskTile.gx + layout.deskTile.gy + 0.36,
       });
-      const deskPt = isoToScreen(DESK_TILE.gx, DESK_TILE.gy);
+      const deskPt = isoToScreen(layout.deskTile.gx, layout.deskTile.gy);
       this.spawnCodeParticle(deskPt.x + 8, deskPt.y - 44);
       this.spawnCodeParticle(deskPt.x - 4, deskPt.y - 50);
       this.spawnFxParticle({

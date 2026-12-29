@@ -82,9 +82,9 @@ describe('Phase 3 — Art Direction, Isometric Math, Tactical Overlays & Mobile 
 
     expect(Object.keys(ERA_THEMES)).toHaveLength(4);
     expect(e1.hasWallMoldings).toBe(false);
-    expect(e2.hasWallMoldings).toBe(true);
+    expect(e2.hasWallMoldings).toBe(false);
     expect(e2.hasFloorChannels).toBe(false);
-    expect(e3.hasFloorChannels).toBe(true);
+    expect(e3.hasFloorChannels).toBe(false);
     expect(e3.hasHolographicSloBar).toBe(false);
     expect(e4.hasHolographicSloBar).toBe(true);
     expect(new Set([e1.floorZoneA, e2.floorZoneA, e3.floorZoneA, e4.floorZoneA]).size).toBe(4);

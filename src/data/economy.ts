@@ -15,6 +15,8 @@ import type {
   PowerGridConfig,
   PowerZoneConfig,
   RackArchitectureConfig,
+  RoomExpansionDefinition,
+  RoomExpansionLevel,
   RoomTier,
   RoomTierConfig,
   SimulationConfig,
@@ -90,6 +92,74 @@ export const ROOM_TIERS_BY_TIER: Readonly<Record<RoomTier, RoomTierConfig>> = {
   2: ROOM_TIERS[1],
   3: ROOM_TIERS[2],
   4: ROOM_TIERS[3],
+} as const;
+
+/**
+ * Purchasable physical CPD room expansions (grid size + physical hardware slot caps).
+ * Level 0 starts compact (10x10) and expands up to Level 3 (16x16 Mega CPD).
+ */
+export const ROOM_EXPANSIONS: readonly RoomExpansionDefinition[] = [
+  {
+    level: 0,
+    name: 'Sala Compacta (10×10)',
+    description:
+      'Sala inicial acogedora y proporcionada para tus primeras Torres, armarios 5U, A/C y SAIs.',
+    gridSize: 10,
+    purchaseCost: 0,
+    maxCabinets: 4,
+    maxCoolingSlots: 2,
+    maxFloorUps: 2,
+    maxFirewalls: 2,
+    maxFloorTowers: 4,
+  },
+  {
+    level: 1,
+    name: 'Ampliación Nave I (12×12)',
+    description:
+      'Amplía físicamente el CPD a 12×12 con doble pasillo de racks, 3 A/C, 3 SAIs y 3 Firewalls Edge.',
+    gridSize: 12,
+    purchaseCost: 3500,
+    maxCabinets: 8,
+    maxCoolingSlots: 3,
+    maxFloorUps: 3,
+    maxFirewalls: 3,
+    maxFloorTowers: 5,
+  },
+  {
+    level: 2,
+    name: 'Ampliación Nave II (14×14)',
+    description:
+      'Gran sala técnica 14×14 con 3 filas de racks (12 armarios), 4 A/C, 4 SAIs y 4 Firewalls Edge.',
+    gridSize: 14,
+    purchaseCost: 9500,
+    maxCabinets: 12,
+    maxCoolingSlots: 4,
+    maxFloorUps: 4,
+    maxFirewalls: 4,
+    maxFloorTowers: 6,
+  },
+  {
+    level: 3,
+    name: 'Mega CPD Tier-IV (16×16)',
+    description:
+      'Centro de datos masivo 16×16 con 4 filas de racks (16 armarios), 6 A/C, 6 SAIs y 8 torres.',
+    gridSize: 16,
+    purchaseCost: 22000,
+    maxCabinets: 16,
+    maxCoolingSlots: 6,
+    maxFloorUps: 6,
+    maxFirewalls: 4,
+    maxFloorTowers: 8,
+  },
+] as const;
+
+export const ROOM_EXPANSIONS_BY_LEVEL: Readonly<
+  Record<RoomExpansionLevel, RoomExpansionDefinition>
+> = {
+  0: ROOM_EXPANSIONS[0],
+  1: ROOM_EXPANSIONS[1],
+  2: ROOM_EXPANSIONS[2],
+  3: ROOM_EXPANSIONS[3],
 } as const;
 
 /**

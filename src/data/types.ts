@@ -17,6 +17,21 @@ export interface RoomTierConfig {
   readonly maxActiveContracts: number;
 }
 
+export type RoomExpansionLevel = 0 | 1 | 2 | 3;
+
+export interface RoomExpansionDefinition {
+  readonly level: RoomExpansionLevel;
+  readonly name: string;
+  readonly description: string;
+  readonly gridSize: number;
+  readonly purchaseCost: number;
+  readonly maxCabinets: number;
+  readonly maxCoolingSlots: number;
+  readonly maxFloorUps: number;
+  readonly maxFirewalls: number;
+  readonly maxFloorTowers: number;
+}
+
 export type HardwareCategory = 'compute' | 'network' | 'cooling' | 'power';
 
 export type HardwareId =

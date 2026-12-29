@@ -1,4 +1,5 @@
 import type { Graphics } from 'pixi.js';
+import type { RoomExpansionLevel } from '../data/index.ts';
 
 export interface Point2D {
   readonly x: number;
@@ -18,6 +19,46 @@ export interface FloorSlot {
   readonly label: string;
 }
 
+export interface OfficeBounds {
+  readonly minGx: number;
+  readonly maxGx: number;
+  readonly minGy: number;
+  readonly maxGy: number;
+}
+
+export interface ColdAisleBounds {
+  readonly gxMin: number;
+  readonly gxMax: number;
+  readonly gyMin: number;
+  readonly gyMax: number;
+  readonly roofElevation: number;
+  readonly backZIndex: number;
+  readonly glassAlpha: number;
+}
+
+export interface RoomLayout {
+  readonly level: RoomExpansionLevel;
+  readonly gridSize: number;
+  readonly officeBounds: OfficeBounds;
+  readonly officeDoorGx: number;
+  readonly deskTile: GridPoint;
+  readonly deskStandTile: GridPoint;
+  readonly deskSeatTile: GridPoint;
+  readonly doorWallGy: number;
+  readonly doorOutsideTile: GridPoint;
+  readonly doorEntryTile: GridPoint;
+  readonly doorPickupTile: GridPoint;
+  readonly doorReceptionSlots: readonly GridPoint[];
+  readonly electricalPanelGx: number;
+  readonly networkSlots: readonly FloorSlot[];
+  readonly coolingSlots: readonly FloorSlot[];
+  readonly rackSlots: readonly FloorSlot[];
+  readonly towerSlots: readonly FloorSlot[];
+  readonly powerSlots: readonly FloorSlot[];
+  readonly coldAisleGrateTiles: readonly GridPoint[];
+  readonly coldAisleBounds: ColdAisleBounds | null;
+}
+
 /**
  * Official 2:1 isometric projection constants for DevOps Tycoon CPD.
  * Increasing gx moves down-right (+x, +y); increasing gy moves down-left (-x, +y).
@@ -31,15 +72,310 @@ export const HALF_TILE_H = TILE_H / 2;
 export const WALL_HEIGHT = 96;
 
 /**
- * DevOps Office / Breakroom zone occupying the front-right corner of the 14x14 diorama,
- * well separated from racks and the Power Bay by its cutaway partition wall & doorway.
+ * Canonical 5U Rack Cabinet vertical height in isometric world pixels (matches hardwareSprites.ts).
  */
-export const OFFICE_BOUNDS = {
-  minGx: 9,
-  maxGx: 13,
-  minGy: 10,
-  maxGy: 13,
-} as const;
+export const RACK_CABINET_HEIGHT = 104;
+
+function buildContiguousRackSlots(
+  rows: readonly { readonly gy: number; readonly gxStart: number; readonly count: number; readonly rowLabel: string }[],
+): readonly FloorSlot[] {
+  const slots: FloorSlot[] = [];
+  let idx = 1;
+  for (const row of rows) {
+    for (let i = 0; i < row.count; i++) {
+      slots.push({
+        id: `srv_${idx++}`,
+        gx: row.gxStart + i,
+        gy: row.gy,
+        zone: 'compute',
+        label: `${row.rowLabel}-${String.fromCharCode(65 + i)}`,
+      });
+    }
+  }
+  return slots;
+}
+
+function buildTowerSlots(coords: readonly [number, number][]): readonly FloorSlot[] {
+  return coords.map(([gx, gy], i) => ({
+    id: `twr_${i + 1}`,
+    gx,
+    gy,
+    zone: 'compute',
+    label: `T-${i + 1}`,
+  }));
+}
+
+function buildGrateRects(
+  rects: readonly { readonly gxStart: number; readonly gxEnd: number; readonly gyList: readonly number[] }[],
+): readonly GridPoint[] {
+  const out: GridPoint[] = [];
+  for (const r of rects) {
+    for (const gy of r.gyList) {
+      for (let gx = r.gxStart; gx <= r.gxEnd; gx++) {
+        out.push({ gx, gy });
+      }
+    }
+  }
+  return out;
+}
+
+const ROOM_LAYOUTS: Readonly<Record<RoomExpansionLevel, RoomLayout>> = {
+  0: {
+    level: 0,
+    gridSize: 10,
+    officeBounds: { minGx: 6, maxGx: 9, minGy: 7, maxGy: 9 },
+    officeDoorGx: 6,
+    deskTile: { gx: 8, gy: 8 },
+    deskStandTile: { gx: 7, gy: 8 },
+    deskSeatTile: { gx: 8.18, gy: 8.65 },
+    doorWallGy: 5.0,
+    doorOutsideTile: { gx: -0.62, gy: 5.0 },
+    doorEntryTile: { gx: 0.15, gy: 5.0 },
+    doorPickupTile: { gx: 2.0, gy: 5.0 },
+    doorReceptionSlots: [
+      { gx: 0.6, gy: 4.3 },
+      { gx: 1.5, gy: 4.3 },
+      { gx: 0.6, gy: 5.0 },
+      { gx: 1.5, gy: 5.0 },
+      { gx: 0.6, gy: 5.7 },
+      { gx: 1.5, gy: 5.7 },
+    ],
+    electricalPanelGx: 2.0,
+    networkSlots: [
+      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
+      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
+    ],
+    coolingSlots: [
+      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
+      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
+    ],
+    rackSlots: buildContiguousRackSlots([
+      { gy: 2, gxStart: 3, count: 4, rowLabel: 'R1' },
+    ]),
+    towerSlots: buildTowerSlots([
+      [3, 4],
+      [4, 4],
+      [5, 4],
+      [6, 4],
+    ]),
+    powerSlots: [
+      { id: 'ups_1', gx: 1, gy: 8, zone: 'power', label: 'SAI-1' },
+      { id: 'ups_2', gx: 3, gy: 8, zone: 'power', label: 'SAI-2' },
+    ],
+    coldAisleGrateTiles: buildGrateRects([
+      { gxStart: 3, gxEnd: 6, gyList: [3] },
+    ]),
+    coldAisleBounds: null,
+  },
+  1: {
+    level: 1,
+    gridSize: 12,
+    officeBounds: { minGx: 8, maxGx: 11, minGy: 8, maxGy: 11 },
+    officeDoorGx: 8,
+    deskTile: { gx: 10, gy: 9 },
+    deskStandTile: { gx: 9, gy: 9 },
+    deskSeatTile: { gx: 10.18, gy: 9.65 },
+    doorWallGy: 5.5,
+    doorOutsideTile: { gx: -0.62, gy: 5.5 },
+    doorEntryTile: { gx: 0.15, gy: 5.5 },
+    doorPickupTile: { gx: 2.0, gy: 5.5 },
+    doorReceptionSlots: [
+      { gx: 0.6, gy: 4.5 },
+      { gx: 1.5, gy: 4.5 },
+      { gx: 0.6, gy: 5.4 },
+      { gx: 1.5, gy: 5.4 },
+      { gx: 0.6, gy: 6.3 },
+      { gx: 1.5, gy: 6.3 },
+    ],
+    electricalPanelGx: 2.0,
+    networkSlots: [
+      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
+      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
+      { id: 'net_3', gx: 0, gy: 3, zone: 'network', label: 'FW-3' },
+    ],
+    coolingSlots: [
+      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
+      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
+      { id: 'ac_3', gx: 8, gy: 0, zone: 'cooling', label: 'A/C-3' },
+    ],
+    rackSlots: buildContiguousRackSlots([
+      { gy: 2, gxStart: 4, count: 4, rowLabel: 'R1' },
+      { gy: 5, gxStart: 4, count: 4, rowLabel: 'R2' },
+    ]),
+    towerSlots: buildTowerSlots([
+      [3, 7],
+      [4, 7],
+      [5, 7],
+      [6, 7],
+      [7, 7],
+    ]),
+    powerSlots: [
+      { id: 'ups_1', gx: 1, gy: 8, zone: 'power', label: 'SAI-1' },
+      { id: 'ups_2', gx: 1, gy: 10, zone: 'power', label: 'SAI-2' },
+      { id: 'ups_3', gx: 4, gy: 10, zone: 'power', label: 'SAI-3' },
+    ],
+    coldAisleGrateTiles: buildGrateRects([
+      { gxStart: 4, gxEnd: 7, gyList: [3, 4] },
+    ]),
+    coldAisleBounds: {
+      gxMin: 3.52,
+      gxMax: 7.48,
+      gyMin: 2.52,
+      gyMax: 4.48,
+      roofElevation: RACK_CABINET_HEIGHT,
+      backZIndex: 8.95,
+      glassAlpha: 0.11,
+    },
+  },
+  2: {
+    level: 2,
+    gridSize: 14,
+    officeBounds: { minGx: 9, maxGx: 13, minGy: 10, maxGy: 13 },
+    officeDoorGx: 9,
+    deskTile: { gx: 11, gy: 11 },
+    deskStandTile: { gx: 10, gy: 11 },
+    deskSeatTile: { gx: 11.18, gy: 11.65 },
+    doorWallGy: 6.5,
+    doorOutsideTile: { gx: -0.62, gy: 6.5 },
+    doorEntryTile: { gx: 0.15, gy: 6.5 },
+    doorPickupTile: { gx: 2.2, gy: 6.5 },
+    doorReceptionSlots: [
+      { gx: 0.6, gy: 5.5 },
+      { gx: 1.5, gy: 5.5 },
+      { gx: 0.6, gy: 6.4 },
+      { gx: 1.5, gy: 6.4 },
+      { gx: 0.6, gy: 7.3 },
+      { gx: 1.5, gy: 7.3 },
+    ],
+    electricalPanelGx: 2.0,
+    networkSlots: [
+      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
+      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
+      { id: 'net_3', gx: 0, gy: 3, zone: 'network', label: 'FW-3' },
+      { id: 'net_4', gx: 0, gy: 4, zone: 'network', label: 'FW-4' },
+    ],
+    coolingSlots: [
+      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
+      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
+      { id: 'ac_3', gx: 8, gy: 0, zone: 'cooling', label: 'A/C-3' },
+      { id: 'ac_4', gx: 10, gy: 0, zone: 'cooling', label: 'A/C-4' },
+    ],
+    rackSlots: buildContiguousRackSlots([
+      { gy: 3, gxStart: 5, count: 4, rowLabel: 'R1' },
+      { gy: 6, gxStart: 5, count: 4, rowLabel: 'R2' },
+      { gy: 8, gxStart: 5, count: 4, rowLabel: 'R3' },
+    ]),
+    towerSlots: buildTowerSlots([
+      [10, 3],
+      [10, 4],
+      [10, 5],
+      [10, 6],
+      [10, 7],
+      [10, 8],
+    ]),
+    powerSlots: [
+      { id: 'ups_1', gx: 1, gy: 10, zone: 'power', label: 'SAI-1' },
+      { id: 'ups_2', gx: 4, gy: 10, zone: 'power', label: 'SAI-2' },
+      { id: 'ups_3', gx: 1, gy: 12, zone: 'power', label: 'SAI-3' },
+      { id: 'ups_4', gx: 4, gy: 12, zone: 'power', label: 'SAI-4' },
+    ],
+    coldAisleGrateTiles: buildGrateRects([
+      { gxStart: 5, gxEnd: 8, gyList: [4, 5, 7] },
+    ]),
+    coldAisleBounds: {
+      gxMin: 4.52,
+      gxMax: 8.48,
+      gyMin: 3.52,
+      gyMax: 5.48,
+      roofElevation: RACK_CABINET_HEIGHT,
+      backZIndex: 9.95,
+      glassAlpha: 0.11,
+    },
+  },
+  3: {
+    level: 3,
+    gridSize: 16,
+    officeBounds: { minGx: 11, maxGx: 15, minGy: 12, maxGy: 15 },
+    officeDoorGx: 11,
+    deskTile: { gx: 13, gy: 13 },
+    deskStandTile: { gx: 12, gy: 13 },
+    deskSeatTile: { gx: 13.18, gy: 13.65 },
+    doorWallGy: 7.0,
+    doorOutsideTile: { gx: -0.62, gy: 7.0 },
+    doorEntryTile: { gx: 0.15, gy: 7.0 },
+    doorPickupTile: { gx: 2.2, gy: 7.0 },
+    doorReceptionSlots: [
+      { gx: 0.6, gy: 6.0 },
+      { gx: 1.5, gy: 6.0 },
+      { gx: 0.6, gy: 6.9 },
+      { gx: 1.5, gy: 6.9 },
+      { gx: 0.6, gy: 7.8 },
+      { gx: 1.5, gy: 7.8 },
+    ],
+    electricalPanelGx: 2.0,
+    networkSlots: [
+      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
+      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
+      { id: 'net_3', gx: 0, gy: 3, zone: 'network', label: 'FW-3' },
+      { id: 'net_4', gx: 0, gy: 4, zone: 'network', label: 'FW-4' },
+    ],
+    coolingSlots: [
+      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
+      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
+      { id: 'ac_3', gx: 8, gy: 0, zone: 'cooling', label: 'A/C-3' },
+      { id: 'ac_4', gx: 10, gy: 0, zone: 'cooling', label: 'A/C-4' },
+      { id: 'ac_5', gx: 12, gy: 0, zone: 'cooling', label: 'A/C-5' },
+      { id: 'ac_6', gx: 14, gy: 0, zone: 'cooling', label: 'A/C-6' },
+    ],
+    rackSlots: buildContiguousRackSlots([
+      { gy: 2, gxStart: 5, count: 4, rowLabel: 'R1' },
+      { gy: 5, gxStart: 5, count: 4, rowLabel: 'R2' },
+      { gy: 7, gxStart: 5, count: 4, rowLabel: 'R3' },
+      { gy: 9, gxStart: 5, count: 4, rowLabel: 'R4' },
+    ]),
+    towerSlots: buildTowerSlots([
+      [11, 2],
+      [11, 3],
+      [11, 4],
+      [11, 5],
+      [11, 6],
+      [11, 7],
+      [11, 8],
+      [11, 9],
+    ]),
+    powerSlots: [
+      { id: 'ups_1', gx: 1, gy: 11, zone: 'power', label: 'SAI-1' },
+      { id: 'ups_2', gx: 4, gy: 11, zone: 'power', label: 'SAI-2' },
+      { id: 'ups_3', gx: 7, gy: 11, zone: 'power', label: 'SAI-3' },
+      { id: 'ups_4', gx: 1, gy: 13, zone: 'power', label: 'SAI-4' },
+      { id: 'ups_5', gx: 4, gy: 13, zone: 'power', label: 'SAI-5' },
+      { id: 'ups_6', gx: 7, gy: 13, zone: 'power', label: 'SAI-6' },
+    ],
+    coldAisleGrateTiles: buildGrateRects([
+      { gxStart: 5, gxEnd: 8, gyList: [3, 4, 8] },
+    ]),
+    coldAisleBounds: {
+      gxMin: 4.52,
+      gxMax: 8.48,
+      gyMin: 2.52,
+      gyMax: 4.48,
+      roofElevation: RACK_CABINET_HEIGHT,
+      backZIndex: 8.95,
+      glassAlpha: 0.11,
+    },
+  },
+};
+
+export function getRoomLayout(level: RoomExpansionLevel): RoomLayout {
+  return ROOM_LAYOUTS[level] ?? ROOM_LAYOUTS[0];
+}
+
+const DEFAULT_LAYOUT = ROOM_LAYOUTS[2];
+
+/**
+ * DevOps Office / Breakroom zone occupying the front-right corner of the default 14x14 diorama.
+ */
+export const OFFICE_BOUNDS = DEFAULT_LAYOUT.officeBounds;
 
 export const OFFICE_TILES: readonly GridPoint[] = (() => {
   const tiles: GridPoint[] = [];
@@ -51,45 +387,67 @@ export const OFFICE_TILES: readonly GridPoint[] = (() => {
   return tiles;
 })();
 
-export function isOfficeTile(gx: number, gy: number): boolean {
+export function isOfficeTileInLayout(
+  gx: number,
+  gy: number,
+  layout: RoomLayout,
+): boolean {
   return (
-    gx >= OFFICE_BOUNDS.minGx &&
-    gx <= OFFICE_BOUNDS.maxGx &&
-    gy >= OFFICE_BOUNDS.minGy &&
-    gy <= OFFICE_BOUNDS.maxGy
+    gx >= layout.officeBounds.minGx &&
+    gx <= layout.officeBounds.maxGx &&
+    gy >= layout.officeBounds.minGy &&
+    gy <= layout.officeBounds.maxGy
   );
+}
+
+export function isOfficeTile(gx: number, gy: number): boolean {
+  return isOfficeTileInLayout(gx, gy, DEFAULT_LAYOUT);
+}
+
+/**
+ * Returns true if stepping orthogonally from (ax, ay) to (bx, by) crosses a solid
+ * DevOps Office partition wall. The ONLY permitted crossing between the CPD floor
+ * and the Office interior is the exact doorway pair:
+ * (layout.officeDoorGx, layout.officeBounds.minGy - 1) <-> (layout.officeDoorGx, layout.officeBounds.minGy).
+ */
+export function isOfficePartitionEdgeBlocked(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  layout: RoomLayout = DEFAULT_LAYOUT,
+): boolean {
+  const aIn = isOfficeTileInLayout(ax, ay, layout);
+  const bIn = isOfficeTileInLayout(bx, by, layout);
+  if (aIn === bIn) return false;
+  const doorGx = layout.officeDoorGx;
+  const minGy = layout.officeBounds.minGy;
+  const isDoorPair =
+    (ax === doorGx && ay === minGy - 1 && bx === doorGx && by === minGy) ||
+    (ax === doorGx && ay === minGy && bx === doorGx && by === minGy - 1);
+  return !isDoorPair;
+}
+
+export function isColdAisleGrateTileInLayout(
+  gx: number,
+  gy: number,
+  layout: RoomLayout,
+): boolean {
+  return layout.coldAisleGrateTiles.some((t) => t.gx === gx && t.gy === gy);
 }
 
 /**
  * 2-tile wide perforated cold-aisle grates located strictly between Row 1 (gy=3) and Row 2 (gy=6)
- * contiguous rack blocks (gx = 5..8).
+ * contiguous rack blocks (gx = 5..8) in default 14x14 layout.
  */
 export function isColdAisleGrateTile(gx: number, gy: number): boolean {
   return (gy === 4 || gy === 5) && gx >= 5 && gx <= 8;
 }
 
 /**
- * Canonical 5U Rack Cabinet vertical height in isometric world pixels (matches hardwareSprites.ts).
+ * Exact Cold Aisle Containment geometry for default 14x14 layout.
  */
-export const RACK_CABINET_HEIGHT = 104;
-
-/**
- * Exact Cold Aisle Containment geometry strictly covering the 2-tile perforated aisle
- * between contiguous Row 1 (gy = 3, gx = 5..8) and Row 2 (gy = 6, gx = 5..8) rack blocks,
- * with zero lateral gaps and zero intrusion on front rack doors.
- * - `backZIndex` (9.95) is strictly below Row 2 front racks (R5=11, R6=12, R7=13, R8=14)
- *   so front racks naturally occlude the rear-left glass end door and interior rear frame.
- * - `roofElevation` rests flush on the rack `roofY` plane (`RACK_CABINET_HEIGHT = 104`).
- */
-export const COLD_AISLE_BOUNDS = {
-  gxMin: 4.52,
-  gxMax: 8.48,
-  gyMin: 3.52,
-  gyMax: 5.48,
-  roofElevation: RACK_CABINET_HEIGHT,
-  backZIndex: 9.95,
-  glassAlpha: 0.11,
-} as const;
+export const COLD_AISLE_BOUNDS: ColdAisleBounds = DEFAULT_LAYOUT.coldAisleBounds!;
 
 /**
  * Overhead metallic ladder cable tray elevations and rack roof drop geometry:
@@ -161,10 +519,13 @@ export const DOOR_RECEPTION_SLOTS: readonly GridPoint[] = [
   { gx: 1.5, gy: 6.3 },
 ];
 
-export function getReceptionSlotPosition(index: number): ReceptionSlotPoint {
+export function getReceptionSlotPosition(
+  index: number,
+  slots: readonly GridPoint[] = DOOR_RECEPTION_SLOTS,
+): ReceptionSlotPoint {
   const safeIdx = Math.max(0, Math.floor(index));
-  const base = DOOR_RECEPTION_SLOTS[safeIdx % DOOR_RECEPTION_SLOTS.length];
-  const layer = Math.floor(safeIdx / DOOR_RECEPTION_SLOTS.length);
+  const base = slots[safeIdx % slots.length];
+  const layer = Math.floor(safeIdx / slots.length);
   return {
     gx: base.gx,
     gy: base.gy,
@@ -181,10 +542,7 @@ export function getReceptionSlotPosition(index: number): ReceptionSlotPoint {
  * - Front-Left Power Bay (gx = 2, 4; gy = 10, 12): Yellow generators / Floor UPS (0U), strictly >= 1 tile inside outer floor edges
  * - Front-Right Office (gx = 9..13, gy = 10..13): Warm DevOps Office / Breakroom with cutaway partition & doorway
  */
-export const NETWORK_SLOTS: readonly FloorSlot[] = [
-  { id: 'net_1', gx: 1, gy: 1, zone: 'network', label: 'FW-1' },
-  { id: 'net_2', gx: 1, gy: 2, zone: 'network', label: 'FW-2' },
-];
+export const NETWORK_SLOTS: readonly FloorSlot[] = DEFAULT_LAYOUT.networkSlots;
 
 export type TacticalViewLens = 'normal' | 'thermal' | 'electrical';
 
@@ -406,6 +764,7 @@ export function findAdjacentWalkableTile(
   targetGx: number,
   targetGy: number,
   blocked: ReadonlySet<string>,
+  layout: RoomLayout = DEFAULT_LAYOUT,
 ): GridPoint {
   const candidates: readonly GridPoint[] = [
     { gx: targetGx, gy: targetGy + 1 },
@@ -419,31 +778,34 @@ export function findAdjacentWalkableTile(
   for (const c of candidates) {
     if (
       c.gx >= 0 &&
-      c.gx < GRID_SIZE &&
+      c.gx < layout.gridSize &&
       c.gy >= 0 &&
-      c.gy < GRID_SIZE &&
-      !blocked.has(tileKey(c.gx, c.gy))
+      c.gy < layout.gridSize &&
+      !blocked.has(tileKey(c.gx, c.gy)) &&
+      !isOfficePartitionEdgeBlocked(targetGx, targetGy, c.gx, c.gy, layout)
     ) {
       return c;
     }
   }
 
-  return DESK_STAND_TILE;
+  return layout.deskStandTile;
 }
 
 /**
- * Lightweight 8x8 BFS pathfinder along orthogonal isometric corridors so the DevOps
- * engineer walks cleanly around racks (never clipping through hardware).
+ * Lightweight orthogonal BFS pathfinder respecting blocked hardware tiles and solid
+ * DevOps Office partition walls (only the exact office doorway edge is traversable).
  */
 export function findIsoPath(
   start: GridPoint,
   goal: GridPoint,
   blocked: ReadonlySet<string>,
+  layout: RoomLayout = DEFAULT_LAYOUT,
 ): readonly GridPoint[] {
-  const sx = Math.max(0, Math.min(GRID_SIZE - 1, Math.round(start.gx)));
-  const sy = Math.max(0, Math.min(GRID_SIZE - 1, Math.round(start.gy)));
-  const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.round(goal.gx)));
-  const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.round(goal.gy)));
+  const maxCoord = layout.gridSize - 1;
+  const sx = Math.max(0, Math.min(maxCoord, Math.round(start.gx)));
+  const sy = Math.max(0, Math.min(maxCoord, Math.round(start.gy)));
+  const gx = Math.max(0, Math.min(maxCoord, Math.round(goal.gx)));
+  const gy = Math.max(0, Math.min(maxCoord, Math.round(goal.gy)));
 
   if (sx === gx && sy === gy) {
     return [{ gx, gy }];
@@ -473,7 +835,8 @@ export function findIsoPath(
     for (const d of dirs) {
       const nx = cur.gx + d.gx;
       const ny = cur.gy + d.gy;
-      if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
+      if (nx < 0 || nx >= layout.gridSize || ny < 0 || ny >= layout.gridSize) continue;
+      if (isOfficePartitionEdgeBlocked(cur.gx, cur.gy, nx, ny, layout)) continue;
       const key = tileKey(nx, ny);
       if (parent.has(key)) continue;
       if (key !== goalKey && blocked.has(key)) continue;

@@ -475,3 +475,34 @@
 - **Invariante core:** **`0` archivos modificados** en `src/engine/`, `src/data/`, `src/services/` y `api/` (100% compatibilidad Supabase y Relevo de Turno).
 - **Auditoría CSS:** **`0` selectores `:hover`** en los **20 archivos CSS** de `src/` (incl. `pixelLogo.css`).
 - **Validación pre-PR:** `npm run typecheck` **PASS** (`0` errores) · `npm run lint` (`oxlint --deny-warnings`) **PASS** (`0` warnings / `0` errores) · `npm test` (**39/39 suites, 267/267 tests PASS**) · `npm run build` (**912 módulos, 1.44s PASS**).
+
+---
+
+## Autonomous Visual QA & CPD Expansions Overhaul (`feat/cpd-expansions-and-visual-overhaul`)
+
+- **Viewport Certificado:** `390×844` (`deviceScaleFactor: 2`, móvil)
+- **Atlas PixiJS 8:** `1` página · `4,194,304` bytes (`4 MB` VRAM, dentro de presupuesto) · `433` sprites empaquetados sin solapamiento
+- **Auditoría de Layout Móvil (`390×844`):** `overflowX: false` · `topHudH: 103px` · `bottomDockH: 70px` · `freeCanvasPct: 79.5%` · `okrOverlapsCam: false` · `okrOverlapsTop: false` · `camOverlapsTop: false` · `minDockBtn: 56px` · `minHudBtn: 44px` · `0` errores de consola/runtime
+
+### Registro del Bucle Autónomo de Auto-Verificación Visual (3 Rondas)
+
+| Ronda | Hallazgos Detectados | Correcciones Aplicadas | Estado |
+| :-: | :--- | :--- | :-: |
+| **Ronda 1** | (1) Cuadro eléctrico parcialmente oculto tras bandeja aérea; (2) píldora `DEVOPS DESK` visible con etiquetas OFF; (3) generadores amarillos con stubs flotantes en el lateral derecho y silueta algo corta; (4) `hasWallMoldings` seguía activo en Era 2. | Se incluyó `deskHandle` en `updateMachineBadgeVisibility()`; se rediseñó `buildGeneratorUpsBuffer` con proporciones horizontales fieles a la referencia (dos rejillas oscuras, silenciador bajo, base skid, sin stubs flotantes); se desactivó `hasWallMoldings` en Era 2 (`palette.ts`); se ajustó el encuadre de zoom en `scripts/visual-qa.mjs`. | 4/7 PASS |
+| **Ronda 2** | Generadores amarillos, etiquetas limpias por defecto (sin `DEVOPS DESK`) y Firewalls Edge con risers verticales pasaron, pero en Nivel 3 (`16×16`) el cuadro eléctrico desplazado a `gx = 2.85, elev = 36` quedaba oculto detrás del rack/contención en proyección isométrica. | Se recalculó con `tsx` + `isoToScreen` el hueco libre del muro Back-Right para todos los niveles `0..3` y se fijó `fixture:elec_panel` en `(0.95, -0.44, 40)`, además de restablecer el botón toggle real en el Shot 4 de `scripts/visual-qa.mjs`. | 6/7 PASS |
+| **Ronda 3** | Verificación completa de las 5 capturas (`fix-tier0-compact.png`, `fix-tier3-expanded-clean.png`, `fix-tier3-labels-on.png`, `fix-zoom-wall-fw-breaker.png`, `fix-zoom-office-generators.png`) frente a la referencia oficial `1798459764141.jpg`: cuadro eléctrico visible y alineado 2:1, sin píldoras residuales en vista limpia, toggle operativo, generadores alargados nítidos, oficina y puerta sin clipping. | Ninguna corrección adicional requerida. | **7/7 PASS** |
+
+### Rúbrica Binaria Final (`07-art-director-pixi` + `09-qa-playtest-lead`)
+
+- [x] **PASS** — Eliminadas canaletas pegadas a paredes, líneas neón del rodapié y agujero con rayos verdes.
+- [x] **PASS** — Cuadro eléctrico ("fusible") alineado 2:1 sobre el muro Back-Right (`0.95, -0.44, 40`) sin solapar extractores ni A/C.
+- [x] **PASS** — Firewalls Edge visibles en muro de demarcación Back-Left con risers/bandejas aéreas naciendo directamente de ellos.
+- [x] **PASS** — DevOps y Crew respetan los tabiques de la oficina y solo cruzan por la puerta exacta (verificado visualmente y por tests BFS en niveles `0..3`).
+- [x] **PASS** — Cero texto/píldoras tapando hardware y sin banner `ERA 3` cortado por defecto (`showServerTelemetryLabels: false`); el botón toggle (`44×44px`, `data-testid="pixi-labels-toggle-btn"`) activa/oculta RPS y ocupación limpiamente.
+- [x] **PASS** — Expansiones comprables (`roomExpansionLevel: 0..3`, `10×10 → 16×16`) amplían físicamente el CPD desde `TIENDA` con migración automática sin pérdida en `deserializeGameState`.
+- [x] **PASS** — Generadores industriales amarillos rectangulares alargados, racks, suelo técnico perforado y bandejas metálicas aéreas alcanzan la nitidez y coherencia visual de la referencia oficial.
+
+### Evidencia Automatizada de Calidad
+
+- **Tests añadidos:** `src/engine/roomExpansionAndCollision.test.ts` (`BUY_ROOM_EXPANSION` `0→3`, migración legacy sin `roomExpansionLevel`, BFS de tabiques de oficina en niveles `0..3`, persistencia de `showServerTelemetryLabels`).
+- **Tests actualizados:** `canvasPhase3.test.tsx`, `phase1Regressions.test.ts`, `Phase2Ui.test.tsx`, `hardwareOfficeCatalog.test.ts`, `pixelArtFoundation.test.ts`.

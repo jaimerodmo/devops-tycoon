@@ -338,69 +338,136 @@ export function buildExtractorBuffer(frame: 0 | 1): PixelBuffer {
 }
 
 /**
- * Industrial wall-mounted electrical panel ("Cuadro Eléctrico") sprite with bevels,
- * high-voltage warning triangle, status LED, and side breaker lever.
+ * Industrial wall-mounted electrical panel ("Cuadro Eléctrico") aligned strictly to the
+ * 2:1 isometric Back-Right wall plane (+gx down-right slope), with beveled top cap, side
+ * depth return, yellow high-voltage lightning symbol, status LED, side breaker lever, and
+ * short metallic wall conduit stubs.
  */
 export function buildElectricalPanelBuffer(
   state: 'normal' | 'overload' | 'tripped',
 ): PixelBuffer {
-  const buf = new PixelBuffer(30, 38);
+  const buf = new PixelBuffer(36, 48);
   const bodyHex =
-    state === 'overload' ? 0x6b4d2a : state === 'tripped' ? 0x3b4858 : 0x5c7084;
-  const topHex = hueShiftShade(bodyHex, 0.28);
-  const sideHex = hueShiftShade(bodyHex, -0.32);
-  const doorHex = hueShiftShade(bodyHex, -0.1);
+    state === 'overload' ? 0x6b4d2a : state === 'tripped' ? 0x425060 : 0x5c7084;
+  const topHex = hueShiftShade(bodyHex, 0.3);
+  const sideHex = hueShiftShade(bodyHex, -0.34);
+  const doorHex = hueShiftShade(bodyHex, -0.08);
+  const conduitHex = hexToRgba(0x748596);
+  const conduitDark = hexToRgba(0x475569);
   const ledHex =
     state === 'tripped' ? 0xef4444 : state === 'overload' ? 0xfbbf24 : 0x22c55e;
 
-  // Top bevel lid
-  buf.fillRect(2, 2, 23, 3, hexToRgba(topHex));
-  // Front door plate
-  buf.fillRect(2, 5, 22, 30, hexToRgba(bodyHex));
-  buf.fillRect(4, 7, 18, 26, hexToRgba(doorHex));
-  // Top-left specular seam
-  buf.drawHLine(4, 21, 7, hexToRgba(hueShiftShade(bodyHex, 0.35)));
-  buf.drawVLine(4, 7, 32, hexToRgba(hueShiftShade(bodyHex, 0.24)));
-  // Side depth face
-  buf.fillRect(24, 3, 3, 32, hexToRgba(sideHex));
+  const ink = DEFAULT_PIXEL_INK_RGBA;
+  const fillIsoDownRight = (
+    x0: number,
+    y0Top: number,
+    spanW: number,
+    h: number,
+    rgba: ReturnType<typeof hexToRgba>,
+  ): void => {
+    for (let u = 0; u < spanW; u++) {
+      const dy = Math.floor((u + 1) / 2);
+      buf.drawVLine(x0 + u, y0Top + dy, y0Top + dy + h - 1, rgba);
+    }
+  };
 
-  // Status indicator LED + latch
-  buf.fillRect(6, 9, 4, 3, hexToRgba(0x1e293b));
-  buf.fillRect(7, 10, 2, 1, hexToRgba(ledHex));
-  // Small volt meter bar
-  buf.fillRect(12, 9, 8, 4, hexToRgba(0x182635));
-  buf.drawHLine(13, state === 'tripped' ? 14 : 18, 11, hexToRgba(ledHex));
+  // Top & bottom short metallic wall conduit collars
+  buf.fillRect(10, 1, 3, 7, conduitHex);
+  buf.drawVLine(12, 1, 7, conduitDark);
+  buf.fillRect(20, 5, 3, 7, conduitHex);
+  buf.drawVLine(22, 5, 11, conduitDark);
+  buf.fillRect(16, 37, 4, 8, conduitHex);
+  buf.drawVLine(19, 37, 44, conduitDark);
 
-  // Iconic yellow high-voltage warning triangle
-  const warnYel = hexToRgba(0xfacc15);
-  const warnInk = hexToRgba(0x18222d);
-  buf.stampSprite(
-    [
-      '...#...',
-      '..###..',
-      '..#!#..',
-      '.##!##.',
-      '.#####.',
-      '###!###',
-    ],
-    { '#': warnYel, '!': warnInk },
-    9,
-    16,
-  );
-
-  // Vent louvers on bottom of cabinet
-  for (const ly of [25, 27, 29]) {
-    buf.drawHLine(6, 19, ly, hexToRgba(0x283645));
-    buf.drawHLine(6, 19, ly + 1, hexToRgba(hueShiftShade(bodyHex, 0.16), 120));
+  // Back-left depth return (-gx thickness protruding from wall)
+  for (let u = 0; u < 5; u++) {
+    const dy = -Math.floor((u + 1) / 2);
+    buf.drawVLine(6 + u, 11 + dy, 35 + dy, hexToRgba(sideHex));
+  }
+  // Top beveled lid (2:1 slope matching Back-Right wall)
+  for (let t = 0; t < 4; t++) {
+    const bx = 6 + t;
+    const by = 10 - Math.floor(t / 2);
+    for (let u = 0; u < 20; u++) {
+      buf.setPixel(bx + u, by + Math.floor((u + 1) / 2), hexToRgba(topHex));
+    }
+  }
+  // Main front door face (2:1 slope +gx down-right)
+  fillIsoDownRight(6, 11, 20, 26, hexToRgba(bodyHex));
+  fillIsoDownRight(8, 13, 16, 22, hexToRgba(doorHex));
+  // Subtle top-left bevel highlight on door
+  for (let u = 0; u < 16; u++) {
+    buf.setPixel(8 + u, 13 + Math.floor((u + 1) / 2), hexToRgba(hueShiftShade(bodyHex, 0.28)));
   }
 
-  // Right-side breaker lever (up = ON, down = TRIPPED)
-  const leverY = state === 'tripped' ? 22 : 13;
-  buf.fillRect(26, 16, 2, 3, hexToRgba(0x283645));
-  buf.drawVLine(27, Math.min(16, leverY), Math.max(18, leverY), hexToRgba(0x94a3b8));
-  buf.fillRect(26, leverY, 3, 3, hexToRgba(state === 'tripped' ? 0xef4444 : 0x22c55e));
+  // Status LED + recessed dark voltage meter on upper door
+  fillIsoDownRight(9, 15, 4, 3, hexToRgba(0x182430));
+  buf.fillRect(10, 16, 2, 2, hexToRgba(ledHex));
+  fillIsoDownRight(15, 18, 7, 3, hexToRgba(0x182430));
+  fillIsoDownRight(16, 19, state === 'tripped' ? 2 : 5, 1, hexToRgba(ledHex));
 
-  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  // Crisp centered yellow high-voltage lightning bolt
+  const warnYel = hexToRgba(0xfacc15);
+  buf.stampSprite(
+    [
+      '...##..',
+      '..##...',
+      '.#####.',
+      '...###.',
+      '..##...',
+      '.##....',
+      '.#.....',
+    ],
+    { '#': warnYel },
+    12,
+    24,
+  );
+
+  // Lower door ventilation louvers
+  for (const ly of [31, 33]) {
+    fillIsoDownRight(10, ly, 12, 1, hexToRgba(0x243140));
+  }
+
+  // Side breaker lever (UP green = ON, DOWN red = TRIPPED)
+  const leverCol = hexToRgba(state === 'tripped' ? 0xef4444 : 0x22c55e);
+  const leverY = state === 'tripped' ? 31 : 21;
+  buf.fillRect(26, 25, 3, 3, hexToRgba(0x283645));
+  buf.drawVLine(28, Math.min(25, leverY), Math.max(27, leverY), hexToRgba(0x94a3b8));
+  buf.fillRect(27, leverY, 4, 3, leverCol);
+
+  buf.applyOuterOutline(ink);
+  return buf;
+}
+
+/**
+ * Vertical pixel-art 4-strand multicolor cable riser bundle (14x58) connecting
+ * the top of each wall-mounted Edge Firewall directly into the overhead ladder tray.
+ */
+export function buildOverheadRiserBuffer(dimmed = false): PixelBuffer {
+  const buf = new PixelBuffer(14, 58);
+  const ink = DEFAULT_PIXEL_INK_RGBA;
+  const collar = hexToRgba(0x3a4a5c);
+  const hole = hexToRgba(0x16202b);
+  const tieWrap = hexToRgba(0x243140);
+  const palette = dimmed ? TRAY_WIRE_COLORS_DIM : TRAY_WIRE_COLORS;
+
+  // Bottom roof grommet collar resting on Edge Firewall top
+  buf.fillRect(2, 51, 10, 4, collar);
+  buf.fillRect(4, 52, 6, 2, hole);
+
+  // 4 vertical parallel strands rising straight into overhead ladder tray
+  for (let y = 0; y <= 52; y++) {
+    const isTie = y === 12 || y === 26 || y === 40;
+    for (let c = 0; c < 4; c++) {
+      const col = isTie ? tieWrap : hexToRgba(palette[c]);
+      buf.setPixel(4 + c * 2, y, col);
+      if (!isTie && c < 3) {
+        buf.setPixel(5 + c * 2, y, hexToRgba(0x1d2835));
+      }
+    }
+  }
+
+  buf.applyOuterOutline(ink);
   return buf;
 }
 
@@ -641,7 +708,7 @@ export function bakeRoomAtlas(atlas: PixelAtlas): void {
         theme.grateHole,
         theme.floorAisleB,
         theme.accentColor,
-        era >= 3,
+        false,
       ),
     );
   }
@@ -661,7 +728,7 @@ export function bakeRoomAtlas(atlas: PixelAtlas): void {
   atlas.pack('fixture:elec_panel:overload', buildElectricalPanelBuffer('overload'));
   atlas.pack('fixture:elec_panel:tripped', buildElectricalPanelBuffer('tripped'));
 
-  // Pixel-art metallic ladder cable tray segments (exact 2:1 isometric tiling), junctions & roof drops
+  // Pixel-art metallic ladder cable tray segments (exact 2:1 isometric tiling), junctions, risers & roof drops
   for (const cableCount of [1, 2, 3, 4] as const) {
     atlas.pack(
       `tray:gx:c${cableCount}`,
@@ -677,6 +744,8 @@ export function bakeRoomAtlas(atlas: PixelAtlas): void {
   atlas.pack('tray:junction:elbow', buildOverheadTrayJunctionBuffer('elbow'));
   atlas.pack('tray:junction:endcap_gx', buildOverheadTrayJunctionBuffer('endcap_gx'));
   atlas.pack('tray:junction:endcap_gy', buildOverheadTrayJunctionBuffer('endcap_gy'));
+  atlas.pack('tray:riser:on', buildOverheadRiserBuffer(false));
+  atlas.pack('tray:riser:dim', buildOverheadRiserBuffer(true));
   for (let i = 0; i < TRAY_WIRE_COLORS.length; i++) {
     atlas.pack(
       `tray:drop:${i}`,

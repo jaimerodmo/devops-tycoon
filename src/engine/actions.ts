@@ -25,6 +25,7 @@ import {
   POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
+  ROOM_EXPANSIONS_BY_LEVEL,
   RUNBOOKS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
@@ -36,6 +37,7 @@ import type {
   HardwareId,
   IncidentId,
   PostmortemTriggerKind,
+  RoomExpansionLevel,
   RoomTier,
 } from '../data/index.ts';
 import { evaluateAchievementsStep } from './achievements.ts';
@@ -59,6 +61,7 @@ import {
   getDerivedModifiers,
   getOverclockProfile,
   getPrestigeBonuses,
+  getRoomExpansionConfig,
   getRoomTierConfig,
   getThermalBand,
   isHardwareOperational,
@@ -340,6 +343,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
     state.currentEra,
     modifiers.minRoomTier,
   );
+  const expansionCfg = getRoomExpansionConfig(state.room.roomExpansionLevel);
 
   switch (action.type) {
     case 'BUY_RACK_CABINET': {
@@ -354,11 +358,12 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const maxCabinets = Math.max(
-        cabinetSpec.maxCabinetsInRoom,
-        roomTierConfig.maxCabinets,
-      );
+      const maxCabinets = expansionCfg.maxCabinets;
       if (state.racks.length >= maxCabinets) {
+        const expandHint =
+          state.room.roomExpansionLevel < 3
+            ? ' Amplía el CPD en Tienda.'
+            : '';
         const logRes = appendLog(
           state.logs,
           state.nextLogId,
@@ -366,7 +371,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
           state.tick,
           'WARN',
           'shop',
-          `Límite de armarios alcanzado (máx. ${maxCabinets} armarios en ${roomTierConfig.name})`,
+          `Límite de armarios alcanzado (máx. ${maxCabinets} armarios en ${expansionCfg.name}).${expandHint}`,
         );
         return rejectAction(
           { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
@@ -588,6 +593,63 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       );
     }
 
+    case 'BUY_ROOM_EXPANSION': {
+      if (state.room.roomExpansionLevel >= 3) {
+        return rejectAction(
+          state,
+          action,
+          'El CPD ya está en el nivel máximo de expansión',
+        );
+      }
+      const nextLevel = (state.room.roomExpansionLevel + 1) as RoomExpansionLevel;
+      const nextCfg = ROOM_EXPANSIONS_BY_LEVEL[nextLevel];
+      const cost = nextCfg.purchaseCost;
+      if (state.money < cost) {
+        return rejectAction(
+          state,
+          action,
+          `Insufficient funds ($${state.money.toFixed(0)} < $${cost})`,
+        );
+      }
+      const logRes = appendLog(
+        state.logs,
+        state.nextLogId,
+        state.maxLogEntries,
+        state.tick,
+        'ECON',
+        'shop',
+        `CPD ampliado a ${nextCfg.name} (-$${cost}) — ${nextCfg.maxCabinets} armarios, ${nextCfg.maxCoolingSlots} A/C, ${nextCfg.maxFloorUps} SAIs`,
+      );
+      const fbRes = appendFeedback(
+        state.recentFeedback,
+        state.nextFeedbackId,
+        state.tick,
+        'room',
+        null,
+        'CPD ampliado!',
+        'success',
+      );
+      return acceptAction(
+        {
+          ...state,
+          money: state.money - cost,
+          room: {
+            ...state.room,
+            roomExpansionLevel: nextLevel,
+          },
+          economy: {
+            ...state.economy,
+            totalCapexSpent: state.economy.totalCapexSpent + cost,
+          },
+          logs: logRes.logs,
+          nextLogId: logRes.nextLogId,
+          recentFeedback: fbRes.recentFeedback,
+          nextFeedbackId: fbRes.nextFeedbackId,
+        },
+        action,
+      );
+    }
+
     case 'BUY_SERVER':
     case 'BUY_HARDWARE': {
       const item = HARDWARE_BY_ID[action.hardwareId];
@@ -656,10 +718,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         item.mountType === 'floor' &&
         item.specs.maxUnitsInRoom !== undefined
       ) {
-        const maxFloorTowers = Math.min(
-          item.specs.maxUnitsInRoom,
-          roomTierConfig.maxFloorTowers,
-        );
+        const maxFloorTowers = expansionCfg.maxFloorTowers;
         const existingFloorCompute =
           state.hardware.filter((u) => u.hardwareId === item.id).length +
           state.pendingDeliveries.filter((d) => d.hardwareId === item.id).length;
@@ -673,10 +732,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       }
 
       if (item.specs.kind === 'cooling') {
-        const maxCoolingSlots = Math.min(
-          item.specs.maxUnitsInRoom,
-          roomTierConfig.maxCoolingSlots,
-        );
+        const maxCoolingSlots = expansionCfg.maxCoolingSlots;
         const existingCooling =
           state.hardware.filter((u) => u.category === 'cooling').length +
           state.pendingDeliveries.filter(
@@ -696,10 +752,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         item.specs.networkRole === 'perimeter' &&
         item.specs.maxUnitsInRoom !== undefined
       ) {
-        const maxPerimeter = Math.min(
-          item.specs.maxUnitsInRoom,
-          state.room.roomTier + 1,
-        );
+        const maxPerimeter = expansionCfg.maxFirewalls;
         const existingPerimeter =
           state.hardware.filter((u) => u.hardwareId === item.id).length +
           state.pendingDeliveries.filter((d) => d.hardwareId === item.id)
@@ -714,12 +767,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       }
 
       if (item.mountType === 'power_zone') {
-        const maxFloorUps = Math.min(
-          item.specs.kind === 'power' && item.specs.maxUnitsInRoom !== undefined
-            ? item.specs.maxUnitsInRoom
-            : roomTierConfig.maxFloorUps,
-          roomTierConfig.maxFloorUps,
-        );
+        const maxFloorUps = expansionCfg.maxFloorUps;
         const existingFloorUps =
           state.hardware.filter(
             (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'power_zone',
@@ -4869,16 +4917,11 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
           `Investiga ${TECH_BY_ID[nodeSpec.requiredTechId]?.name ?? nodeSpec.requiredTechId} para este Blueprint`,
         );
       }
-      const roomTierCfg = getRoomTierConfig(
-        state.room.roomTier,
-        state.currentEra,
-        modifiers.minRoomTier,
-      );
-      if (state.racks.length >= roomTierCfg.maxCabinets) {
+      if (state.racks.length >= expansionCfg.maxCabinets) {
         return rejectAction(
           state,
           action,
-          `Límite de armarios alcanzado (${roomTierCfg.maxCabinets})`,
+          `Límite de armarios alcanzado (${expansionCfg.maxCabinets})`,
         );
       }
 

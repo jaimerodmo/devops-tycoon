@@ -49,6 +49,7 @@ import type {
   PostmortemTakeawayId,
   PostmortemTriggerKind,
   RackCabinetId,
+  RoomExpansionLevel,
   RoomTier,
   RunbookRuleId,
   SlaTierId,
@@ -64,6 +65,7 @@ import {
 import { createInitialCrewState } from './crew.ts';
 import {
   computeEraProgress,
+  computeMinimumRoomExpansionLevel,
   computeRoomResourceUsage,
   deriveHardwareStatus,
   getBurnoutBand,
@@ -152,6 +154,7 @@ const VALID_DIFFICULTIES = new Set<DifficultyId>(['cozy', 'standard', 'hardcore'
 
 const VALID_ERAS = new Set<EraId>([1, 2, 3, 4]);
 const VALID_ROOM_TIERS = new Set<RoomTier>([1, 2, 3, 4]);
+const VALID_ROOM_EXPANSION_LEVELS = new Set<RoomExpansionLevel>([0, 1, 2, 3]);
 const VALID_GAME_STATUSES = new Set<GameStatus>([
   'running',
   'paused',
@@ -246,6 +249,7 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'BUY_RACK_CABINET',
   'SELL_RACK_CABINET',
   'BUY_POWER_ZONE_UPGRADE',
+  'BUY_ROOM_EXPANSION',
   'BUY_HARDWARE',
   'BUY_SERVER',
   'INSTALL_HARDWARE',
@@ -1141,6 +1145,7 @@ function deserializeRoom(
   derivedColdAisleContainment: boolean,
   activeWorldEventElectricityMultiplier: number,
   derivedMinRoomTier: RoomTier,
+  derivedMinRoomExpansionLevel: RoomExpansionLevel,
 ): RoomState {
   const src = isRecord(raw) ? raw : {};
   const rawRoomTier =
@@ -1149,6 +1154,16 @@ function deserializeRoom(
       ? (src.roomTier as RoomTier)
       : derivedMinRoomTier;
   const roomTier = Math.max(rawRoomTier, derivedMinRoomTier) as RoomTier;
+
+  const rawExpansion =
+    typeof src.roomExpansionLevel === 'number' &&
+    VALID_ROOM_EXPANSION_LEVELS.has(src.roomExpansionLevel as RoomExpansionLevel)
+      ? (src.roomExpansionLevel as RoomExpansionLevel)
+      : derivedMinRoomExpansionLevel;
+  const roomExpansionLevel = Math.max(
+    rawExpansion,
+    derivedMinRoomExpansionLevel,
+  ) as RoomExpansionLevel;
 
   const temperatureC = Math.max(
     THERMAL_CONFIG.ambientTempC,
@@ -1212,6 +1227,7 @@ function deserializeRoom(
 
   return {
     roomTier,
+    roomExpansionLevel,
     maxRackUnits: readNonNegInt(src.maxRackUnits, computedUsage.maxRackUnits),
     usedRackUnits: readNonNegInt(
       src.usedRackUnits,
@@ -2452,6 +2468,29 @@ export function deserializeGameState(raw: unknown): GameState {
     typeof migrated.hasColdAisleContainment === 'boolean'
       ? migrated.hasColdAisleContainment
       : modifiers.coldAisleContainmentUnlocked;
+  const minRequiredExpansion = computeMinimumRoomExpansionLevel({
+    racksCount: racks.length,
+    floorTowersCount:
+      hardware.filter((u) => u.hardwareId === 'hw_tower_recycled').length +
+      pendingDeliveries.filter((d) => d.hardwareId === 'hw_tower_recycled')
+        .length,
+    coolingCount:
+      hardware.filter((u) => u.category === 'cooling').length +
+      pendingDeliveries.filter(
+        (d) => HARDWARE_BY_ID[d.hardwareId].category === 'cooling',
+      ).length,
+    floorUpsCount:
+      hardware.filter(
+        (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'power_zone',
+      ).length +
+      pendingDeliveries.filter(
+        (d) => HARDWARE_BY_ID[d.hardwareId].mountType === 'power_zone',
+      ).length,
+    firewallsCount:
+      hardware.filter((u) => u.hardwareId === 'hw_firewall_edge').length +
+      pendingDeliveries.filter((d) => d.hardwareId === 'hw_firewall_edge')
+        .length,
+  });
   const room = deserializeRoom(
     migrated.room,
     defaults.room,
@@ -2461,6 +2500,7 @@ export function deserializeGameState(raw: unknown): GameState {
     derivedColdAisleContainment,
     activeWorldEvent.electricityMultiplier,
     derivedMinRoomTier,
+    minRequiredExpansion,
   );
   const traffic = deserializeTraffic(migrated.traffic, defaults.traffic);
   const trafficMetrics = deserializeTrafficMetrics(

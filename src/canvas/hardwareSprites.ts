@@ -741,7 +741,7 @@ export function buildIsoNetworkFirewallSprite(params: {
   const running = isUnitRunning(unit);
   const incidentKind = resolveIncidentVisualKind(unit);
   const state = resolveHardwareVisualState(unit, hasIncident, false);
-  const height = 30;
+  const height = 52;
 
   const container = new Container();
   container.position.set(Math.round(pos.x), Math.round(pos.y));
@@ -751,19 +751,19 @@ export function buildIsoNetworkFirewallSprite(params: {
   container.addChild(visualRoot);
 
   const shadow = new Graphics();
-  drawProjectedIsoShadow(shadow, 18, 9, 6);
+  drawProjectedIsoShadow(shadow, 19, 9.5, 6);
   visualRoot.addChild(shadow);
 
   let selectionHalo: Graphics | undefined;
   if (isSelected) {
-    selectionHalo = createIsoSelectionHalo(20, 10);
+    selectionHalo = createIsoSelectionHalo(22, 11);
     visualRoot.addChild(selectionHalo);
   }
 
   const tex = atlas.getTexture(`hw:firewall:${state}`);
   if (tex) {
     const sp = new Sprite(tex);
-    sp.anchor.set(0.5, 48 / 60);
+    sp.anchor.set(0.5, 67 / 80);
     visualRoot.addChild(sp);
   }
 
@@ -771,7 +771,7 @@ export function buildIsoNetworkFirewallSprite(params: {
   const blinkLeds: Graphics[] = [];
   if (running) {
     for (let i = 0; i < 3; i++) {
-      const dot = createPixelLedDot(4 + i * 4, -18 - i * 2, hasTrafficSpike ? PALETTE.ledAmber : PALETTE.cableCyan, 2);
+      const dot = createPixelLedDot(4 + i * 4, -36 - i * 2, hasTrafficSpike ? PALETTE.ledAmber : PALETTE.cableCyan, 2);
       visualRoot.addChild(dot);
       blinkLeds.push(dot);
     }
@@ -779,20 +779,20 @@ export function buildIsoNetworkFirewallSprite(params: {
 
   const scanBar = new Graphics();
   if (running) {
-    scanBar.rect(0, -24, 2, 10).fill({ color: rateLimitActive ? PALETTE.ledAmber : PALETTE.cableCyan, alpha: 0.78 });
+    scanBar.rect(0, -40, 2, 14).fill({ color: rateLimitActive ? PALETTE.ledAmber : PALETTE.cableCyan, alpha: 0.78 });
     visualRoot.addChild(scanBar);
   }
 
   const shieldArc = new Graphics();
   if (running && (rateLimitActive || hasTrafficSpike)) {
     shieldArc
-      .arc(10, -20, 15, -Math.PI * 0.4, Math.PI * 0.3)
+      .arc(10, -34, 16, -Math.PI * 0.4, Math.PI * 0.3)
       .stroke({ color: rateLimitActive ? PALETTE.ledAmber : PALETTE.cableCyan, width: 2, alpha: 0.65 });
     visualRoot.addChild(shieldArc);
   }
 
   const labelBadge = createPillBadge({
-    text: running ? `FW ${Math.round(routedRps)}` : 'FW OFF',
+    text: running ? `FW · ${Math.round(routedRps)} RPS` : 'FW OFF',
     style: state === 'fault' ? styles.pillDangerMono : styles.pillMono,
     borderColor: state === 'fault' ? PALETTE.danger : PALETTE.network,
     padX: 5,
@@ -823,8 +823,8 @@ export function buildIsoNetworkFirewallSprite(params: {
       w: 52,
       h: height + 38,
     },
-    packetAnchor: { x: pos.x + 12, y: pos.y - height * 0.5 },
-    fxOrigin: { x: pos.x + 16, y: pos.y - height * 0.5 },
+    packetAnchor: { x: pos.x, y: pos.y - height - 4 },
+    fxOrigin: { x: pos.x + 16, y: pos.y - height * 0.6 },
     isOperational: running,
     loadRatio: unit.cpuLoadRatio,
     hasIncident,
@@ -1011,19 +1011,19 @@ export function buildIsoUpsSprite(params: {
   container.addChild(visualRoot);
 
   const shadow = new Graphics();
-  drawProjectedIsoShadow(shadow, 24, 12, 8);
+  drawProjectedIsoShadow(shadow, 30, 14, 10);
   visualRoot.addChild(shadow);
 
   let selectionHalo: Graphics | undefined;
   if (isSelected) {
-    selectionHalo = createIsoSelectionHalo(26, 13);
+    selectionHalo = createIsoSelectionHalo(32, 15);
     visualRoot.addChild(selectionHalo);
   }
 
   const tex = atlas.getTexture(`hw:ups_floor:${state}`);
   if (tex) {
     const sp = new Sprite(tex);
-    sp.anchor.set(0.5, 47 / 60);
+    sp.anchor.set(0.5, 48 / 68);
     visualRoot.addChild(sp);
   }
 
@@ -1036,7 +1036,7 @@ export function buildIsoUpsSprite(params: {
         : state === 'battery'
           ? PALETTE.cableCyan
           : PALETTE.ledGreen;
-  const dot = createPixelLedDot(-18, -19, ledColor, 2);
+  const dot = createPixelLedDot(-20, -24, ledColor, 2);
   visualRoot.addChild(dot);
   blinkLeds.push(dot);
 
@@ -1059,13 +1059,13 @@ export function buildIsoUpsSprite(params: {
     padX: 5,
     padY: 1.5,
   });
-  labelBadge.position.set(0, 20);
+  labelBadge.position.set(0, 22);
   visualRoot.addChild(labelBadge);
 
   let alertBadge: Container | undefined;
   if (incidentKind !== null) {
     alertBadge = createIncidentBadge(incidentKind, atlas);
-    alertBadge.position.set(18, -height - 16);
+    alertBadge.position.set(18, -height - 18);
     visualRoot.addChild(alertBadge);
   }
 
@@ -1079,10 +1079,10 @@ export function buildIsoUpsSprite(params: {
     container,
     visualRoot,
     hitBox: {
-      x: pos.x - 32,
+      x: pos.x - 40,
       y: pos.y - height - 18,
-      w: 64,
-      h: height + 40,
+      w: 80,
+      h: height + 42,
     },
     packetAnchor: { x: pos.x, y: pos.y - 24 },
     fxOrigin: { x: pos.x, y: pos.y - height },

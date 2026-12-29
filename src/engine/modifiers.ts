@@ -13,6 +13,8 @@ import {
   POWER_CONFIG,
   PRESTIGE_CONFIG,
   RACK_CABINETS_BY_ID,
+  ROOM_EXPANSIONS,
+  ROOM_EXPANSIONS_BY_LEVEL,
   ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
   SLA_CONFIG,
@@ -27,6 +29,8 @@ import type {
   HardwareId,
   OverclockTier,
   RackCabinetId,
+  RoomExpansionDefinition,
+  RoomExpansionLevel,
   RoomTier,
   RoomTierConfig,
   SlaBand,
@@ -77,6 +81,40 @@ export function getRoomTierConfig(
     Math.min(4, Math.max(roomTier, currentEra, minTechRoomTier)),
   ) as RoomTier;
   return ROOM_TIERS_BY_TIER[effectiveTier] ?? ROOM_TIERS_BY_TIER[1];
+}
+
+/**
+ * Resolves the physical CPD expansion config for the given level (0..3).
+ */
+export function getRoomExpansionConfig(
+  level: RoomExpansionLevel,
+): RoomExpansionDefinition {
+  return ROOM_EXPANSIONS_BY_LEVEL[level] ?? ROOM_EXPANSIONS_BY_LEVEL[0];
+}
+
+/**
+ * Computes the minimum roomExpansionLevel (0..3) required to fit 100% of owned/pending hardware
+ * so legacy saves without roomExpansionLevel never lose or overflow equipment.
+ */
+export function computeMinimumRoomExpansionLevel(counts: {
+  readonly racksCount: number;
+  readonly floorTowersCount: number;
+  readonly coolingCount: number;
+  readonly floorUpsCount: number;
+  readonly firewallsCount: number;
+}): RoomExpansionLevel {
+  for (const cfg of ROOM_EXPANSIONS) {
+    if (
+      counts.racksCount <= cfg.maxCabinets &&
+      counts.floorTowersCount <= cfg.maxFloorTowers &&
+      counts.coolingCount <= cfg.maxCoolingSlots &&
+      counts.floorUpsCount <= cfg.maxFloorUps &&
+      counts.firewallsCount <= cfg.maxFirewalls
+    ) {
+      return cfg.level;
+    }
+  }
+  return 3;
 }
 
 /**

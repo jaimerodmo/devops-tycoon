@@ -7,6 +7,7 @@ export interface UxPreferences {
   readonly autoPauseOnModals: boolean;
   readonly autoPauseOnTabHide: boolean;
   readonly tacticalPauseOnCritical: boolean;
+  readonly showServerTelemetryLabels: boolean;
 }
 
 export function getDefaultUxPreferences(
@@ -17,6 +18,7 @@ export function getDefaultUxPreferences(
     autoPauseOnModals: profile?.autoPauseDefault ?? true,
     autoPauseOnTabHide: true,
     tacticalPauseOnCritical: profile?.tacticalPauseOnCriticalDefault ?? false,
+    showServerTelemetryLabels: false,
   };
 }
 
@@ -44,6 +46,10 @@ export function loadUxPreferences(
         typeof parsed.tacticalPauseOnCritical === 'boolean'
           ? parsed.tacticalPauseOnCritical
           : defaults.tacticalPauseOnCritical,
+      showServerTelemetryLabels:
+        typeof parsed.showServerTelemetryLabels === 'boolean'
+          ? parsed.showServerTelemetryLabels
+          : defaults.showServerTelemetryLabels,
     };
   } catch {
     return defaults;

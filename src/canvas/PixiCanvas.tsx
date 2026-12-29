@@ -7,6 +7,7 @@ import {
   IconCenter,
   IconEye,
   IconFlame,
+  IconTelemetryTag,
   IconZoomIn,
   IconZoomOut,
 } from '../ui/DevOpsIcons.tsx';
@@ -26,6 +27,8 @@ interface PixiCanvasProps {
   readonly focusTarget?: CameraFocusTarget | null;
   readonly isDebugging?: boolean;
   readonly viewLens?: TacticalViewLens;
+  readonly showServerTelemetryLabels?: boolean;
+  readonly onToggleServerTelemetryLabels?: () => void;
   readonly onCycleViewLens?: () => void;
   readonly onSceneSound?: (sfx: SoundEffectId) => void;
   readonly onSelectHardware: (id: string | null) => void;
@@ -50,6 +53,8 @@ export function PixiCanvas({
   focusTarget = null,
   isDebugging = false,
   viewLens = 'normal',
+  showServerTelemetryLabels = false,
+  onToggleServerTelemetryLabels,
   onCycleViewLens,
   onSceneSound,
   onSelectHardware,
@@ -67,6 +72,7 @@ export function PixiCanvas({
   const latestFocusTargetRef = useRef<CameraFocusTarget | null>(focusTarget);
   const latestIsDebuggingRef = useRef<boolean>(isDebugging);
   const latestViewLensRef = useRef<TacticalViewLens>(viewLens);
+  const latestTelemetryLabelsRef = useRef<boolean>(showServerTelemetryLabels);
   const onSceneSoundRef = useRef<((sfx: SoundEffectId) => void) | undefined>(
     onSceneSound,
   );
@@ -90,6 +96,7 @@ export function PixiCanvas({
     latestFocusTargetRef.current = focusTarget;
     latestIsDebuggingRef.current = isDebugging;
     latestViewLensRef.current = viewLens;
+    latestTelemetryLabelsRef.current = showServerTelemetryLabels;
     onSceneSoundRef.current = onSceneSound;
     onSelectRef.current = onSelectHardware;
     onSelectRackRef.current = onSelectRack;
@@ -103,6 +110,7 @@ export function PixiCanvas({
     focusTarget,
     isDebugging,
     viewLens,
+    showServerTelemetryLabels,
     onSceneSound,
     onSelectHardware,
     onSelectRack,
@@ -237,6 +245,7 @@ export function PixiCanvas({
         scene.setFocusTarget(latestFocusTargetRef.current);
         scene.setDebugMode(latestIsDebuggingRef.current);
         scene.setViewLens(latestViewLensRef.current);
+        scene.setShowServerTelemetryLabels(latestTelemetryLabelsRef.current);
 
         if (import.meta.env.DEV && typeof window !== 'undefined') {
           (
@@ -252,6 +261,7 @@ export function PixiCanvas({
                 readonly resetCamera: () => void;
                 readonly setViewLens: (lens: TacticalViewLens) => void;
                 readonly setDebugMode: (active: boolean) => void;
+                readonly setShowServerTelemetryLabels: (show: boolean) => void;
                 readonly stagePhase3Showcase: (
                   preset: 'crew' | 'debug' | 'blackout' | 'thermal',
                 ) => void;
@@ -283,6 +293,9 @@ export function PixiCanvas({
             },
             setDebugMode: (active) => {
               sceneRef.current?.setDebugMode(active);
+            },
+            setShowServerTelemetryLabels: (show) => {
+              sceneRef.current?.setShowServerTelemetryLabels(show);
             },
             stagePhase3Showcase: (preset) => {
               sceneRef.current?.stagePhase3Showcase(preset);
@@ -380,6 +393,10 @@ export function PixiCanvas({
     sceneRef.current?.setViewLens(viewLens);
   }, [viewLens]);
 
+  useEffect(() => {
+    sceneRef.current?.setShowServerTelemetryLabels(showServerTelemetryLabels);
+  }, [showServerTelemetryLabels]);
+
   if (initError) {
     return (
       <div role="alert" className="pixi-error-backdrop">
@@ -472,6 +489,29 @@ export function PixiCanvas({
             ) : (
               <IconEye size={18} />
             )}
+          </button>
+        ) : null}
+        {onToggleServerTelemetryLabels ? (
+          <button
+            type="button"
+            data-testid="pixi-labels-toggle-btn"
+            aria-label={
+              showServerTelemetryLabels
+                ? 'Ocultar etiquetas de telemetría sobre servidores'
+                : 'Mostrar etiquetas de telemetría (RPS y ocupación) sobre servidores'
+            }
+            aria-pressed={showServerTelemetryLabels}
+            className={`pixi-cam-btn ${
+              showServerTelemetryLabels
+                ? 'pixi-cam-btn-labels-on'
+                : 'pixi-cam-btn-lens'
+            }`}
+            onClick={() => {
+              onSceneSoundRef.current?.('ui_click');
+              onToggleServerTelemetryLabels();
+            }}
+          >
+            <IconTelemetryTag size={18} />
           </button>
         ) : null}
         <button

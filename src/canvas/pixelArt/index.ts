@@ -93,6 +93,7 @@ export {
   buildWaterCoolerBuffer,
   buildWhiteboardBuffer,
   getOfficeAtlasSpriteIds,
+  getOfficePropPlacements,
   type OfficePropPlacement,
 } from './officeBakery.ts';
 export {

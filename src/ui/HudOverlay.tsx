@@ -12,6 +12,7 @@ import {
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
   RACK_CABINETS_BY_ID,
+  ROOM_EXPANSIONS_BY_LEVEL,
   ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
   TECH_BY_ID,
@@ -640,6 +641,14 @@ export function HudOverlay({
   };
 
   const roomTierConfig = ROOM_TIERS_BY_TIER[gameState.room.roomTier];
+  const roomExpansionCfg =
+    ROOM_EXPANSIONS_BY_LEVEL[gameState.room.roomExpansionLevel];
+  const nextExpansion =
+    gameState.room.roomExpansionLevel < 3
+      ? ROOM_EXPANSIONS_BY_LEVEL[
+          (gameState.room.roomExpansionLevel + 1) as 1 | 2 | 3
+        ]
+      : null;
   const activeCommercialContracts = gameState.contracts.activeContracts.filter(
     (c) => !c.isStarterBaseline,
   );
@@ -2181,6 +2190,63 @@ export function HudOverlay({
                   {showShopCat('racks') ? (
                     <>
                   <h3 className="hud-section-title">
+                    Expansión Física del CPD
+                  </h3>
+                  <div
+                    className="hud-card"
+                    data-testid="shop-room-expansion-card"
+                  >
+                    <div className="hud-card-meta">
+                      <span className="hud-card-title">
+                        {roomExpansionCfg.name} · Nivel{' '}
+                        {roomExpansionCfg.level}/3
+                      </span>
+                      <div className="hud-badge-row">
+                        <span className="hud-badge hud-badge-u">
+                          {roomExpansionCfg.gridSize}×{roomExpansionCfg.gridSize}
+                        </span>
+                        <span className="hud-badge">
+                          {roomExpansionCfg.maxCabinets} racks
+                        </span>
+                        <span className="hud-badge">
+                          {roomExpansionCfg.maxCoolingSlots} A/C
+                        </span>
+                        <span className="hud-badge">
+                          {roomExpansionCfg.maxFloorUps} SAI
+                        </span>
+                        <span className="hud-badge">
+                          {roomExpansionCfg.maxFirewalls} FW
+                        </span>
+                        <span className="hud-badge">
+                          {roomExpansionCfg.maxFloorTowers} torres
+                        </span>
+                      </div>
+                      <span className="hud-card-sub">
+                        {nextExpansion
+                          ? `Siguiente: ${nextExpansion.name} (${nextExpansion.gridSize}×${nextExpansion.gridSize}) → ${nextExpansion.maxCabinets} racks, ${nextExpansion.maxCoolingSlots} A/C, ${nextExpansion.maxFloorUps} SAIs, ${nextExpansion.maxFirewalls} FW, ${nextExpansion.maxFloorTowers} torres.`
+                          : roomExpansionCfg.description}
+                      </span>
+                    </div>
+                    {nextExpansion ? (
+                      <button
+                        type="button"
+                        data-testid="buy-room-expansion-btn"
+                        className="hud-btn hud-btn-active"
+                        disabled={gameState.money < nextExpansion.purchaseCost}
+                        onClick={() =>
+                          onDispatch({ type: 'BUY_ROOM_EXPANSION' })
+                        }
+                      >
+                        Ampliar (${nextExpansion.purchaseCost})
+                      </button>
+                    ) : (
+                      <span className="hud-badge hud-badge-eff">
+                        CPD al Máximo (Nivel 3)
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="hud-section-title">
                     Armarios (5U · 1U ToR + 4U Equipos)
                   </h3>
                   {ERA1_RACK_CABINETS.map((cabinet) => {
@@ -2189,7 +2255,7 @@ export function HudOverlay({
                       gameState.activeWorldEvent,
                     );
                     const canAfford = gameState.money >= effectiveCost;
-                    const maxCabinetsForTier = roomTierConfig.maxCabinets;
+                    const maxCabinetsForTier = roomExpansionCfg.maxCabinets;
                     const atMaxCabinets =
                       gameState.racks.length >= maxCabinetsForTier;
                     return (
@@ -2299,7 +2365,7 @@ export function HudOverlay({
                           rawCost * (1 - IAC_BLUEPRINT_CONFIG.discountRatio),
                         );
                         const atCap =
-                          gameState.racks.length >= roomTierConfig.maxCabinets;
+                          gameState.racks.length >= roomExpansionCfg.maxCabinets;
                         const canDeploy =
                           bpUnlocked &&
                           nodeTechOk &&
@@ -2489,7 +2555,7 @@ export function HudOverlay({
                     const floorTowerAtCap =
                       isFloorTower &&
                       floorTowersOccupiedCount >=
-                        roomTierConfig.maxFloorTowers;
+                        roomExpansionCfg.maxFloorTowers;
                     const nominalRps =
                       item.specs.kind === 'compute' ? item.specs.nominalRps : 0;
                     const rpsPerWatt =
@@ -2521,7 +2587,7 @@ export function HudOverlay({
                             {isFloorTower ? (
                               <span className="hud-badge">
                                 {floorTowersOccupiedCount}/
-                                {roomTierConfig.maxFloorTowers} suelo
+                                {roomExpansionCfg.maxFloorTowers} suelo
                               </span>
                             ) : null}
                             {is2uEnterprise ? (
@@ -2570,7 +2636,7 @@ export function HudOverlay({
                           ) : floorTowerAtCap ? (
                             <span className="hud-badge hud-badge-warn">
                               Suelo de Torres lleno (
-                              {roomTierConfig.maxFloorTowers} máx.)
+                              {roomExpansionCfg.maxFloorTowers} máx.)
                             </span>
                           ) : needsRackSpace ? (
                             <span className="hud-badge hud-badge-warn">
@@ -2644,7 +2710,7 @@ export function HudOverlay({
                             : '🔒 Bloqueada'}
                         </span>
                         <span className="hud-badge">
-                          {floorUpsOccupiedCount}/{roomTierConfig.maxFloorUps}{' '}
+                          {floorUpsOccupiedCount}/{roomExpansionCfg.maxFloorUps}{' '}
                           puestos suelo (0U)
                         </span>
                       </div>
@@ -2690,7 +2756,7 @@ export function HudOverlay({
                       maxPayloadFreeUInAnyRack < item.rackUnits;
                     const powerZoneFull =
                       isFloorUps &&
-                      floorUpsOccupiedCount >= roomTierConfig.maxFloorUps;
+                      floorUpsOccupiedCount >= roomExpansionCfg.maxFloorUps;
                     const backupWatts =
                       item.specs.kind === 'power'
                         ? item.specs.backupCapacityWatts
@@ -2734,7 +2800,7 @@ export function HudOverlay({
                             </span>
                           ) : powerZoneFull ? (
                             <span className="hud-badge hud-badge-warn">
-                              Zona de Energía llena ({roomTierConfig.maxFloorUps}{' '}
+                              Zona de Energía llena ({roomExpansionCfg.maxFloorUps}{' '}
                               máx.)
                             </span>
                           ) : needsRackSpace ? (
@@ -2808,7 +2874,7 @@ export function HudOverlay({
                         (d) =>
                           HARDWARE_BY_ID[d.hardwareId].category === 'cooling',
                       ).length;
-                    const maxCoolingSlots = roomTierConfig.maxCoolingSlots;
+                    const maxCoolingSlots = roomExpansionCfg.maxCoolingSlots;
                     const coolingAtCap =
                       totalCoolingSlotsUsed >= maxCoolingSlots;
 
@@ -2968,7 +3034,7 @@ export function HudOverlay({
             ) ||
               (gameState.room.usedRackUnits >=
                 Math.max(0, gameState.room.maxRackUnits - 1) &&
-                gameState.racks.length < roomTierConfig.maxCabinets &&
+                gameState.racks.length < roomExpansionCfg.maxCabinets &&
                 getEffectiveHardwarePrice(
                   ERA1_RACK_CABINETS[0]?.purchaseCost ?? 0,
                   gameState.activeWorldEvent,

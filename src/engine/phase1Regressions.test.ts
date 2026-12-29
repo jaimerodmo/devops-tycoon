@@ -6,7 +6,7 @@ import {
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
   RACK_CABINETS_BY_ID,
-  ROOM_TIERS_BY_TIER,
+  ROOM_EXPANSIONS_BY_LEVEL,
   TECH_BY_ID,
   TELEMETRY_CONFIG,
 } from '../data/index.ts';
@@ -369,13 +369,16 @@ describe('Phase 1 Engine Causal Fixes, Anti-Softlock Guardrails, Watchdog & Cont
     expect(advanced.room.roomTier).toBe(2);
     expect(advanced.money).toBeGreaterThan(moneyBefore); // Milestone bonus
 
-    // Tier 2 allows buying up to 6 5U cabinets (beyond Era 1's 4) and Era 2 hw_blade_hypervisor
+    // Purchasing Room Expansion Level 1 allows buying up to 8 5U cabinets (beyond initial 4) and Era 2 hw_blade_hypervisor
     let expanded: GameState = { ...advanced, money: 50000 };
-    for (let i = 0; i < ROOM_TIERS_BY_TIER[2].maxCabinets - 1; i++) {
+    expanded = applyAction(expanded, { type: 'BUY_ROOM_EXPANSION' });
+    expect(expanded.lastActionResult?.accepted).toBe(true);
+    expect(expanded.room.roomExpansionLevel).toBe(1);
+    for (let i = 0; i < ROOM_EXPANSIONS_BY_LEVEL[1].maxCabinets - 1; i++) {
       expanded = applyAction(expanded, { type: 'BUY_RACK_CABINET' });
       expect(expanded.lastActionResult?.accepted).toBe(true);
     }
-    expect(expanded.racks).toHaveLength(ROOM_TIERS_BY_TIER[2].maxCabinets);
+    expect(expanded.racks).toHaveLength(ROOM_EXPANSIONS_BY_LEVEL[1].maxCabinets);
 
     const bladeCost = getEffectiveHardwarePrice(
       HARDWARE_BY_ID.hw_blade_hypervisor.purchaseCost,

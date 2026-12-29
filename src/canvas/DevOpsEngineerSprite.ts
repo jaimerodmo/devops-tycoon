@@ -8,7 +8,7 @@ import {
   findIsoPath,
   isoToScreen,
 } from './isoMath.ts';
-import type { GridPoint } from './isoMath.ts';
+import type { GridPoint, RoomLayout } from './isoMath.ts';
 import {
   CHARACTER_ANCHOR_X,
   CHARACTER_ANCHOR_Y,
@@ -37,6 +37,7 @@ export interface IsoEngineerUpdateParams {
   readonly dt: number;
   readonly engineer: EngineerState;
   readonly blockedTiles: ReadonlySet<string>;
+  readonly roomLayout?: RoomLayout;
   readonly taskStandTile: GridPoint | null;
   readonly taskFaceTile: GridPoint | null;
   readonly taskTool: EngineerTool | null;
@@ -110,6 +111,7 @@ export class DevOpsEngineerSprite {
 
   private gx: number = DESK_STAND_TILE.gx;
   private gy: number = DESK_STAND_TILE.gy;
+  private activeRoomLayout?: RoomLayout;
   private dir: CharacterDirection = 'se';
   private lastTexId = '';
 
@@ -312,7 +314,12 @@ export class DevOpsEngineerSprite {
     if (this.pathGoalKey === key && this.activePath.length > 0) return;
     this.pathGoalKey = key;
     this.activePath = [
-      ...findIsoPath({ gx: this.gx, gy: this.gy }, goal, blockedTiles),
+      ...findIsoPath(
+        { gx: this.gx, gy: this.gy },
+        goal,
+        blockedTiles,
+        this.activeRoomLayout,
+      ),
     ];
   }
 
@@ -344,6 +351,7 @@ export class DevOpsEngineerSprite {
       dt,
       engineer,
       blockedTiles,
+      roomLayout,
       taskStandTile,
       taskFaceTile,
       taskTool,
@@ -355,6 +363,13 @@ export class DevOpsEngineerSprite {
       onRepairComplete,
       onDeliveryStageChange,
     } = params;
+
+    if (roomLayout) {
+      this.activeRoomLayout = roomLayout;
+    }
+    const deskTile = this.activeRoomLayout?.deskTile ?? DESK_TILE;
+    const deskStandTile = this.activeRoomLayout?.deskStandTile ?? DESK_STAND_TILE;
+    const deskSeatTile = this.activeRoomLayout?.deskSeatTile ?? DESK_SEAT_TILE;
 
     if (this.showcaseOverride !== null) {
       this.clock += dt;
@@ -412,17 +427,17 @@ export class DevOpsEngineerSprite {
       this.tapCommand = null;
       this.celebrationTimer = 0;
       const distToSeat = Math.hypot(
-        this.gx - DESK_SEAT_TILE.gx,
-        this.gy - DESK_SEAT_TILE.gy,
+        this.gx - deskSeatTile.gx,
+        this.gy - deskSeatTile.gy,
       );
       let arrived = distToSeat <= WAYPOINT_EPSILON;
       if (!arrived) {
         const distToStand = Math.hypot(
-          this.gx - DESK_STAND_TILE.gx,
-          this.gy - DESK_STAND_TILE.gy,
+          this.gx - deskStandTile.gx,
+          this.gy - deskStandTile.gy,
         );
         if (distToSeat > 0.95 && distToStand > 0.35) {
-          this.setPathTo(DESK_STAND_TILE, blockedTiles);
+          this.setPathTo(deskStandTile, blockedTiles);
           this.stepAlongPath(
             SPRINT_TILES_PER_SEC * 1.4,
             dt,
@@ -431,7 +446,7 @@ export class DevOpsEngineerSprite {
             onEmitFx,
           );
         } else {
-          this.activePath = [DESK_SEAT_TILE];
+          this.activePath = [deskSeatTile];
           this.pathGoalKey = 'desk_seat';
           arrived = this.stepAlongPath(
             SPRINT_TILES_PER_SEC * 1.4,
@@ -443,19 +458,19 @@ export class DevOpsEngineerSprite {
         }
       }
       if (arrived) {
-        this.gx = DESK_SEAT_TILE.gx;
-        this.gy = DESK_SEAT_TILE.gy;
+        this.gx = deskSeatTile.gx;
+        this.gy = deskSeatTile.gy;
         const typeFrame: CharacterPose =
           Math.floor(this.clock * 8) % 2 === 0 ? 'sit_debug_0' : 'sit_debug_1';
         this.applyFrame('ne', typeFrame);
         this.bodySprite.position.set(0, -1);
         if (this.codeCooldown <= 0) {
           this.codeCooldown = 0.28;
-          const deskPos = isoToScreen(DESK_TILE.gx, DESK_TILE.gy);
+          const deskPos = isoToScreen(deskTile.gx, deskTile.gy);
           onEmitFx('code', deskPos.x + 10, deskPos.y - 44);
         }
         // Strictly between chairBase (deskZ + 0.12) and chairBack (deskZ + 0.62)
-        this.syncScreenTransform(DESK_TILE.gx + DESK_TILE.gy + 0.36);
+        this.syncScreenTransform(deskTile.gx + deskTile.gy + 0.36);
         return;
       }
       this.syncScreenTransform();
@@ -563,7 +578,7 @@ export class DevOpsEngineerSprite {
         onEmitFx,
       );
       if (arrived) {
-        const targetTile = taskFaceTile ?? DESK_TILE;
+        const targetTile = taskFaceTile ?? deskTile;
         this.faceTowardsTile(targetTile);
         this.applyWorkingPose(taskTool, targetTile, onEmitFx);
       }
@@ -638,11 +653,11 @@ export class DevOpsEngineerSprite {
         this.patrolPauseRemaining -= dt;
         const isAtDesk =
           Math.hypot(
-            this.gx - DESK_STAND_TILE.gx,
-            this.gy - DESK_STAND_TILE.gy,
+            this.gx - deskStandTile.gx,
+            this.gy - deskStandTile.gy,
           ) < 0.35;
         if (isAtDesk) {
-          this.faceTowardsTile(DESK_TILE);
+          this.faceTowardsTile(deskTile);
           const coffeeFrame: CharacterPose =
             Math.floor(this.clock * 1.4) % 2 === 0 ? 'coffee_0' : 'coffee_1';
           this.applyFrame(this.dir, coffeeFrame);
