@@ -543,40 +543,53 @@ export function buildOverheadTrayJunctionBuffer(
 }
 
 /**
- * Builds a vertical pixel-art metallic cable drop-chute (10x18) descending from the underside
- * of an overhead ladder tray down onto the rear-center roof grommet of a rack cabinet (`roofY`).
+ * Builds an organic pixel-art cable waterfall drop (12x17): a sleek curved 3-strand cable bundle
+ * peeling cleanly off the underside of the overhead steel ladder tray directly into a small
+ * dark recessed roof pass-through grommet (`pasacables oscuro`) at `roofY` — zero rigid chimneys.
  */
 export function buildOverheadDropChuteBuffer(
   cableHex: number,
   dimmed = false,
+  secondaryHex?: number,
+  tertiaryHex?: number,
 ): PixelBuffer {
-  const buf = new PixelBuffer(10, 18);
+  const buf = new PixelBuffer(12, 17);
   const ink = DEFAULT_PIXEL_INK_RGBA;
-  const hi = hexToRgba(dimmed ? 0x7e8d9c : 0xb8c6d4);
-  const mid = hexToRgba(dimmed ? 0x647484 : PALETTE.trayMetalLight);
-  const dark = hexToRgba(dimmed ? 0x455464 : PALETTE.trayMetalDark);
-  const bed = hexToRgba(0x1e2a38);
-  const blueWire = hexToRgba(dimmed ? TRAY_WIRE_COLORS_DIM[0] : TRAY_WIRE_COLORS[0]);
-  const accentWire = hexToRgba(dimmed ? hueShiftShade(cableHex, -0.45) : cableHex);
+  const grommetRim = hexToRgba(0x283645);
+  const grommetHole = hexToRgba(0x111a24);
+  const tieWrap = hexToRgba(0x243140);
 
-  // Top steel mounting collar clamping to overhead ladder rail
-  buf.fillRect(1, 1, 8, 2, mid);
-  buf.drawHLine(1, 8, 1, hi);
-  buf.drawHLine(1, 8, 2, dark);
+  const strandA = hexToRgba(
+    dimmed ? hueShiftShade(cableHex, -0.45) : cableHex,
+  );
+  const strandBHex = secondaryHex ?? TRAY_WIRE_COLORS[0];
+  const strandB = hexToRgba(
+    dimmed ? hueShiftShade(strandBHex, -0.45) : strandBHex,
+  );
+  const strandCHex = tertiaryHex ?? TRAY_WIRE_COLORS[2];
+  const strandC = hexToRgba(
+    dimmed ? hueShiftShade(strandCHex, -0.45) : strandCHex,
+  );
 
-  // Vertical recessed steel conduit channel (y = 3..14)
-  for (let y = 3; y <= 14; y++) {
-    buf.setPixel(2, y, mid);
-    buf.setPixel(3, y, blueWire);
-    buf.setPixel(4, y, y % 4 === 0 ? dark : bed);
-    buf.setPixel(5, y, accentWire);
-    buf.setPixel(6, y, y % 4 === 0 ? dark : bed);
-    buf.setPixel(7, y, dark);
+  // Small dark recessed roof pass-through grommet (pasacables oscuro) flush at roofY (y = 12..15)
+  buf.drawHLine(4, 8, 12, grommetRim);
+  buf.drawHLine(3, 9, 13, grommetRim);
+  buf.drawHLine(4, 8, 13, grommetHole);
+  buf.drawHLine(4, 8, 14, grommetHole);
+  buf.drawHLine(5, 7, 15, grommetRim);
+
+  // Organic curved 3-strand cable waterfall peeling off tray underside (y = 0..1) into grommet (y = 13)
+  for (let y = 0; y <= 13; y++) {
+    const ox = y <= 1 ? 3 : y <= 3 ? 4 : 5;
+    const isTie = y === 6 || y === 10;
+    buf.setPixel(ox, y, isTie ? tieWrap : strandA);
+    buf.setPixel(ox + 1, y, isTie ? tieWrap : strandB);
+    buf.setPixel(ox + 2, y, isTie ? tieWrap : strandC);
   }
 
-  // Bottom roof entry grommet resting flush on rack roofY (y = 15..16)
-  buf.fillRect(1, 15, 8, 2, dark);
-  buf.drawHLine(2, 7, 15, mid);
+  // Subtle top highlight on the upper bend of the waterfall curve
+  buf.setPixel(3, 1, hexToRgba(hueShiftShade(cableHex, dimmed ? -0.2 : 0.25)));
+  buf.setPixel(4, 2, hexToRgba(hueShiftShade(strandBHex, dimmed ? -0.2 : 0.25)));
 
   buf.applyOuterOutline(ink);
   return buf;
@@ -665,9 +678,25 @@ export function bakeRoomAtlas(atlas: PixelAtlas): void {
   atlas.pack('tray:junction:endcap_gx', buildOverheadTrayJunctionBuffer('endcap_gx'));
   atlas.pack('tray:junction:endcap_gy', buildOverheadTrayJunctionBuffer('endcap_gy'));
   for (let i = 0; i < TRAY_WIRE_COLORS.length; i++) {
-    atlas.pack(`tray:drop:${i}`, buildOverheadDropChuteBuffer(TRAY_WIRE_COLORS[i], false));
+    atlas.pack(
+      `tray:drop:${i}`,
+      buildOverheadDropChuteBuffer(
+        TRAY_WIRE_COLORS[i],
+        false,
+        TRAY_WIRE_COLORS[(i + 1) % TRAY_WIRE_COLORS.length],
+        TRAY_WIRE_COLORS[(i + 2) % TRAY_WIRE_COLORS.length],
+      ),
+    );
   }
-  atlas.pack('tray:drop:dim', buildOverheadDropChuteBuffer(TRAY_WIRE_COLORS[0], true));
+  atlas.pack(
+    'tray:drop:dim',
+    buildOverheadDropChuteBuffer(
+      TRAY_WIRE_COLORS[0],
+      true,
+      TRAY_WIRE_COLORS[1],
+      TRAY_WIRE_COLORS[2],
+    ),
+  );
 
   // Overhead tray 2x2px luminous micro-pulse packets
   atlas.pack('packet:white', buildPacketBuffer(0xf4f8fc));

@@ -3767,7 +3767,7 @@ export function buildIsoRackCabinet5uSprite(params: {
     padX: 6,
     padY: 2,
   });
-  rackBadge.position.set(0, -height - 17);
+  rackBadge.position.set(-6, -height - 4);
   visualRoot.addChild(rackBadge);
 
   // Compact RPS pill below cabinet when servers are mounted

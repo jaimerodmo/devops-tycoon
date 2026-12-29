@@ -61,10 +61,11 @@ export function isOfficeTile(gx: number, gy: number): boolean {
 }
 
 /**
- * 2-tile wide perforated cold-aisle grates located strictly between Row 1 (gy=3) and Row 2 (gy=6) racks.
+ * 2-tile wide perforated cold-aisle grates located strictly between Row 1 (gy=3) and Row 2 (gy=6)
+ * contiguous rack blocks (gx = 5..8).
  */
 export function isColdAisleGrateTile(gx: number, gy: number): boolean {
-  return (gy === 4 || gy === 5) && gx >= 4 && gx <= 10;
+  return (gy === 4 || gy === 5) && gx >= 5 && gx <= 8;
 }
 
 /**
@@ -74,34 +75,35 @@ export const RACK_CABINET_HEIGHT = 104;
 
 /**
  * Exact Cold Aisle Containment geometry strictly covering the 2-tile perforated aisle
- * between Row 1 (gy = 3) and Row 2 (gy = 6) racks, never intruding on front rack doors.
- * - `backZIndex` (8.95) is strictly below Row 2 front racks (R5=10, R6=12, R7=14, R8=16)
+ * between contiguous Row 1 (gy = 3, gx = 5..8) and Row 2 (gy = 6, gx = 5..8) rack blocks,
+ * with zero lateral gaps and zero intrusion on front rack doors.
+ * - `backZIndex` (9.95) is strictly below Row 2 front racks (R5=11, R6=12, R7=13, R8=14)
  *   so front racks naturally occlude the rear-left glass end door and interior rear frame.
  * - `roofElevation` rests flush on the rack `roofY` plane (`RACK_CABINET_HEIGHT = 104`).
  */
 export const COLD_AISLE_BOUNDS = {
-  gxMin: 3.52,
-  gxMax: 10.48,
+  gxMin: 4.52,
+  gxMax: 8.48,
   gyMin: 3.52,
   gyMax: 5.48,
   roofElevation: RACK_CABINET_HEIGHT,
-  backZIndex: 8.95,
+  backZIndex: 9.95,
   glassAlpha: 0.11,
 } as const;
 
 /**
  * Overhead metallic ladder cable tray elevations and rack roof drop geometry:
- * - Perimeter wall trays run along the upper third of both back walls (`wallElevation = 82`).
+ * - Perimeter wall trays run along the upper third of both back walls (`wallElevation = 74`).
  * - Overhead rack trays cross strictly above `RACK_CABINET_HEIGHT` (`rackTrayElevation = 116`).
- * - Vertical cable drop-chutes descend onto the rear-center of each rack's top diamond
- *   (`rowGyOffset = -0.25`) and terminate strictly at `dropTargetElevation = RACK_CABINET_HEIGHT` (`roofY`).
+ * - Organic cable waterfalls peel from the tray underside into a recessed dark roof grommet
+ *   at the rear-center of each rack (`rowGyOffset = -0.25`, `dropTargetElevation = 104`).
  */
 export const OVERHEAD_TRAY_CONFIG = {
   wallElevation: 74,
   rackTrayElevation: 116,
   dropTargetElevation: RACK_CABINET_HEIGHT,
   rowGyOffset: -0.25,
-  spineGx: 3.0,
+  spineGx: 4.0,
 } as const;
 
 export interface RackDropAnchor {
@@ -210,21 +212,21 @@ export const COOLING_SLOTS: readonly FloorSlot[] = [
 ];
 
 export const COMPUTE_SLOTS: readonly FloorSlot[] = [
-  // Row 1 (back central row, gy = 3)
-  { id: 'srv_1', gx: 4, gy: 3, zone: 'compute', label: 'R1-A' },
+  // Row 1 (back central block, gy = 3) — 4 contiguous racks side-by-side (zero inter-rack gaps)
+  { id: 'srv_1', gx: 5, gy: 3, zone: 'compute', label: 'R1-A' },
   { id: 'srv_2', gx: 6, gy: 3, zone: 'compute', label: 'R1-B' },
-  { id: 'srv_3', gx: 8, gy: 3, zone: 'compute', label: 'R1-C' },
-  { id: 'srv_4', gx: 10, gy: 3, zone: 'compute', label: 'R1-D' },
-  // Row 2 (front central row, gy = 6) — separated by 2-tile perforated cold aisle gy = 4..5
-  { id: 'srv_5', gx: 4, gy: 6, zone: 'compute', label: 'R2-A' },
+  { id: 'srv_3', gx: 7, gy: 3, zone: 'compute', label: 'R1-C' },
+  { id: 'srv_4', gx: 8, gy: 3, zone: 'compute', label: 'R1-D' },
+  // Row 2 (front central block, gy = 6) — separated by 2-tile perforated cold aisle gy = 4..5
+  { id: 'srv_5', gx: 5, gy: 6, zone: 'compute', label: 'R2-A' },
   { id: 'srv_6', gx: 6, gy: 6, zone: 'compute', label: 'R2-B' },
-  { id: 'srv_7', gx: 8, gy: 6, zone: 'compute', label: 'R2-C' },
-  { id: 'srv_8', gx: 10, gy: 6, zone: 'compute', label: 'R2-D' },
-  // Overflow Row 3 (gy = 8, clear of Office & Power Bay)
-  { id: 'srv_9', gx: 4, gy: 8, zone: 'compute', label: 'R3-A' },
-  { id: 'srv_10', gx: 6, gy: 8, zone: 'compute', label: 'R3-B' },
-  { id: 'srv_11', gx: 8, gy: 8, zone: 'compute', label: 'R3-C' },
-  { id: 'srv_12', gx: 10, gy: 8, zone: 'compute', label: 'R3-D' },
+  { id: 'srv_7', gx: 7, gy: 6, zone: 'compute', label: 'R2-C' },
+  { id: 'srv_8', gx: 8, gy: 6, zone: 'compute', label: 'R2-D' },
+  // Overflow Row 3 / Floor Towers (gy = 9) — 2 full free front aisle tiles (gy = 7..8), clear of Office & Power Bay
+  { id: 'srv_9', gx: 5, gy: 9, zone: 'compute', label: 'R3-A' },
+  { id: 'srv_10', gx: 6, gy: 9, zone: 'compute', label: 'R3-B' },
+  { id: 'srv_11', gx: 7, gy: 9, zone: 'compute', label: 'R3-C' },
+  { id: 'srv_12', gx: 8, gy: 9, zone: 'compute', label: 'R3-D' },
 ];
 
 export const POWER_SLOTS: readonly FloorSlot[] = [
