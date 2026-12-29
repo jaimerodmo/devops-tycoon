@@ -388,7 +388,7 @@ export function buildDevOpsDeskSprite(params: {
   visualRoot.addChild(coffeeSteam);
 
   // Depth-split ergonomic chair positioned in front of the desk (+gy side facing the monitors)
-  const chairPos = isoToScreen(gx + 0.15, gy + 0.55);
+  const chairPos = isoToScreen(gx + 0.18, gy + 0.65);
   const chairBaseContainer = new Container();
   chairBaseContainer.position.set(Math.round(chairPos.x), Math.round(chairPos.y));
   chairBaseContainer.zIndex = gx + gy + 0.12;
@@ -865,7 +865,7 @@ export function buildIsoWallAcSprite(params: {
   const isCrac = kind === 'crac' || kind === 'liquid_loop';
   const isTurbo = unit.turboMode;
 
-  const elevation = isChiller ? 46 : isCrac ? 50 : 60;
+  const elevation = isChiller ? 4 : isCrac ? 4 : 38;
   const pos = isoToScreen(gx, gy, elevation);
   const running = isUnitRunning(unit);
   const incidentKind = resolveIncidentVisualKind(unit);
@@ -876,6 +876,12 @@ export function buildIsoWallAcSprite(params: {
 
   const visualRoot = new Container();
   container.addChild(visualRoot);
+
+  if (isChiller || isCrac) {
+    const shadow = new Graphics();
+    drawProjectedIsoShadow(shadow, isChiller ? 21 : 19, isChiller ? 10 : 9, 6);
+    visualRoot.addChild(shadow);
+  }
 
   let selectionHalo: Graphics | undefined;
   if (isSelected) {

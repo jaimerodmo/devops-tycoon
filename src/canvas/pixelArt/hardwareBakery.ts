@@ -810,11 +810,10 @@ export function buildGeneratorUpsBuffer(state: UpsVisualState): PixelBuffer {
   const isOff = state === 'off';
   const isBattery = state === 'battery';
   const isFault = state === 'fault';
-  const shade = isOff ? -0.32 : isFault ? -0.1 : 0;
 
-  const topHex = hueShiftShade(0xf6c33d, shade);
-  const leftHex = hueShiftShade(0xdf9f20, shade);
-  const rightHex = hueShiftShade(0xa97114, shade);
+  const topHex = isOff ? 0x9b8347 : isFault ? 0xd9a82b : 0xf6c33d;
+  const leftHex = isOff ? 0x7a6635 : isFault ? 0xb8841c : 0xdf9f20;
+  const rightHex = isOff ? 0x5c4c26 : isFault ? 0x8f6212 : 0xa97114;
 
   // Dark steel skid base underneath generator
   buf.fillIsoPrism({
@@ -1066,7 +1065,7 @@ export function buildContainmentRoofTileBuffer(): PixelBuffer {
  */
 export function buildContainmentDoorBuffer(): PixelBuffer {
   const w = 68;
-  const h = 128;
+  const h = 136;
   const buf = new PixelBuffer(w, h);
   const glassA = hexToRgba(0x38bdf8, 22);
   const glassB = hexToRgba(0xbae6fd, 34);
@@ -1075,12 +1074,12 @@ export function buildContainmentDoorBuffer(): PixelBuffer {
 
   const span = 62;
   const xStart = 3;
-  const yTopLeft = 4;
-  const doorH = 104 - 16;
+  const yTopLeft = 34;
+  const doorH = 98;
 
-  // Glass interior
+  // Glass interior aligned to constant-gx plane (rises up-right: dy = -floor(u / 2))
   for (let u = 0; u < span; u++) {
-    const dy = Math.floor(u / 2);
+    const dy = -Math.floor(u / 2);
     for (let v = 0; v < doorH; v++) {
       const py = yTopLeft + dy + v;
       const isMullion = u === Math.floor(span / 2);
@@ -1095,7 +1094,8 @@ export function buildContainmentDoorBuffer(): PixelBuffer {
   }
   // Thin dark sel-out around outer frame
   buf.drawLine(xStart - 1, yTopLeft, xStart - 1, yTopLeft + doorH, ink);
-  buf.drawLine(xStart + span, yTopLeft + Math.floor(span / 2), xStart + span, yTopLeft + Math.floor(span / 2) + doorH, ink);
+  const rightTopY = yTopLeft - Math.floor(span / 2);
+  buf.drawLine(xStart + span, rightTopY, xStart + span, rightTopY + doorH, ink);
   return buf;
 }
 
