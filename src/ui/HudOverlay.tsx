@@ -6,6 +6,7 @@ import {
   ALL_HARDWARE,
   ALL_TECH_TREE,
   ERA1_RACK_CABINETS,
+  ERAS_BY_ID,
   HARDWARE_BY_ID,
   IAC_BLUEPRINT_CONFIG,
   POWER_CONFIG,
@@ -32,14 +33,19 @@ import {
   IconAlert,
   IconAutomation,
   IconBolt,
+  IconCash,
+  IconCharts,
   IconCoffee,
   IconContracts,
   IconCooling,
   IconCrew,
+  IconGear,
   IconLogs,
   IconNetwork,
+  IconNews,
   IconPackage,
-  IconProfile,
+  IconPause,
+  IconPlay,
   IconRack,
   IconResearch,
   IconServer,
@@ -47,7 +53,10 @@ import {
   IconShop,
   IconSoundOff,
   IconSoundOn,
+  IconSpeed,
+  IconThermo,
 } from './DevOpsIcons.tsx';
+import { DevOpsPixelLogo } from './DevOpsPixelLogo.tsx';
 import { EquipmentFrontView } from './EquipmentFrontView.tsx';
 import { EraProgressSheet, type EraSheetTab } from './EraProgressSheet.tsx';
 import { FinancialCrisisModal } from './FinancialCrisisModal.tsx';
@@ -121,6 +130,24 @@ export interface HudOverlayProps {
   readonly onManualSave: () => Promise<void>;
   readonly initialOpenTab?: DrawerTab;
   readonly initialOpsSubTab?: OpsSubTab;
+  readonly initialOpenNews?: boolean;
+  readonly initialDebugSession?: {
+    readonly incidentId: string;
+    readonly hardwareId: string;
+    readonly hostname: string;
+  } | null;
+}
+
+function formatCompactWatts(watts: number): string {
+  const rounded = Math.round(watts);
+  if (rounded >= 10000) {
+    return `${(rounded / 1000).toFixed(0)}k`;
+  }
+  if (rounded >= 1000) {
+    const val = (rounded / 1000).toFixed(1);
+    return `${val.endsWith('.0') ? val.slice(0, -2) : val}k`;
+  }
+  return `${rounded}`;
 }
 
 const SPEED_OPTIONS: readonly {
@@ -166,6 +193,8 @@ export function HudOverlay({
   onManualSave,
   initialOpenTab = null,
   initialOpsSubTab = 'traffic',
+  initialOpenNews = false,
+  initialDebugSession = null,
 }: HudOverlayProps) {
   const [openTab, setOpenTab] = useState<DrawerTab>(initialOpenTab);
   const [opsSubTab, setOpsSubTab] = useState<OpsSubTab>(initialOpsSubTab);
@@ -182,12 +211,24 @@ export function HudOverlay({
   );
   const [profileOpen, setProfileOpen] = useState(false);
   const [tempBreakdownOpen, setTempBreakdownOpen] = useState(false);
-  const [newsOpen, setNewsOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(initialOpenNews);
   const [postmortemOpen, setPostmortemOpen] = useState(false);
+  const [eraTransitionBanner, setEraTransitionBanner] = useState<
+    GameState['currentEra'] | null
+  >(null);
+  const prevEraRef = useRef<GameState['currentEra']>(gameState.currentEra);
+
+  useEffect(() => {
+    if (gameState.currentEra > prevEraRef.current) {
+      setEraTransitionBanner(gameState.currentEra);
+      onPlaySfx?.('milestone_chime');
+    }
+    prevEraRef.current = gameState.currentEra;
+  }, [gameState.currentEra, onPlaySfx]);
 
   const currentNewsKey = `${gameState.worldEventHistory.length}:${gameState.activeWorldEvent.id}`;
   const [lastReadNewsKey, setLastReadNewsKey] = useState<string>(() =>
-    gameState.tick === 0 ? currentNewsKey : '',
+    gameState.tick === 0 || initialOpenNews ? currentNewsKey : '',
   );
 
   const [newsToast, setNewsToast] = useState<{
@@ -205,7 +246,7 @@ export function HudOverlay({
     readonly incidentId: string;
     readonly hardwareId: string;
     readonly hostname: string;
-  } | null>(null);
+  } | null>(initialDebugSession);
 
   const hasUnreadNews =
     gameState.tick > 0 && currentNewsKey !== lastReadNewsKey && !newsOpen;
@@ -925,60 +966,50 @@ export function HudOverlay({
     <div className="hud-root" aria-label="HUD de telemetría y controles">
       <div>
         <header className="hud-top">
-          {/* Row 1 (44px): Cash · Power · Speed · Profile */}
+          {/* Row 1 (44px): Era Hex · Money · Speed/Pause/Audio/Gear */}
           <div className="hud-top-row hud-top-row-primary">
+            <button
+              type="button"
+              className={`hud-pill hud-pill-btn hud-pill-era ${
+                gameState.eraProgress.canAdvance ? 'hud-pill-era-ready' : ''
+              } ${openTab === 'era' ? 'hud-pill-btn-active' : ''}`}
+              aria-expanded={openTab === 'era'}
+              aria-controls="era-progress-sheet"
+              aria-label={`Era ${gameState.currentEra} · Tick ${gameState.tick}${gameState.eraProgress.canAdvance ? ' · Lista para avanzar' : ''} — Abrir Progreso de Era`}
+              onClick={() => toggleTab('era')}
+            >
+              <span className="hud-era-hex" aria-hidden="true">
+                {gameState.currentEra}
+              </span>
+              <span className="hud-era-label">
+                <span className="hud-era-label-short">
+                  E{gameState.currentEra}
+                  {gameState.eraProgress.canAdvance ? '↑' : ''}
+                </span>
+                <span className="hud-era-label-wide">
+                  ERA {gameState.currentEra}
+                  {gameState.eraProgress.canAdvance ? ' ↑' : ''}
+                </span>
+              </span>
+            </button>
+
             <span
               className="hud-pill hud-pill-money"
               aria-label={`Presupuesto $${Math.round(gameState.money)}, balance ${netDelta >= 0 ? '+' : ''}${netDelta.toFixed(1)} por tick`}
             >
               <span className="hud-money-main">
-                <span className="hud-pill-label">$</span>
-                <span className={`hud-pill-value ${moneyClass}`}>
-                  {Math.round(gameState.money).toLocaleString('en-US')}
+                <IconCash size={14} />
+                <span className={`hud-pill-value hud-pixel-num ${moneyClass}`}>
+                  ${Math.round(gameState.money).toLocaleString('en-US')}
                 </span>
               </span>
               <span
-                className={`hud-net-delta ${netDelta >= 0 ? 'hud-val-ok' : 'hud-val-warn'}`}
+                className={`hud-net-delta ${netDelta >= 0 ? 'hud-val-ok' : 'hud-val-err'}`}
               >
                 {netDelta >= 0 ? '+' : ''}
                 {netDelta.toFixed(1)}/t
               </span>
             </span>
-
-            <button
-              type="button"
-              className={`hud-pill hud-pill-btn hud-pill-power ${
-                powerState === 'err'
-                  ? 'hud-pill-power-err'
-                  : powerState === 'warn'
-                    ? 'hud-pill-power-warn'
-                    : ''
-              } ${openTab === 'power' ? 'hud-pill-btn-active' : ''}`}
-              aria-expanded={openTab === 'power'}
-              aria-controls="power-panel-sheet"
-              aria-label={`Energía ${Math.round(gameState.room.totalPowerWatts)}W de ${Math.round(gameState.room.contractedGridWatts)}W${isUpsDischarging ? ' · SAIs descargando' : ''}${isBreakerTripped ? ' · Plomos saltados' : ''} — Abrir Cuadro Eléctrico`}
-              onClick={() => toggleTab('power')}
-            >
-              <span className="hud-pill-label" aria-hidden="true">
-                ⚡
-              </span>
-              <span className={`hud-pill-value ${powerClass}`}>
-                {Math.round(gameState.room.totalPowerWatts)}W /{' '}
-                {Math.round(gameState.room.contractedGridWatts)}W
-              </span>
-              {isUpsDischarging ? (
-                <span
-                  className="hud-ups-discharge-dot"
-                  aria-label="SAIs descargando"
-                />
-              ) : null}
-              <span className="hud-power-bar" aria-hidden="true">
-                <span
-                  className={`hud-power-fill hud-power-fill-${powerState}`}
-                  style={{ width: `${powerPct}%` }}
-                />
-              </span>
-            </button>
 
             <div className="hud-top-controls">
               {/* Compact 2-button speed controls for 375px–559px portrait phones */}
@@ -994,15 +1025,16 @@ export function HudOverlay({
                   aria-label={isPaused ? 'Reanudar simulación' : 'Pausar simulación'}
                   onClick={handleTogglePause}
                 >
-                  {isPaused ? '▶' : '⏸'}
+                  {isPaused ? <IconPlay size={14} /> : <IconPause size={14} />}
                 </button>
                 <button
                   type="button"
-                  className={`hud-btn hud-btn-speed ${!isPaused ? 'hud-btn-active' : ''}`}
+                  className={`hud-btn hud-btn-speed hud-btn-speed-cycle ${!isPaused ? 'hud-btn-active' : ''}`}
                   aria-label={`Velocidad ${activeRunSpeed}x — Tocar para cambiar`}
                   onClick={handleCycleSpeed}
                 >
-                  {activeRunSpeed}x
+                  <IconSpeed size={12} />
+                  <span className="hud-speed-label">{activeRunSpeed}x</span>
                 </button>
               </div>
 
@@ -1057,9 +1089,9 @@ export function HudOverlay({
                   }
                 >
                   {audioSettings.muted ? (
-                    <IconSoundOff size={16} />
+                    <IconSoundOff size={15} />
                   ) : (
-                    <IconSoundOn size={16} />
+                    <IconSoundOn size={15} />
                   )}
                 </button>
               ) : null}
@@ -1088,7 +1120,7 @@ export function HudOverlay({
                 }}
               >
                 <span className="hud-profile-gear" aria-hidden="true">
-                  <IconProfile size={16} />
+                  <IconGear size={16} />
                 </span>
                 <span
                   className={`hud-sync-dot hud-sync-dot-${syncStatus}`}
@@ -1098,46 +1130,43 @@ export function HudOverlay({
             </div>
           </div>
 
-          {/* Row 2 (44px): News · Operations (SLA/RPS) · Thermal · Era Progress */}
+          {/* Row 2 (44px): Power · Operations (SLA/RPS) · Thermal · World News */}
           <div className="hud-top-row hud-top-row-secondary">
             <button
               type="button"
-              data-tour="news"
-              className={`hud-pill hud-pill-btn hud-pill-news hud-pill-news-${newsBadge.tone} ${
-                newsOpen ? 'hud-pill-btn-active' : ''
-              }`}
-              aria-expanded={newsOpen}
-              aria-controls="world-news-modal"
-              aria-label={`Prensa y Mercado: ${gameState.activeWorldEvent.headline} · ${newsBadge.ariaDetail} · Luz ${newsElec.percentText} · Hardware ${newsHw.percentText} — Abrir El Diario del Silicio`}
-              onClick={() => {
-                if (newsOpen) {
-                  setNewsOpen(false);
-                } else {
-                  openWorldNews();
-                }
-              }}
+              className={`hud-pill hud-pill-btn hud-pill-power ${
+                powerState === 'err'
+                  ? 'hud-pill-power-err'
+                  : powerState === 'warn'
+                    ? 'hud-pill-power-warn'
+                    : ''
+              } ${openTab === 'power' ? 'hud-pill-btn-active' : ''}`}
+              aria-expanded={openTab === 'power'}
+              aria-controls="power-panel-sheet"
+              aria-label={`Energía ${Math.round(gameState.room.totalPowerWatts)}W de ${Math.round(gameState.room.contractedGridWatts)}W${isUpsDischarging ? ' · SAIs descargando' : ''}${isBreakerTripped ? ' · Plomos saltados' : ''} — Abrir Cuadro Eléctrico`}
+              onClick={() => toggleTab('power')}
             >
-              <span className="hud-news-pill-icon" aria-hidden="true">
-                📰
+              <IconBolt size={12} />
+              <span className={`hud-pill-value hud-pixel-sm ${powerClass}`}>
+                {formatCompactWatts(gameState.room.totalPowerWatts)}/
+                {formatCompactWatts(gameState.room.contractedGridWatts)}W
               </span>
-              <span
-                className={`hud-pill-value ${
-                  newsBadge.tone === 'good'
-                    ? 'hud-val-ok'
-                    : newsBadge.tone === 'bad'
-                      ? 'hud-val-err'
-                      : ''
-                }`}
-              >
-                {newsBadge.icon}
-                {newsBadge.text}
+              <span className="sr-only">
+                {Math.round(gameState.room.totalPowerWatts)}W /{' '}
+                {Math.round(gameState.room.contractedGridWatts)}W
               </span>
-              {hasUnreadNews ? (
+              {isUpsDischarging ? (
                 <span
-                  className="hud-news-unread-dot"
-                  aria-label="Nueva edición sin leer"
+                  className="hud-ups-discharge-dot"
+                  aria-label="SAIs descargando"
                 />
               ) : null}
+              <span className="hud-pill-meter" aria-hidden="true">
+                <span
+                  className={`hud-power-fill hud-power-fill-${powerState}`}
+                  style={{ width: `${powerPct}%` }}
+                />
+              </span>
             </button>
 
             <button
@@ -1155,15 +1184,21 @@ export function HudOverlay({
               aria-label={`Operaciones: SLA ${slaPct.toFixed(1)}%, Tráfico ${servedRps.toFixed(0)} de ${totalComputeCapacityRps.toFixed(0)} RPS — Abrir Operaciones`}
               onClick={() => openOpsDrawer('traffic')}
             >
-              <span aria-hidden="true">📊</span>
-              <span className={`hud-pill-value ${slaClass}`}>
+              <IconCharts size={12} />
+              <span className={`hud-pill-value hud-pixel-sm ${slaClass}`}>
                 {slaPct.toFixed(0)}%
               </span>
               <span className="hud-pill-sep" aria-hidden="true">
                 ·
               </span>
-              <span className={`hud-pill-value ${rpsClass}`}>
+              <span className={`hud-pill-value hud-pixel-sm ${rpsClass}`}>
                 {servedRps.toFixed(0)}r
+              </span>
+              <span className="hud-pill-meter" aria-hidden="true">
+                <span
+                  className={`hud-power-fill hud-power-fill-${rpsState}`}
+                  style={{ width: `${Math.min(100, Math.round(slaPct))}%` }}
+                />
               </span>
             </button>
 
@@ -1180,30 +1215,70 @@ export function HudOverlay({
                 setTempBreakdownOpen((prev) => !prev);
               }}
             >
-              <span aria-hidden="true">🌡</span>
-              <span className={`hud-pill-value ${tempClass}`}>
+              <IconThermo size={12} />
+              <span className={`hud-pill-value hud-pixel-sm ${tempClass}`}>
                 {gameState.room.temperatureC.toFixed(1)}°C
               </span>
             </button>
 
             <button
               type="button"
-              className={`hud-pill hud-pill-btn hud-pill-era ${
-                gameState.eraProgress.canAdvance ? 'hud-pill-era-ready' : ''
-              } ${openTab === 'era' ? 'hud-pill-btn-active' : ''}`}
-              aria-expanded={openTab === 'era'}
-              aria-controls="era-progress-sheet"
-              aria-label={`Era ${gameState.currentEra} · Tick ${gameState.tick}${gameState.eraProgress.canAdvance ? ' · Lista para avanzar' : ''} — Abrir Progreso de Era`}
-              onClick={() => toggleTab('era')}
+              data-tour="news"
+              className={`hud-pill hud-pill-btn hud-pill-news hud-pill-news-${newsBadge.tone} ${
+                newsOpen ? 'hud-pill-btn-active' : ''
+              }`}
+              aria-expanded={newsOpen}
+              aria-controls="world-news-modal"
+              aria-label={`Prensa y Mercado: ${gameState.activeWorldEvent.headline} · ${newsBadge.ariaDetail} · Luz ${newsElec.percentText} · Hardware ${newsHw.percentText} — Abrir El Diario del Silicio`}
+              onClick={() => {
+                if (newsOpen) {
+                  setNewsOpen(false);
+                } else {
+                  openWorldNews();
+                }
+              }}
             >
-              <span aria-hidden="true">🏆</span>
-              <span className="hud-pill-value">
-                Era {gameState.currentEra}
-                {gameState.eraProgress.canAdvance ? ' ↑' : ''}
+              <IconNews size={12} />
+              <span className="sr-only" aria-hidden="true">
+                📰
               </span>
+              <span
+                className={`hud-pill-value hud-pixel-sm ${
+                  newsBadge.tone === 'good'
+                    ? 'hud-val-ok'
+                    : newsBadge.tone === 'bad'
+                      ? 'hud-val-err'
+                      : ''
+                }`}
+              >
+                {newsBadge.icon}
+                {newsBadge.text}
+              </span>
+              {hasUnreadNews ? (
+                <span
+                  className="hud-news-unread-dot"
+                  aria-label="Nueva edición sin leer"
+                />
+              ) : null}
             </button>
           </div>
         </header>
+
+        {openTab === null &&
+        debugSession === null &&
+        !newsOpen &&
+        !profileOpen &&
+        viewLens === 'normal' &&
+        gameState.okrs.activeOkr !== null ? (
+          <div className="hud-sub-header">
+            <SprintOkrCard
+              okrs={gameState.okrs}
+              onDispatch={onDispatch}
+              variant="hud"
+              onOpenOps={() => openOpsDrawer('traffic')}
+            />
+          </div>
+        ) : null}
 
         {showTempPopover ? (() => {
           const heat = gameState.room.heatOutputUnits;
@@ -2865,67 +2940,166 @@ export function HudOverlay({
           </section>
         ) : null}
 
-        {debugSession === null ? (
-          <nav className="hud-dock" aria-label="Acciones rápidas">
-            <button
-              type="button"
-              data-tour="shop"
-              className={`hud-btn hud-dock-btn ${openTab === 'shop' ? 'hud-btn-active' : ''}`}
-              onClick={() => toggleTab('shop')}
-            >
-              <IconShop size={15} />
-              <span>Tienda</span>
-            </button>
-            <button
-              type="button"
-              className={`hud-btn hud-dock-btn ${openTab === 'tech' ? 'hud-btn-active' : ''}`}
-              onClick={() => toggleTab('tech')}
-            >
-              <IconResearch size={15} />
-              <span>
-                {gameState.research.activeResearch
-                  ? `${gameState.research.activeResearch.remainingTicks}t`
-                  : 'I+D'}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`hud-btn hud-dock-btn ${
-                isOpsOpen && opsSubTab === 'contracts' ? 'hud-btn-active' : ''
-              }`}
-              onClick={() => openOpsDrawer('contracts')}
-            >
-              <IconContracts size={15} />
-              <span>
-                {activeCommercialCount}/{roomTierConfig.maxActiveContracts}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`hud-btn hud-dock-btn ${openTab === 'logs' ? 'hud-btn-active' : ''}`}
-              onClick={() => toggleTab('logs')}
-            >
-              <IconLogs size={15} />
-              <span>Logs</span>
-            </button>
-            <button
-              type="button"
-              className="hud-btn hud-dock-btn"
-              disabled={gameState.engineer.microBreakCooldownRemaining > 0}
-              aria-label={`Descanso Café · Estrés ${Math.round(gameState.engineer.burnout)}%`}
-              onClick={() => onDispatch({ type: 'TAKE_MICRO_BREAK' })}
-            >
-              <IconCoffee size={15} />
-              {gameState.engineer.microBreakCooldownRemaining > 0 ? (
-                <span>{gameState.engineer.microBreakCooldownRemaining}t</span>
-              ) : (
-                <span className={burnoutClass}>
-                  {Math.round(gameState.engineer.burnout)}%
-                </span>
-              )}
-            </button>
-          </nav>
-        ) : null}
+        {debugSession === null ? (() => {
+          const hasAffordableTech =
+            gameState.research.activeResearch === null &&
+            visibleTechTree.some(
+              (tech) =>
+                !gameState.research.completedTechIds.includes(tech.id) &&
+                tech.moneyCost <= gameState.money &&
+                tech.prerequisites.every((req) =>
+                  gameState.research.completedTechIds.includes(req),
+                ),
+            );
+          const ownedHwIds = new Set(gameState.hardware.map((h) => h.hardwareId));
+          const hasAffordableShopUpgrade =
+            !gameState.eraProgress.canAdvance &&
+            (visibleHardware.some(
+              (item) =>
+                !ownedHwIds.has(item.id) &&
+                (item.requiredTechId === null ||
+                  gameState.research.completedTechIds.includes(
+                    item.requiredTechId,
+                  )) &&
+                getEffectiveHardwarePrice(
+                  item.purchaseCost,
+                  gameState.activeWorldEvent,
+                ) <= gameState.money,
+            ) ||
+              (gameState.room.usedRackUnits >=
+                Math.max(0, gameState.room.maxRackUnits - 1) &&
+                gameState.racks.length < roomTierConfig.maxCabinets &&
+                getEffectiveHardwarePrice(
+                  ERA1_RACK_CABINETS[0]?.purchaseCost ?? 0,
+                  gameState.activeWorldEvent,
+                ) <= gameState.money));
+          const upgradeTarget: 'shop' | 'tech' | null = hasAffordableTech
+            ? 'tech'
+            : hasAffordableShopUpgrade
+              ? 'shop'
+              : null;
+          const showUpgradeCallout =
+            upgradeTarget !== null &&
+            openTab === null &&
+            !newsOpen &&
+            !profileOpen &&
+            !postmortemOpen;
+          const hasRecentErrLog = recentLogs.some((l) => l.level === 'ERR');
+
+          return (
+            <nav className="hud-dock" aria-label="Acciones rápidas">
+              <div className="hud-dock-slot">
+                {showUpgradeCallout && upgradeTarget === 'shop' ? (
+                  <span
+                    className="hud-upgrade-callout"
+                    data-testid="dock-upgrade-callout"
+                    aria-hidden="true"
+                  >
+                    ¡MEJORA!
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  data-tour="shop"
+                  className={`hud-btn hud-dock-btn ${openTab === 'shop' ? 'hud-btn-active' : ''} ${
+                    upgradeTarget === 'shop' ? 'hud-dock-btn-gold' : ''
+                  }`}
+                  onClick={() => toggleTab('shop')}
+                >
+                  <IconShop size={20} />
+                  <span className="hud-dock-label">TIENDA</span>
+                  {doorDeliveries.length > 0 ? (
+                    <span className="hud-dock-badge hud-dock-badge-amber">
+                      {doorDeliveries.length}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+
+              <div className="hud-dock-slot">
+                {showUpgradeCallout && upgradeTarget === 'tech' ? (
+                  <span
+                    className="hud-upgrade-callout"
+                    data-testid="dock-upgrade-callout"
+                    aria-hidden="true"
+                  >
+                    ¡MEJORA!
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className={`hud-btn hud-dock-btn ${openTab === 'tech' ? 'hud-btn-active' : ''} ${
+                    upgradeTarget === 'tech' ? 'hud-dock-btn-gold' : ''
+                  }`}
+                  onClick={() => toggleTab('tech')}
+                >
+                  <IconResearch size={20} />
+                  <span className="hud-dock-label">I+D</span>
+                  {gameState.research.activeResearch ? (
+                    <span className="hud-dock-badge hud-dock-badge-cyan">
+                      {gameState.research.activeResearch.remainingTicks}t
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+
+              <div className="hud-dock-slot">
+                <button
+                  type="button"
+                  className={`hud-btn hud-dock-btn ${
+                    isOpsOpen ? 'hud-btn-active' : ''
+                  }`}
+                  onClick={() => openOpsDrawer('contracts')}
+                >
+                  <IconContracts size={20} />
+                  <span className="hud-dock-label">OPS</span>
+                  <span className="hud-dock-badge">
+                    {activeCommercialCount}/{roomTierConfig.maxActiveContracts}
+                  </span>
+                </button>
+              </div>
+
+              <div className="hud-dock-slot">
+                <button
+                  type="button"
+                  className={`hud-btn hud-dock-btn ${openTab === 'logs' ? 'hud-btn-active' : ''}`}
+                  onClick={() => toggleTab('logs')}
+                >
+                  <IconLogs size={20} />
+                  <span className="hud-dock-label">LOGS</span>
+                  {hasRecentErrLog ? (
+                    <span
+                      className="hud-dock-err-dot"
+                      aria-label="Hay errores en el syslog"
+                    />
+                  ) : null}
+                </button>
+              </div>
+
+              <div className="hud-dock-slot">
+                <button
+                  type="button"
+                  className="hud-btn hud-dock-btn"
+                  disabled={gameState.engineer.microBreakCooldownRemaining > 0}
+                  aria-label={`Descanso Café · Estrés ${Math.round(gameState.engineer.burnout)}%`}
+                  onClick={() => onDispatch({ type: 'TAKE_MICRO_BREAK' })}
+                >
+                  <IconCoffee size={20} />
+                  <span className="hud-dock-label">CAFÉ</span>
+                  {gameState.engineer.microBreakCooldownRemaining > 0 ? (
+                    <span className="hud-dock-badge hud-dock-badge-cyan">
+                      {gameState.engineer.microBreakCooldownRemaining}t
+                    </span>
+                  ) : (
+                    <span className={`hud-dock-badge ${burnoutClass}`}>
+                      {Math.round(gameState.engineer.burnout)}%
+                    </span>
+                  )}
+                </button>
+              </div>
+            </nav>
+          );
+        })() : null}
       </div>
 
       <ProfileSheet
@@ -3022,6 +3196,36 @@ export function HudOverlay({
           report={gameState.offlineHandover.pendingReport}
           onDismiss={() => onDispatch({ type: 'DISMISS_OFFLINE_HANDOVER' })}
         />
+      ) : null}
+
+      {eraTransitionBanner !== null ? (
+        <div
+          className="hud-era-banner-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Transición a Era ${eraTransitionBanner}`}
+          data-testid="era-transition-banner"
+        >
+          <div className="hud-era-banner-card">
+            <DevOpsPixelLogo size="compact" />
+            <span className="hud-era-banner-kicker">
+              ¡NUEVA ERA DESBLOQUEADA!
+            </span>
+            <h2 className="hud-era-banner-title">
+              {ERAS_BY_ID[eraTransitionBanner].name}
+            </h2>
+            <p className="hud-era-banner-desc">
+              {ERAS_BY_ID[eraTransitionBanner].summary}
+            </p>
+            <button
+              type="button"
+              className="hud-btn hud-era-banner-btn"
+              onClick={() => setEraTransitionBanner(null)}
+            >
+              ¡Continuar!
+            </button>
+          </div>
+        </div>
       ) : null}
     </div>
   );

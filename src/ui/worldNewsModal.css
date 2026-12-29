@@ -9,21 +9,71 @@
   inset: 0;
   z-index: 50;
   pointer-events: auto;
-  background: rgba(2, 6, 23, 0.78);
-  backdrop-filter: blur(4px);
+  background: rgba(18, 29, 41, 0.8);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: max(12px, env(safe-area-inset-top))
-    max(10px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
+    max(8px, env(safe-area-inset-left));
+}
+
+.news-outer-frame {
+  width: 100%;
+  max-width: 460px;
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 6px;
+  border-radius: var(--dt-radius-lg, 8px);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  background: linear-gradient(
+    180deg,
+    var(--dt-panel-surface, #365270) 0%,
+    var(--dt-panel-bg, #2c435c) 100%
+  );
+  box-shadow: var(--dt-pixel-bevel);
+}
+
+.news-frame-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+
+.news-frame-title {
+  font-family: var(--font-pixel);
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  color: var(--dt-ink, #f8fafc);
+}
+
+.news-frame-leds {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.news-frame-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--dt-amber, #fbbf24);
+  border: 1.5px solid var(--dt-ink-border, #121d29);
+}
+
+.news-frame-led-ok {
+  background: var(--dt-ok, #4ade80);
 }
 
 .news-paper {
   width: 100%;
-  max-width: 460px;
-  max-height: 88dvh;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background-color: #f4f1ea;
@@ -34,14 +84,11 @@
     linear-gradient(180deg, #f7f4ed 0%, #f1ede3 100%);
   background-size: 14px 14px, 100% 100%;
   color: #111827;
-  border: 3px solid #111827;
-  border-radius: 6px;
-  box-shadow:
-    0 18px 42px rgba(0, 0, 0, 0.65),
-    0 0 0 2px #f4f1ea,
-    0 0 0 4px #111827;
+  border: 2px solid #121d29;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(17, 24, 39, 0.25);
   overflow: hidden;
-  font-family: Georgia, 'Times New Roman', 'Palatino Linotype', serif;
+  font-family: var(--font-serif, Georgia, 'Times New Roman', serif);
 }
 
 .news-masthead {
@@ -95,10 +142,10 @@
   margin: 2px 0 6px;
   text-align: center;
   font-family: Georgia, 'Times New Roman', serif;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 900;
-  letter-spacing: 0.06em;
-  line-height: 1.05;
+  letter-spacing: 0.04em;
+  line-height: 1.08;
   color: #111827;
   text-transform: uppercase;
   border-top: 1.5px solid #111827;

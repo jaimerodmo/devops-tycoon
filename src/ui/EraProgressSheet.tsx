@@ -9,6 +9,7 @@ import {
 } from '../data/index.ts';
 import type { RoomTier } from '../data/index.ts';
 import { IconResearch } from './DevOpsIcons.tsx';
+import { DevOpsPixelLogo } from './DevOpsPixelLogo.tsx';
 import {
   getAchievementProgress,
   getNextEraRequirement,
@@ -100,12 +101,17 @@ export function EraProgressSheet({
     >
       <header className="era-sheet-header">
         <div className="era-sheet-title-wrap">
-          <span className="era-sheet-kicker">EVOLUCIÓN Y LOGROS DEL CPD</span>
-          <h3 className="era-sheet-title">
-            {activeTab === 'achievements'
-              ? `🏅 ${rank.title}`
-              : `🏆 ${currentEraDef.name}`}
-          </h3>
+          <div className="era-sheet-title-row">
+            <DevOpsPixelLogo size="compact" />
+            <div>
+              <span className="era-sheet-kicker">EVOLUCIÓN Y LOGROS</span>
+              <h3 className="era-sheet-title">
+                {activeTab === 'achievements'
+                  ? `🏅 ${rank.title}`
+                  : `🏆 ${currentEraDef.name}`}
+              </h3>
+            </div>
+          </div>
         </div>
         <button
           type="button"

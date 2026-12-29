@@ -4,8 +4,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 const OUT_DIR = path.resolve(process.cwd(), 'tmp/visual-qa');
-const VIEWPORT_W = 390;
-const VIEWPORT_H = 844;
+const VIEWPORT_W = 375;
+const VIEWPORT_H = 812;
 const DEV_PORT = 4179;
 const BASE_URL = process.env.VISUAL_QA_URL || `http://127.0.0.1:${DEV_PORT}`;
 
@@ -127,6 +127,66 @@ async function waitForShowcaseReady(cdp, timeoutMs = 15000) {
   throw new Error('Timed out waiting for window.__DEVOPS_VISUAL_QA__.isReady()');
 }
 
+async function waitForSelector(cdp, selector, timeoutMs = 10000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const ok = await cdp.eval(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+    if (ok) return;
+    await sleep(150);
+  }
+  throw new Error(`Timed out waiting for selector: ${selector}`);
+}
+
+async function runLayoutAudit(cdp, label) {
+  const metrics = await cdp.eval(`(() => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const overflowX = document.documentElement.scrollWidth > vw || document.body.scrollWidth > vw;
+    const rect = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+    };
+    const overlaps = (a, b) => a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const topHud = rect('.hud-top');
+    const okr = rect('[data-testid="hud-okr-card"]');
+    const camDock = rect('.pixi-camera-dock');
+    const bottomDock = rect('.hud-dock');
+    const topH = topHud ? topHud.bottom : 0;
+    const botH = bottomDock ? (vh - bottomDock.top) : 0;
+    const freeCanvasRatio = ((vh - topH - botH) / vh);
+    const minDockBtn = Math.min(
+      ...Array.from(document.querySelectorAll('.hud-dock-btn')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return Math.min(r.width, r.height);
+      }),
+    );
+    const minHudBtn = Math.min(
+      ...Array.from(document.querySelectorAll('.hud-top button, .pixi-cam-btn'))
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0)
+        .map((r) => Math.min(r.width, r.height)),
+    );
+    return {
+      vw,
+      vh,
+      overflowX,
+      topHudH: topHud ? Math.round(topHud.height) : 0,
+      bottomDockH: bottomDock ? Math.round(bottomDock.height) : 0,
+      freeCanvasPct: Math.round(freeCanvasRatio * 1000) / 10,
+      okrOverlapsCam: Boolean(overlaps(okr, camDock)),
+      okrOverlapsTop: Boolean(overlaps(okr, topHud)),
+      camOverlapsTop: Boolean(overlaps(camDock, topHud)),
+      hasUpgradeCallout: Boolean(document.querySelector('[data-testid="dock-upgrade-callout"]')),
+      minDockBtn: Number.isFinite(minDockBtn) ? Math.round(minDockBtn) : 0,
+      minHudBtn: Number.isFinite(minHudBtn) ? Math.round(minHudBtn) : 0,
+    };
+  })()`);
+  console.log(`[visual-qa] layout(${label}):`, JSON.stringify(metrics));
+  return metrics;
+}
+
 async function saveScreenshot(cdp, fileName) {
   const outPath = path.join(OUT_DIR, fileName);
   const res = await cdp.send('Page.captureScreenshot', { format: 'png' });
@@ -215,45 +275,89 @@ async function main() {
       mobile: true,
     });
 
-    // 1. Phase 3 — Crew, Engineer, Courier with cart & diegetic bubbles
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_crew` });
+    // 1. Phase 4 — Full Gameplay 375x812 (HUD + OKR + Pixel Canvas + 5-button dock + ¡MEJORA!)
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_gameplay` });
     await waitForShowcaseReady(cdp);
-    await sleep(350);
+    await sleep(450);
     await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('crew')");
     const atlasStats = await cdp.eval('window.__DEVOPS_VISUAL_QA__.getAtlasStats()');
     console.log('[visual-qa] atlas stats:', JSON.stringify(atlasStats));
-    await sleep(450);
-    await saveScreenshot(cdp, 'phase3-crew-and-bubbles.png');
+    await sleep(500);
+    const m375 = await runLayoutAudit(cdp, '375x812');
+    await saveScreenshot(cdp, 'phase4-gameplay-375.png');
 
-    // 2. Phase 3 — Close zoom on DevOps Office with seated Engineer in Debug mode
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_debug` });
+    // Also audit geometry at 390x844
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(300);
+    const m390 = await runLayoutAudit(cdp, '390x844');
+
+    // Restore 375x812 critical narrow viewport for remaining captures
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: VIEWPORT_W,
+      height: VIEWPORT_H,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+
+    // 2. Phase 4 — AuthGate with hero pixel-art logo `devops Tycoon`
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_auth` });
+    await waitForSelector(cdp, '#auth-gate-panel');
+    await sleep(500);
+    await saveScreenshot(cdp, 'phase4-authgate-logo.png');
+
+    // 3. Phase 4 — 5U Rack Front View open with power/OC controls
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_rack` });
     await waitForShowcaseReady(cdp);
-    await sleep(350);
-    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('debug')");
-    await sleep(450);
-    await saveScreenshot(cdp, 'phase3-zoom-office-debug.png');
+    await waitForSelector(cdp, '.rfv-sheet');
+    await sleep(500);
+    await saveScreenshot(cdp, 'phase4-shop-and-rack.png');
 
-    // 3. Phase 3 — Blackout emergency atmosphere, pixel flames/smoke & OC2 particles
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_blackout` });
+    // 4. Phase 4 — SSH Debug Terminal open (monospace mobile legibility)
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_ssh` });
     await waitForShowcaseReady(cdp);
-    await sleep(350);
-    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('blackout')");
-    await sleep(450);
-    await saveScreenshot(cdp, 'phase3-blackout-and-faults.png');
+    await waitForSelector(cdp, '.dbg-modal');
+    await sleep(300);
+    await cdp.eval(`(() => {
+      const btn = Array.from(document.querySelectorAll('.dbg-cmd-btn')).find((b) => b.textContent && b.textContent.includes('ipmitool'));
+      if (btn && !btn.disabled) btn.click();
+    })()`);
+    await sleep(600);
+    await saveScreenshot(cdp, 'phase4-ssh-terminal.png');
 
-    // 4. Phase 3 — Pixel-art Bayer-dithered thermal tactical lens + 0.25 tray auto-fade
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_thermal` });
+    // 5. Phase 4 — World News (`El Diario del Silicio`) open inside Slate-Steel bezel
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_news` });
     await waitForShowcaseReady(cdp);
-    await sleep(350);
-    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('thermal')");
-    await sleep(450);
-    await saveScreenshot(cdp, 'phase3-thermal-lens.png');
+    await waitForSelector(cdp, '#world-news-modal');
+    await sleep(500);
+    await saveScreenshot(cdp, 'phase4-world-news.png');
 
-    if (cdp.errors.length > 0) {
-      console.error('[visual-qa] Browser errors detected:\n' + cdp.errors.join('\n'));
+    const auditFailed =
+      m375.overflowX ||
+      m390.overflowX ||
+      m375.okrOverlapsCam ||
+      m375.okrOverlapsTop ||
+      m375.camOverlapsTop ||
+      m375.freeCanvasPct <= 70 ||
+      m390.freeCanvasPct <= 70 ||
+      m375.minDockBtn < 44 ||
+      m375.minHudBtn < 44 ||
+      !m375.hasUpgradeCallout;
+
+    if (cdp.errors.length > 0 || auditFailed) {
+      if (cdp.errors.length > 0) {
+        console.error('[visual-qa] Browser errors detected:\n' + cdp.errors.join('\n'));
+      }
+      if (auditFailed) {
+        console.error('[visual-qa] Layout audit assertions failed!');
+      }
       process.exitCode = 1;
     } else {
-      console.log('[visual-qa] All 4 Phase 3 captures completed with 0 browser errors.');
+      console.log('[visual-qa] All 5 Phase 4 captures & 375/390 geometry audits PASSED with 0 browser errors.');
     }
   } finally {
     if (cdp) cdp.close();
@@ -264,8 +368,8 @@ async function main() {
     } catch {
       // Ignore cleanup errors
     }
-    process.exit(process.exitCode ?? 0);
   }
+  process.exit(process.exitCode ?? 0);
 }
 
 main().catch((err) => {

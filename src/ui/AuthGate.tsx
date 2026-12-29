@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { DevOpsPixelLogo } from './DevOpsPixelLogo.tsx';
 import type { AuthActionResult } from './ProfileSheet.tsx';
 
 export interface AuthGateProps {
@@ -55,7 +56,7 @@ export function AuthGate({
           aria-label="Verificando sesión"
         >
           <span className="auth-gate-spinner" aria-hidden="true" />
-          <h1 className="auth-gate-brand">DevOps Tycoon</h1>
+          <DevOpsPixelLogo size="compact" headingLevel="h1" />
           <p className="auth-gate-loading-text">Verificando sesión…</p>
         </section>
       </main>
@@ -294,8 +295,8 @@ export function AuthGate({
         aria-label="Acceso a DevOps Tycoon"
       >
         <header className="auth-gate-header">
+          <DevOpsPixelLogo size="hero" headingLevel="h1" />
           <span className="hud-badge hud-badge-u">ACCESO ALPHA</span>
-          <h1 className="auth-gate-brand">DevOps Tycoon</h1>
           <p className="auth-gate-subtitle">
             {activeView === 'forgot'
               ? 'Introduce tu correo electrónico y te enviaremos un enlace para restablecer tu contraseña.'

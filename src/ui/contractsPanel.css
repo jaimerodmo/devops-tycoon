@@ -11,9 +11,10 @@
 }
 
 .contracts-kpi-cell {
-  background: rgba(19, 24, 34, 0.92);
-  border: 2px solid #334155;
-  border-radius: 8px;
+  background: var(--dt-panel-inset, #19293a);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  border-radius: var(--dt-radius-sm, 4px);
+  box-shadow: var(--dt-pixel-bevel-inset);
   padding: 6px 8px;
   display: flex;
   flex-direction: column;
@@ -22,18 +23,18 @@
 }
 
 .contracts-kpi-label {
-  font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 800;
-  color: #94a3b8;
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--dt-ink-muted, #b8cadb);
   text-transform: uppercase;
 }
 
 .contracts-kpi-val {
-  font-family: var(--mono);
-  font-size: 12.5px;
-  font-weight: 900;
-  color: #f8fafc;
+  font-family: var(--font-pixel);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dt-ink, #f8fafc);
   font-variant-numeric: tabular-nums;
 }
 
@@ -64,18 +65,18 @@
 
 .contracts-section-title {
   margin: 0;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: #cbd5e1;
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--dt-cyan, #38bdf8);
 }
 
 .contracts-section-meta {
   font-family: var(--mono);
   font-size: 10px;
   font-weight: 700;
-  color: #94a3b8;
+  color: var(--dt-ink-muted, #b8cadb);
   font-variant-numeric: tabular-nums;
 }
 
@@ -86,14 +87,14 @@
 }
 
 .contract-card {
-  background: rgba(19, 24, 34, 0.94);
-  border: 2px solid #334155;
-  border-radius: 10px;
+  background: var(--dt-panel-inset, #19293a);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  border-radius: var(--dt-radius-md, 6px);
   padding: 9px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  box-shadow: 0 3px 0 #090e1a;
+  box-shadow: var(--dt-pixel-bevel-inset);
 }
 
 .contract-card-surge {

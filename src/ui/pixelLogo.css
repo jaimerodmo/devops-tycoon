@@ -1,0 +1,115 @@
+.dt-pixel-logo {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 2px solid var(--dt-ink-border, #121d29);
+  border-radius: var(--dt-radius-md, 6px);
+  background: linear-gradient(180deg, #274463 0%, #1a3047 100%);
+  box-shadow:
+    inset 2px 2px 0 var(--dt-bevel-light, #698eb2),
+    inset -2px -2px 0 var(--dt-ink-border, #121d29),
+    0 3px 0 var(--dt-ink-border, #121d29);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dt-pixel-logo-hero {
+  width: 100%;
+  max-width: 290px;
+  min-height: 92px;
+  padding: 12px 18px 14px;
+}
+
+.dt-pixel-logo-compact {
+  min-height: 48px;
+  padding: 6px 12px 8px;
+}
+
+.dt-pixel-logo-circuit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+  shape-rendering: crispEdges;
+}
+
+.dt-pixel-logo-wordmark {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 0.92;
+  font-family: var(--font-pixel);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.dt-pixel-logo-top {
+  color: #f8fafc;
+  text-shadow:
+    2px 0 0 #121d29,
+    -2px 0 0 #121d29,
+    0 2px 0 #121d29,
+    0 -2px 0 #121d29,
+    2px 2px 0 #121d29,
+    -2px 2px 0 #121d29,
+    2px -2px 0 #121d29,
+    -2px -2px 0 #121d29,
+    0 4px 0 #0c1520;
+}
+
+.dt-pixel-logo-bottom {
+  color: #ffd24d;
+  text-shadow:
+    2px 0 0 #121d29,
+    -2px 0 0 #121d29,
+    0 2px 0 #121d29,
+    0 -2px 0 #121d29,
+    2px 2px 0 #121d29,
+    -2px 2px 0 #121d29,
+    2px -2px 0 #121d29,
+    -2px -2px 0 #121d29,
+    0 4px 0 #0c1520;
+}
+
+.dt-pixel-logo-hero .dt-pixel-logo-top {
+  font-size: 32px;
+}
+
+.dt-pixel-logo-hero .dt-pixel-logo-bottom {
+  font-size: 28px;
+  margin-top: 2px;
+}
+
+.dt-pixel-logo-compact .dt-pixel-logo-top {
+  font-size: 16px;
+  text-shadow:
+    1.5px 0 0 #121d29,
+    -1.5px 0 0 #121d29,
+    0 1.5px 0 #121d29,
+    0 -1.5px 0 #121d29,
+    1.5px 1.5px 0 #121d29,
+    -1.5px 1.5px 0 #121d29,
+    0 3px 0 #0c1520;
+}
+
+.dt-pixel-logo-compact .dt-pixel-logo-bottom {
+  font-size: 14px;
+  margin-top: 1px;
+  text-shadow:
+    1.5px 0 0 #121d29,
+    -1.5px 0 0 #121d29,
+    0 1.5px 0 #121d29,
+    0 -1.5px 0 #121d29,
+    1.5px 1.5px 0 #121d29,
+    -1.5px 1.5px 0 #121d29,
+    0 3px 0 #0c1520;
+}
