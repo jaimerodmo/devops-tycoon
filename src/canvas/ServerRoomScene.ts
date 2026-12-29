@@ -176,28 +176,28 @@ const MAX_UPS_BLACKOUT_BEACONS = 4;
 // Pre-allocated distinct walkable aisle loops for the 4 specialized Crew roles
 const CREW_PATROL_LOOPS: readonly (readonly GridPoint[])[] = [
   [
-    { gx: 1, gy: 4 },
-    { gx: 2, gy: 4 },
     { gx: 2, gy: 2 },
-    { gx: 1, gy: 2 },
+    { gx: 2, gy: 4 },
+    { gx: 3, gy: 4 },
+    { gx: 3, gy: 2 },
   ],
   [
     { gx: 4, gy: 1 },
-    { gx: 5, gy: 1 },
-    { gx: 5, gy: 3 },
-    { gx: 3, gy: 3 },
+    { gx: 6, gy: 1 },
+    { gx: 8, gy: 1 },
+    { gx: 4, gy: 2 },
   ],
   [
+    { gx: 5, gy: 4 },
+    { gx: 8, gy: 4 },
+    { gx: 8, gy: 5 },
     { gx: 5, gy: 5 },
-    { gx: 6, gy: 5 },
-    { gx: 6, gy: 3 },
-    { gx: 4, gy: 5 },
   ],
   [
-    { gx: 2, gy: 6 },
-    { gx: 4, gy: 6 },
-    { gx: 2, gy: 5 },
-    { gx: 2, gy: 3 },
+    { gx: 4, gy: 7 },
+    { gx: 8, gy: 7 },
+    { gx: 8, gy: 8 },
+    { gx: 4, gy: 8 },
   ],
 ];
 
@@ -312,6 +312,7 @@ export class ServerRoomScene {
   private readonly overheadTrayLayer = new Container();
   private readonly overheadTrayMeshLayer = new Container();
   private readonly overheadPacketLayer = new Container();
+  private readonly machineBadgeLayer = new Container();
   private readonly tacticalTopLayer = new Container();
   private readonly tacticalDimOverlay = new Graphics();
   private readonly tacticalBusGraphics = new Graphics();
@@ -635,6 +636,8 @@ export class ServerRoomScene {
       this.overheadTrayMeshLayer,
       this.overheadPacketLayer,
     );
+    this.machineBadgeLayer.eventMode = 'none';
+    this.machineBadgeLayer.sortableChildren = true;
     this.tacticalFloorLayer.eventMode = 'none';
     this.tacticalTopLayer.eventMode = 'none';
     this.tacticalTopLayer.addChild(
@@ -657,6 +660,7 @@ export class ServerRoomScene {
       this.sortableLayer,
       this.containmentLayer,
       this.overheadTrayLayer,
+      this.machineBadgeLayer,
       this.tacticalTopLayer,
       this.particleLayer,
       this.heatWavesLayer,
@@ -2884,8 +2888,8 @@ export class ServerRoomScene {
       alpha: 0.92,
     });
 
-    // 3 discrete bay-aligned transverse roof steel mullions (between R1..R4 / R5..R8)
-    for (const bayGx of [5.0, 7.0, 9.0]) {
+    // 3 discrete bay-aligned transverse roof steel mullions (between contiguous R1|R2|R3|R4)
+    for (const bayGx of [5.5, 6.5, 7.5]) {
       const r0 = isoToScreen(bayGx, gyMin, roofElevation);
       const r1 = isoToScreen(bayGx, gyMax, roofElevation);
       topG
@@ -2899,7 +2903,7 @@ export class ServerRoomScene {
     }
 
     // Subtle 1px diagonal architectural glass glint lines
-    for (const glintGx of [4.3, 6.3, 8.3]) {
+    for (const glintGx of [4.85, 6.15, 7.45]) {
       const g0 = isoToScreen(glintGx, gyMin + 0.35, roofElevation);
       const g1 = isoToScreen(glintGx + 0.55, gyMin + 0.9, roofElevation);
       topG
@@ -3721,7 +3725,8 @@ export class ServerRoomScene {
         const checker = (gx + gy) % 2 === 0;
         const isOffice = isOfficeTile(gx, gy);
         const isGrate = theme.hasColdAisleGrates && isColdAisleGrateTile(gx, gy);
-        const isAisle = gy === 1 || gy === 3 || gy === 5 || gx === 2;
+        const isAisle =
+          gy === 1 || gy === 2 || gy === 7 || gy === 8 || gx === 2 || gx === 3 || gx === 4 || gx === 9;
 
         const spriteId = isOffice
           ? checker
@@ -3768,8 +3773,8 @@ export class ServerRoomScene {
     // 4b. Dedicated Floor Conduits Layer (Power Bay feeds & Era 3–4 LED aisle guides)
     const cg = this.floorConduitLayer;
     const pwrOrigin = isoToScreen(2.8, 10.5);
-    const pwrMid = isoToScreen(2.8, 7.2);
-    const pwrEnd = isoToScreen(10.2, 7.2);
+    const pwrMid = isoToScreen(2.8, 7.5);
+    const pwrEnd = isoToScreen(8.8, 7.5);
     cg.moveTo(pwrOrigin.x, pwrOrigin.y)
       .lineTo(pwrMid.x, pwrMid.y)
       .lineTo(pwrEnd.x, pwrEnd.y)
@@ -3784,8 +3789,8 @@ export class ServerRoomScene {
       const chColor = theme.accentColor;
       const aislePaths: readonly [Point2D, Point2D][] = [
         [isoToScreen(2.5, 1.5), isoToScreen(2.5, 9.0)],
-        [isoToScreen(3.5, 4.5), isoToScreen(10.5, 4.5)],
-        [isoToScreen(3.5, 7.2), isoToScreen(10.5, 7.2)],
+        [isoToScreen(4.5, 4.5), isoToScreen(8.5, 4.5)],
+        [isoToScreen(4.5, 7.5), isoToScreen(8.5, 7.5)],
       ];
       for (const [a, b] of aislePaths) {
         cg.moveTo(a.x, a.y)
@@ -4133,7 +4138,7 @@ export class ServerRoomScene {
         stampJunction(this.overheadTrayMeshLayer, endcapGxTex, row1EndGx, row1Gy, rackTrayElev);
       }
 
-      // Vertical pixel-art steel drop-chutes landing strictly on each rack's rear-center roofY (elev = 104)
+      // Organic pixel-art cable waterfalls peeling from tray underside into dark roof grommet (roofY = 104)
       for (let i = 0; i < activeRackSlots.length; i++) {
         const slot = activeRackSlots[i];
         const drop = computeRackRoofDropPoint(slot.gx, slot.gy);
@@ -4146,16 +4151,26 @@ export class ServerRoomScene {
           sp.anchor.set(0.5, 1);
           sp.position.set(
             Math.round(drop.roofLanding.x),
-            Math.round(drop.roofLanding.y + 1),
+            Math.round(drop.roofLanding.y + 2),
           );
           this.overheadTrayMeshLayer.addChild(sp);
         } else {
           const fg = new Graphics();
           fg.moveTo(drop.trayTop.x, drop.trayTop.y)
-            .lineTo(drop.roofLanding.x, drop.roofLanding.y)
+            .quadraticCurveTo(
+              drop.trayTop.x - 2,
+              (drop.trayTop.y + drop.roofLanding.y) * 0.5,
+              drop.roofLanding.x,
+              drop.roofLanding.y,
+            )
             .stroke({ color: PALETTE.pixelInk, width: 4 });
           fg.moveTo(drop.trayTop.x, drop.trayTop.y)
-            .lineTo(drop.roofLanding.x, drop.roofLanding.y)
+            .quadraticCurveTo(
+              drop.trayTop.x - 2,
+              (drop.trayTop.y + drop.roofLanding.y) * 0.5,
+              drop.roofLanding.x,
+              drop.roofLanding.y,
+            )
             .stroke({ color: TRAY_WIRE_COLORS[wireIdx], width: 1.5 });
           this.overheadTrayMeshLayer.addChild(fg);
         }
@@ -4217,10 +4232,10 @@ export class ServerRoomScene {
           .stroke({ color: PALETTE.power, width: 2.0, alpha: 0.55 });
       }
     } else if (!isBreakerTripped && era === 4) {
-      const sky0 = isoToScreen(3.5, 2.5);
-      const sky1 = isoToScreen(10.5, 2.5);
-      const sky2 = isoToScreen(10.5, 6.8);
-      const sky3 = isoToScreen(3.5, 6.8);
+      const sky0 = isoToScreen(4.5, 2.5);
+      const sky1 = isoToScreen(8.5, 2.5);
+      const sky2 = isoToScreen(8.5, 6.8);
+      const sky3 = isoToScreen(4.5, 6.8);
       g.poly([sky0.x, sky0.y, sky1.x, sky1.y, sky2.x, sky2.y, sky3.x, sky3.y])
         .fill({ color: theme.windowLightColor, alpha: 0.07 });
     }
@@ -4277,6 +4292,26 @@ export class ServerRoomScene {
     for (const child of this.slotHintLayer.removeChildren()) {
       child.destroy({ children: true });
     }
+    for (const child of this.machineBadgeLayer.removeChildren()) {
+      child.destroy({ children: true });
+    }
+
+    const elevateMachineBadges = (handle: IsoMachineHandle): void => {
+      const moveBadge = (badge: Container | undefined, zOffset: number): void => {
+        if (!badge) return;
+        const worldX = handle.container.x + badge.x;
+        const worldY = handle.container.y + badge.y;
+        badge.parent?.removeChild(badge);
+        badge.position.set(Math.round(worldX), Math.round(worldY));
+        badge.zIndex = handle.zIndex + zOffset;
+        this.machineBadgeLayer.addChild(badge);
+      };
+      moveBadge(handle.labelBadge, 0.2);
+      moveBadge(handle.secondaryBadge, 0.1);
+      if (handle.kind !== 'doorCrate') {
+        moveBadge(handle.alertBadge, 0.3);
+      }
+    };
 
     this.cableLayer.clear();
     this.machineHandles = [];
@@ -4304,6 +4339,7 @@ export class ServerRoomScene {
       this.deskHandle.monitorGlow.visible = this.debugMode;
     }
     this.sortableLayer.addChild(this.deskHandle.container);
+    elevateMachineBadges(this.deskHandle);
     if (this.deskHandle.extraContainers) {
       for (const extra of this.deskHandle.extraContainers) {
         this.sortableLayer.addChild(extra);
@@ -4359,6 +4395,7 @@ export class ServerRoomScene {
 
     const registerMachine = (handle: IsoMachineHandle): void => {
       this.sortableLayer.addChild(handle.container);
+      elevateMachineBadges(handle);
       this.machineHandles.push(handle);
       if (handle.hardwareInstanceId !== null) {
         this.machineById.set(handle.hardwareInstanceId, handle);
