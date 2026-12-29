@@ -6,6 +6,7 @@ import {
 import { DIFFICULTY_PROFILES } from '../data/index.ts';
 import type { DifficultyId } from '../data/index.ts';
 import { IconSoundOff, IconSoundOn } from './DevOpsIcons.tsx';
+import { DevOpsPixelLogo } from './DevOpsPixelLogo.tsx';
 import type { UxPreferences } from './uxPreferences.ts';
 
 export interface AuthUserSummary {
@@ -129,7 +130,10 @@ export function ProfileSheet({
         <div className="hud-sheet-handle" aria-hidden="true" />
 
         <div className="hud-drawer-header">
-          <h2 className="hud-drawer-title">Perfil y Ajustes</h2>
+          <div className="hud-profile-title-wrap">
+            <DevOpsPixelLogo size="compact" />
+            <h2 className="hud-drawer-title">Perfil y Ajustes</h2>
+          </div>
           <button
             type="button"
             className="hud-btn"

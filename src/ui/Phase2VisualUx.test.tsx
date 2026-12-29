@@ -210,14 +210,16 @@ describe('Phase 2 Visual & UX — Mobile-First Design System 2.0 (Gate 2)', () =
     }
   });
 
-  it('verifies Option A design tokens, reduced-motion CSS, top-right camera dock safe zone, and lens legend', async () => {
+  it('verifies Slate-Steel Pixel Bevel v3.0 design tokens, reduced-motion CSS, top-right camera dock safe zone, and lens legend', async () => {
     const indexCss = await readTextRelative('../index.css');
-    expect(indexCss).toContain('#131822');
+    expect(indexCss).toContain('#1e3145');
+    expect(indexCss).toContain('#263b52');
+    expect(indexCss).toContain('--font-pixel');
     expect(indexCss).toContain('prefers-reduced-motion: reduce');
 
     const pixiCss = await readTextRelative('../canvas/pixiCanvas.css');
     expect(pixiCss).toContain('.pixi-camera-dock');
-    expect(pixiCss).toContain('top: calc(116px + env(safe-area-inset-top))');
+    expect(pixiCss).toContain('top: calc(104px + env(safe-area-inset-top))');
     expect(pixiCss.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/:hover\b/);
 
     const pixiTsx = await readTextRelative('../canvas/PixiCanvas.tsx');

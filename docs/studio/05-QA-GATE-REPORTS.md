@@ -438,4 +438,40 @@
 - **Invariante core:** **`0` archivos modificados** en `src/engine/`, `src/data/`, `src/services/` y `api/`.
 - **Validación pre-PR:** `npm run typecheck` **PASS** · `npm run lint` (`oxlint --deny-warnings`, 133 files) **PASS** · `npm test` (**39/39 suites, 266/266 tests PASS**) · `npm run build` (**1.07s PASS**).
 
+---
 
+## Art & Quality Gate 4 — Refactor Visual v3.0 Fase 4 (UI/UX *Slate-Steel Pixel Bevel* & Certificación Gold Master)
+
+- **Rama:** `feat/visual-v3-phase4-ui-gold-master` (desde `main`)
+- **Fecha:** 2026-12-29
+- **Estado:** **`APPROVED — GOLD MASTER v3.0 CERTIFICADO`**
+- **Firmas:** `07-art-director-pixi` · `05-ux-ui-designer` · `08-audio-juice` · `09-qa-playtest-lead` · `01-game-director`
+
+### Entregables Certificados (Resoluciones D1–D5)
+- **Design System v3.0 (*Slate-Steel Pixel Bevel*):** tokens unificados en `src/index.css` (`#1e3145`, `#263b52`, `#2c435c`, `#365270`, `#426487`, `#19293a`, `#698eb2`, `#1c2e41`, `#121d29`, dorado `#ffd24d`/`#f2aa24`/`#b97510`), `theme-color` y `manifest.webmanifest` actualizados a `#1e3145`.
+- **Tipografía Híbrida (D1):** fuente pixel `Silkscreen` (`400` y `700`, `latin` y `latin-ext`, ~21 KB, licencia SIL OFL 1.1) auto-alojada en `public/fonts/` para PWA offline sin CDN externo; `sans` en descripciones/contratos; `mono` de alto contraste en `DebugTerminalModal`; `serif` editorial B&N en `WorldNewsModal`.
+- **Iconos Pixel Art `16×16` (`DevOpsIcons.tsx`):** iconos multicolor nítidos con `viewBox="0 0 16 16"` y `shapeRendering="crispEdges"` (+ `IconGear`, `IconSpeed`, `IconPause`, `IconPlay`, `IconClipboard`).
+- **Logo Pixel-Art `devops Tycoon` (D3):** `DevOpsPixelLogo.tsx` + `pixelLogo.css` con placa de circuito y tipografía blanco/ámbar, presente exclusivamente en `AuthGate`, `ProfileSheet` (menú de Pausa/Ajustes), `EraProgressSheet` y el banner de transición de Era (ausente del HUD de partida).
+- **Top HUD, OKR y Dock Chunky de 5 Botones (D2):** 2 filas compactas *Slate-Steel* (`103px` alto total), insignia hexagonal de Era, `$ + /t`, controles agrupados (`>= 44px`), potencia/SLA/temperatura/prensa, tarjeta flotante compacta `SprintOkrCard` (`variant="hud"`) sin solapes con el dock de cámara, barra inferior chunky (`TIENDA`, `I+D`, `OPS`, `LOGS`, `CAFÉ`, `minDockBtn = 56px`) y callout dorado flotante **`¡MEJORA!`**.
+- **Superficies Migradas:** `RackFrontView`, `EquipmentFrontView`, `DebugTerminalModal` (carcasa industrial + pantalla monospace limpia), `WorldNewsModal` (marco *Slate-Steel* + periódico clásico B&N `#f4f1ea`/`#111827`), `PowerPanelSheet`, `TechTreePanel`, `ContractsPanel`, `CrewPanel`, `RunbooksPanel`, `TelemetryCharts`, `EraProgressSheet`, `ProfileSheet`, `OnboardingOverlay`, `PostmortemModal`, `ShiftHandoverModal`, `FinancialCrisisModal` y `ErrorBoundary`.
+
+### Registro del Bucle Autónomo de Auto-Inspección Visual (`375×812` & `390×844`, `DPR 2`)
+
+| Ronda | Hallazgos de `07-art-director-pixi` y `05-ux-ui-designer` | Correcciones Aplicadas | Resultado |
+| :-: | :--- | :--- | :-: |
+| **Ronda 1** | `phase4-gameplay-375.png` y `phase4-authgate-logo.png` sobresalientes (estética fiel a referencia, `¡MEJORA!` dorado nítido, logo PCB limpio). Detectado defecto de `z-index`: `.pixi-camera-dock` se dibujaba encima del botón `×` de `RackFrontView`, `DebugTerminalModal` y `WorldNewsModal`. Además, titular de *El Diario del Silicio* justo en `375px` y `visual-qa.mjs` medía botones `display: none`. | Aislado stacking context en `.hud-root`/`.pixi-shell`, refinada insignia hexagonal `[2]` en `<560px`, ajustado titular de prensa a `20px` y filtrado `r.width > 0 && r.height > 0` en `scripts/visual-qa.mjs`. | **3/5 PASS** |
+| **Ronda 2** | Las 5 capturas limpias y sin solapes (`78.7%` canvas libre en `375×812`, `79.5%` en `390×844`, `0` errores). Al retirar `z-index: 20` de `.hud-root` para respetar el invariante de `Phase2Ui.test.tsx`, `.pixi-shell` (`z-index: 1`) pasó a cubrir el HUD. | Eliminado `z-index: 1` de `.pixi-shell` y `z-index: 15` de `.pixi-camera-dock`/`.pixi-lens-legend` para que ningún contenedor atrape el orden de pintado y los modales del HUD queden siempre por encima. | **4/5 PASS** *(ajuste invariante)* |
+| **Ronda 3** | Las 5 capturas confirmadas visualmente: Rack 5U, Terminal SSH (`ipmitool sel`) y *El Diario del Silicio* 100% despejados, botones `×` totalmente accesibles, **78.7%** de canvas libre en `375×812` (**79.5%** en `390×844`), `0` errores de consola/runtime. | Sin cambios pendientes. | **5/5 PASS** |
+
+### Rúbrica Binaria Final (`375×812` & `390×844`)
+- [x] **PASS** — HUD, dock de 5 botones chunky y paneles comparten el estilo *Slate-Steel Pixel Bevel* coherente con referencia y canvas.
+- [x] **PASS** — En `375×812`: `0` desbordes horizontales, `0` textos cortados, `0` solapes entre HUD/OKR/zoom/modales y **78.7%** de canvas visible (`>70%`).
+- [x] **PASS** — Callout dorado `¡MEJORA!` e iconos pixel `16×16` nítidos (`nearest`/`pixelated`) y con alto contraste.
+- [x] **PASS** — Logo pixel-art `devops Tycoon` luce en `AuthGate` sin invadir el HUD de partida.
+- [x] **PASS** — Terminal SSH (mono) y *El Diario del Silicio* (serif B&N) cómodos y legibles en móvil.
+
+### Métricas Técnicas Verificadas (Gold Master v3.0)
+- **PixelAtlas VRAM:** `1` página `1024×1024` = **`4,194,304 bytes` (`4.00 MB <= 4 MB`)**, `431` sprites empaquetados, `0` solapes.
+- **Invariante core:** **`0` archivos modificados** en `src/engine/`, `src/data/`, `src/services/` y `api/` (100% compatibilidad Supabase y Relevo de Turno).
+- **Auditoría CSS:** **`0` selectores `:hover`** en los **20 archivos CSS** de `src/` (incl. `pixelLogo.css`).
+- **Validación pre-PR:** `npm run typecheck` **PASS** (`0` errores) · `npm run lint` (`oxlint --deny-warnings`) **PASS** (`0` warnings / `0` errores) · `npm test` (**39/39 suites, 267/267 tests PASS**) · `npm run build` (**912 módulos, 1.44s PASS**).

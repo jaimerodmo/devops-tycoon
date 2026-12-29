@@ -205,7 +205,7 @@ export function App({
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(() =>
     initialAuthUser !== undefined
       ? initialAuthUser
-      : showcaseMode !== null
+      : showcaseMode !== null && showcaseMode !== 'phase4_auth'
         ? {
             id: 'visual-qa-dev',
             email: 'qa@local.dev',
@@ -245,10 +245,19 @@ export function App({
   }, [authUser]);
 
   const [selectedHardwareId, setSelectedHardwareId] = useState<string | null>(
-    () => (showcaseMode !== null ? null : (gameState.hardware[0]?.id ?? null)),
+    () =>
+      showcaseMode === 'phase4_rack'
+        ? 'qa_r2_u1'
+        : showcaseMode !== null
+          ? null
+          : (gameState.hardware[0]?.id ?? null),
   );
   const [selectedRackId, setSelectedRackId] = useState<string | null>(() =>
-    showcaseMode !== null ? null : (gameState.racks[0]?.id ?? null),
+    showcaseMode === 'phase4_rack'
+      ? 'qa_r2'
+      : showcaseMode !== null
+        ? null
+        : (gameState.racks[0]?.id ?? null),
   );
   const [nodeInspectNonce, setNodeInspectNonce] = useState(0);
   const [powerPanelNonce, setPowerPanelNonce] = useState(0);
@@ -1066,6 +1075,21 @@ export function App({
         onReset={handleReset}
         onSignOut={handleSignOut}
         onManualSave={handleManualSave}
+        initialOpenTab={
+          import.meta.env.DEV && showcaseMode === 'phase4_rack' ? 'node' : null
+        }
+        initialOpenNews={
+          import.meta.env.DEV && showcaseMode === 'phase4_news'
+        }
+        initialDebugSession={
+          import.meta.env.DEV && showcaseMode === 'phase4_ssh'
+            ? {
+                incidentId: 'qa_inc_psu',
+                hardwareId: 'qa_r5_u1',
+                hostname: 'qa_r5-n1',
+              }
+            : null
+        }
       />
     </main>
   );

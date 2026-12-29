@@ -14,7 +14,12 @@ export type VisualShowcaseMode =
   | 'phase3_crew'
   | 'phase3_debug'
   | 'phase3_blackout'
-  | 'phase3_thermal';
+  | 'phase3_thermal'
+  | 'phase4_gameplay'
+  | 'phase4_auth'
+  | 'phase4_rack'
+  | 'phase4_ssh'
+  | 'phase4_news';
 
 /**
  * Resolves the dev-only visual showcase mode from `?visualShowcase=...`.
@@ -32,7 +37,12 @@ export function resolveVisualShowcaseMode(): VisualShowcaseMode | null {
       raw === 'phase3_crew' ||
       raw === 'phase3_debug' ||
       raw === 'phase3_blackout' ||
-      raw === 'phase3_thermal'
+      raw === 'phase3_thermal' ||
+      raw === 'phase4_gameplay' ||
+      raw === 'phase4_auth' ||
+      raw === 'phase4_rack' ||
+      raw === 'phase4_ssh' ||
+      raw === 'phase4_news'
     ) {
       return raw;
     }
@@ -431,12 +441,17 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
     );
   }
 
-  const isPhase3Crew = mode === 'phase3_crew';
+  const isPhase3Crew =
+    mode === 'phase3_crew' ||
+    mode === 'phase4_gameplay' ||
+    mode === 'phase4_rack' ||
+    mode === 'phase4_news';
   const isPhase3Blackout = mode === 'phase3_blackout';
   const isPhase3Thermal = mode === 'phase3_thermal';
+  const isPhase4Ssh = mode === 'phase4_ssh';
 
   const hiredCrewMembers =
-    isPhase3Crew || isPhase3Blackout || isPhase3Thermal
+    isPhase3Crew || isPhase3Blackout || isPhase3Thermal || isPhase4Ssh
       ? [
           {
             id: 'qa_crew_1',
@@ -498,7 +513,7 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
       : base.crew.members;
 
   const showcaseIncidents =
-    isPhase3Crew || isPhase3Blackout
+    mode === 'phase3_crew' || isPhase3Blackout || isPhase4Ssh
       ? [
           {
             id: 'qa_inc_psu',
@@ -518,7 +533,7 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
         ]
       : [];
 
-  const showcaseDeliveries = isPhase3Crew
+  const showcaseDeliveries = mode === 'phase3_crew'
     ? [
         {
           id: 'qa_del_1',
@@ -587,6 +602,49 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
       ...base.offlineHandover,
       pendingReport: null,
     },
+    okrs:
+      base.okrs.activeOkr !== null && mode.startsWith('phase4_')
+        ? {
+            ...base.okrs,
+            activeOkr: {
+              ...base.okrs.activeOkr,
+              progress: Math.max(
+                1,
+                Math.round(base.okrs.activeOkr.target * 0.65),
+              ),
+              completed: false,
+            },
+          }
+        : base.okrs,
+    worldEventHistory:
+      mode === 'phase4_news'
+        ? [
+            {
+              id: 'evt_oil_roundabout',
+              headline: 'Subasta eléctrica récord en horario valle',
+              subheadline: 'Excedente solar reduce tarifas industriales.',
+              illustrationKey: 'oil_roundabout',
+              startedAtTick: 320,
+              endedAtTick: 380,
+              totalTicks: 60,
+              electricityMultiplier: 0.75,
+              hardwarePriceMultiplier: 1.0,
+              trafficMultiplier: 1.0,
+            },
+            {
+              id: 'evt_ai_bubble_pop',
+              headline: 'Estalla la burbuja de startups IA',
+              subheadline: 'Liquidación masiva de chasis y racks.',
+              illustrationKey: 'ai_bubble_sale',
+              startedAtTick: 260,
+              endedAtTick: 320,
+              totalTicks: 60,
+              electricityMultiplier: 1.0,
+              hardwarePriceMultiplier: 0.85,
+              trafficMultiplier: 1.0,
+            },
+          ]
+        : base.worldEventHistory,
     postmortems: {
       ...base.postmortems,
       pending: null,

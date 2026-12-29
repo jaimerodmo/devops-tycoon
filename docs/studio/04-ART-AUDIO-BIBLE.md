@@ -1,32 +1,31 @@
 # 04 — Biblia de Arte 2.5D, Grabados de Prensa y Audio Procedural (`07`, `08`)
 
-> **Propietarios:** `07-art-director-pixi` (Dirección de Arte Isométrica, Iluminación, Mapas Tácticos y Grabados SVG) · `08-audio-juice` (Motor Web Audio Procedural y Game Juice) · `05-ux-ui-designer` (Design System Mobile-First v2.0)  
-> **Estado:** **Ciclo 2 / Fase 2 ACTIVO — Opción A ("Tactile Neo-Industrial Diorama") aprobada por el CEO**  
-> **Objetivo:** Acabado visual y sonoro AA/AAA a 60 FPS estables en GPU móvil (`resolution <= 2`, `0 KB` de assets de audio externos, `0` colisiones en `375x812`/`390x844`).
+> **Propietarios:** `07-art-director-pixi` (Dirección de Arte Pixel-Art HD PixiJS 8, Paleta, Atlas y Grabados SVG) · `08-audio-juice` (Motor Web Audio Procedural y Game Juice) · `05-ux-ui-designer` (Design System Mobile-First v3.0 *Slate-Steel Pixel Bevel*)  
+> **Estado:** **GOLD MASTER v3.0 CERTIFICADO — Refactor Visual v3.0 (*Slate-Steel Pixel Bevel* + Pixel Art HD) completado**  
+> **Objetivo:** Acabado visual y sonoro AA/AAA a 60 FPS estables en GPU móvil (`resolution <= 2`, `VRAM <= 4 MB`, `0 KB` de assets de audio externos, `0` colisiones en `375x812`/`390x844`).
 
 ---
 
-## 0. Dirección Artística Oficial v2.0 — Opción A: "Tactile Neo-Industrial Diorama"
+## 0. Dirección Artística Oficial v3.0 — *Slate-Steel Pixel Bevel* + Pixel Art HD
 
-> *Referentes:* *Two Point Campus*, *Mini Motorways*, *Teenage Engineering* (Field System).
+> *Referencia oficial aprobada por el CEO:* `1798459764141.jpg` (Resoluciones D1–D5).
 
 ### 0.1 Tabla Maestra de Design Tokens Compartidos (Canvas PixiJS 8 ↔ UI React 19)
 
 | Token CSS | Valor Hex | Uso en UI / Canvas |
 | :--- | :---: | :--- |
-| `--dt-bg` / `PALETTE.bgDeep` | `#131822` | Pizarra cálida exterior y fondo WebGL |
-| `--dt-bg-mid` / `PALETTE.bgMid` | `#1b2538` | Halo de estudio detrás del diorama |
-| `--dt-surface` | `#1a2230` | Superficie de paneles, drawers y barra HUD |
-| `--dt-surface-elevated` | `#222c3d` | Tarjetas táctiles elevadas y botones |
-| `--dt-surface-inset` | `#0e131c` | Pozos de barras, inputs, visor syslog |
-| `--dt-border` | `#2e3b4e` | Borde industrial sutil |
-| `--dt-border-strong` | `#475569` | Borde activo y controles primarios |
-| `--dt-cyan` | `#22d3ee` | Cian operativo, selección, info |
-| `--dt-emerald` | `#10b981` | Esmeralda saludable, SLA OK, ahorro |
-| `--dt-amber` | `#f59e0b` | Ámbar preventivo, energía, OC1 |
-| `--dt-coral` | `#f43f5e` | Coral crítico, error, OC2 |
-| `--dt-ink` | `#f1f5f9` | Texto primario de alto contraste |
-| `--dt-ink-muted` | `#94a3b8` | Texto secundario y etiquetas técnicas |
+| `--dt-bg` / `--bg` | `#1e3145` | Fondo exterior viewport, `theme-color` PWA y manifest |
+| `--dt-bg-canvas` / `bgSlateMid` | `#263b52` | Fondo principal del canvas detrás del diorama isométrico |
+| `--dt-panel-bg` | `#2c435c` | Paneles, cabecera HUD, drawers, carcasas y marcos modales |
+| `--dt-panel-surface` | `#365270` | Superficie de tarjetas y botones biselados |
+| `--dt-panel-elevated` | `#426487` | Botones chunky del dock y estados elevados |
+| `--dt-panel-inset` | `#19293a` | Pozos de barras, inputs, contadores y tarjetas interiores |
+| `--dt-bevel-light` / `--dt-bevel-dark` | `#698eb2` / `#1c2e41` | Luz superior y sombra inferior del bisel pixel |
+| `--dt-ink-border` / `pixelInk` | `#121d29` / `#18222D` | Contorno canónico pixel de 2px en UI / 1px en canvas |
+| `--dt-gold-top` / `mid` / `dark` | `#ffd24d` / `#f2aa24` / `#b97510` | CTA dorado **`¡MEJORA!`** y transición de Era |
+| `--dt-ok` / `--dt-cyan` / `--dt-amber` / `--dt-danger` | `#4ade80` / `#38bdf8` / `#fbbf24` / `#f87171` | Semántica operativa de alto contraste (WCAG AA >= 4.5:1) |
+| `--font-pixel` | `'Silkscreen'` *(auto-alojada)* | Logo, Era, valores clave HUD, badges y etiquetas del dock (~21 KB offline PWA) |
+| `--font-sans` / `--font-mono` / `--font-serif` | Sistema / Mono / Georgia | Descripciones (sans), Terminal SSH (mono), *El Diario del Silicio* (serif B&N) |
 
 ### 0.2 Evolución Arquitectónica Física (4 Dioramas por Era)
 

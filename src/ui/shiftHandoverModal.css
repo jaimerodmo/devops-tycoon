@@ -18,12 +18,12 @@
   max-width: 440px;
   max-height: calc(100dvh - 36px);
   overflow-y: auto;
-  background: var(--dt-bg-surface, #1a2230);
-  color: var(--dt-text-primary, #f1f5f9);
-  border: 1px solid rgba(16, 185, 129, 0.45);
-  border-radius: 16px;
+  background: var(--dt-panel-bg, #2c435c);
+  color: var(--dt-ink, #f8fafc);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  border-radius: var(--dt-radius-lg, 8px);
   padding: 18px;
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--dt-pixel-bevel);
   display: flex;
   flex-direction: column;
   gap: 14px;

@@ -2,7 +2,7 @@
 
 > **Orquestación:** `01-game-director` · `07-art-director-pixi` (Gatekeeper Visual) · `09-qa-playtest-lead` (Gatekeeper Técnico y QA)  
 > **Ejecución por Disciplina:** `03-gameplay-level` · `05-ux-ui-designer` · `06-engine-architect` · `07-art-director-pixi` · `08-audio-juice` · `09-qa-playtest-lead`  
-> **Estado:** **FASES 0–2 MERGED EN `main` · FASE 3 IMPLEMENTADA (`feat/visual-v3-phase3-characters-vfx`) — GATE 3 APROBADO, PENDIENTE DE REVISIÓN CEO**
+> **Estado:** **COMPLETADO — GOLD MASTER v3.0 CERTIFICADO (Fases 0–4 aprobadas y certificadas)**
 
 ---
 
@@ -106,7 +106,7 @@
      - `PowerPanelSheet`, `TechTreePanel`, `ContractsPanel`, `CrewPanel`, `RunbooksPanel`, `TelemetryCharts`, `EraProgressSheet`, `ProfileSheet`, `OnboardingOverlay`, `PostmortemModal`, `ShiftHandoverModal`, `FinancialCrisisModal`.
   5. **Cierre Documental:** Actualización de `docs/studio/04-ART-AUDIO-BIBLE.md` a v3.0 y registro oficial de los 4 Gates en `docs/studio/05-QA-GATE-REPORTS.md`.
 - **Art & Quality Gate 4 — Certificación Final Visual v3.0:**
-  - [ ] **`07-art-director-pixi`:** Aprobación global de cohesión estética Canvas ↔ UI, fidelidad superior a la referencia y nitidez Retina.
-  - [ ] **`05-ux-ui-designer`:** 0 colisiones en `375×812` y `390×844`, todos los controles `>= 44×44px`, `100dvh`, `safe-area-inset-*`, `0` dependencias de `:hover`, legibilidad validada en SSH y *El Diario del Silicio*.
-  - [ ] **`09-qa-playtest-lead`:** Suite completa Vitest (incluyendo soak tests 3.000+ ticks, serialización `v0..v12`, DOM interactivo y ciclo de vida PixiJS/Audio), `oxlint --deny-warnings`, `typecheck` y `vite build` en verde; firma **`APPROVED`** en `docs/studio/05-QA-GATE-REPORTS.md`.
-  - [ ] **`01-game-director`:** Ratificación ejecutiva de cierre del Gran Refactor Visual v3.0.
+  - [x] **`07-art-director-pixi`:** Aprobación global de cohesión estética Canvas ↔ UI, fidelidad superior a la referencia y nitidez Retina.
+  - [x] **`05-ux-ui-designer`:** 0 colisiones en `375×812` y `390×844`, todos los controles `>= 44×44px`, `100dvh`, `safe-area-inset-*`, `0` dependencias de `:hover`, legibilidad validada en SSH y *El Diario del Silicio*.
+  - [x] **`09-qa-playtest-lead`:** Suite completa Vitest (incluyendo soak tests 3.000+ ticks, serialización `v0..v12`, DOM interactivo y ciclo de vida PixiJS/Audio), `oxlint --deny-warnings`, `typecheck` y `vite build` en verde; firma **`APPROVED`** en `docs/studio/05-QA-GATE-REPORTS.md`.
+  - [x] **`01-game-director`:** Ratificación ejecutiva de cierre del Gran Refactor Visual v3.0.

@@ -1,7 +1,131 @@
+/* Floating compact HUD OKR Card (top-left sub-header, reference Task card) */
+.okr-hud-card {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 220px;
+  min-width: 150px;
+  min-height: 46px;
+  padding: 5px 8px;
+  border-radius: var(--dt-radius-md, 6px);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  background: linear-gradient(180deg, var(--dt-panel-surface, #365270) 0%, var(--dt-panel-bg, #2c435c) 100%);
+  box-shadow: var(--dt-pixel-bevel-sm);
+  color: var(--dt-ink, #f8fafc);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.okr-hud-card:active {
+  transform: translateY(2px);
+  box-shadow: var(--dt-pixel-bevel-pressed);
+}
+
+.okr-hud-card-done {
+  background: linear-gradient(180deg, var(--dt-gold-top, #ffd24d) 0%, var(--dt-gold-mid, #f2aa24) 100%);
+  box-shadow: var(--dt-pixel-bevel-gold);
+  color: var(--dt-gold-ink, #362006);
+}
+
+.okr-hud-card-done:active {
+  transform: translateY(2px);
+  box-shadow: var(--dt-pixel-bevel-gold-pressed);
+}
+
+.okr-hud-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 3px;
+  background: var(--dt-panel-inset, #19293a);
+  border: 1.5px solid var(--dt-ink-border, #121d29);
+}
+
+.okr-hud-card-done .okr-hud-icon {
+  background: rgba(54, 32, 6, 0.16);
+  border-color: var(--dt-gold-dark, #b97510);
+}
+
+.okr-hud-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.okr-hud-kicker {
+  font-family: var(--font-pixel);
+  font-size: 8.5px;
+  line-height: 1.1;
+  color: var(--dt-amber, #fbbf24);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.okr-hud-card-done .okr-hud-kicker {
+  color: var(--dt-gold-ink, #362006);
+}
+
+.okr-hud-title {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--dt-ink, #f8fafc);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.okr-hud-card-done .okr-hud-title {
+  color: var(--dt-gold-ink, #362006);
+}
+
+.okr-hud-pct {
+  font-family: var(--font-pixel);
+  font-size: 8.5px;
+  color: var(--dt-ok, #4ade80);
+  font-variant-numeric: tabular-nums;
+}
+
+.okr-hud-card-done .okr-hud-pct {
+  color: var(--dt-gold-ink, #362006);
+}
+
+.okr-hud-track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--dt-panel-inset, #19293a);
+  border: 1px solid var(--dt-ink-border, #121d29);
+  overflow: hidden;
+}
+
+.okr-hud-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--dt-ok, #4ade80) 0%, #22c55e 100%);
+}
+
+.okr-hud-card-done .okr-hud-fill {
+  background: var(--dt-gold-ink, #362006);
+}
+
+/* Full OKR Card inside Ops -> Tráfico drawer */
 .okr-card {
-  background: rgba(19, 24, 34, 0.9);
-  border: 1px solid rgba(34, 211, 238, 0.28);
-  border-radius: 12px;
+  background: var(--dt-panel-inset, #19293a);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  border-radius: var(--dt-radius-md, 6px);
+  box-shadow: var(--dt-pixel-bevel-inset);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -9,8 +133,8 @@
 }
 
 .okr-card-done {
-  border-color: rgba(16, 185, 129, 0.65);
-  background: rgba(16, 185, 129, 0.08);
+  border-color: var(--dt-ok, #4ade80);
+  background: rgba(20, 83, 45, 0.45);
 }
 
 .okr-head {
@@ -21,48 +145,52 @@
 }
 
 .okr-kicker {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  color: #22d3ee;
+  color: var(--dt-cyan, #38bdf8);
 }
 
 .okr-title {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
+  font-family: var(--font-sans);
   font-size: 0.92rem;
-  color: #f1f5f9;
+  font-weight: 700;
+  color: var(--dt-ink, #f8fafc);
 }
 
 .okr-reward-pill {
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(16, 185, 129, 0.16);
-  color: #6ee7b7;
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  padding: 4px 7px;
+  border-radius: var(--dt-radius-sm, 4px);
+  border: 1.5px solid var(--dt-ink-border, #121d29);
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
   white-space: nowrap;
 }
 
 .okr-desc {
   margin: 0;
+  font-family: var(--font-sans);
   font-size: 0.8rem;
-  color: #cbd5e1;
-  line-height: 1.35;
+  color: var(--dt-ink-muted, #b8cadb);
+  line-height: 1.4;
 }
 
 .okr-progress-track {
   width: 100%;
-  height: 7px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.18);
+  height: 9px;
+  border-radius: 3px;
+  background: #0d1620;
+  border: 2px solid var(--dt-ink-border, #121d29);
   overflow: hidden;
 }
 
 .okr-progress-fill {
   height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #22d3ee, #10b981);
+  background: linear-gradient(90deg, var(--dt-cyan, #38bdf8), var(--dt-ok, #4ade80));
 }
 
 .okr-footer {
@@ -74,9 +202,10 @@
 }
 
 .okr-count {
+  font-family: var(--font-mono);
   font-size: 0.75rem;
-  color: #94a3b8;
-  font-weight: 600;
+  color: var(--dt-ink-muted, #b8cadb);
+  font-weight: 700;
 }
 
 .okr-btn-row {
@@ -86,23 +215,25 @@
 
 .okr-btn {
   min-height: 44px;
-  padding: 0 14px;
-  border-radius: 10px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  background: rgba(30, 41, 59, 0.85);
-  color: #e2e8f0;
+  padding: 0 12px;
+  border-radius: var(--dt-radius-sm, 4px);
+  font-family: var(--font-pixel);
+  font-size: 9.5px;
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  background: var(--dt-panel-surface, #365270);
+  box-shadow: var(--dt-pixel-bevel-sm);
+  color: var(--dt-ink, #f8fafc);
   cursor: pointer;
   touch-action: manipulation;
 }
 
 .okr-btn-claim {
-  border-color: rgba(16, 185, 129, 0.65);
-  background: #10b981;
-  color: #052e16;
+  background: linear-gradient(180deg, var(--dt-gold-top, #ffd24d) 0%, var(--dt-gold-mid, #f2aa24) 100%);
+  box-shadow: var(--dt-pixel-bevel-gold);
+  color: var(--dt-gold-ink, #362006);
 }
 
 .okr-btn:active {
-  transform: scale(0.98);
+  transform: translateY(2px);
+  box-shadow: var(--dt-pixel-bevel-pressed);
 }

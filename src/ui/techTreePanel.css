@@ -46,9 +46,10 @@
 }
 
 .tt-branch {
-  background-color: rgba(14, 19, 28, 0.55);
-  border: 1px solid var(--dt-border, #2e3b4e);
-  border-radius: var(--dt-radius-md, 12px);
+  background-color: var(--dt-panel-inset, #19293a);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  border-radius: var(--dt-radius-md, 6px);
+  box-shadow: var(--dt-pixel-bevel-inset);
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -66,17 +67,19 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font-family: var(--font-pixel);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  color: var(--dt-cyan, #22d3ee);
+  color: var(--dt-cyan, #38bdf8);
 }
 
 .tt-branch-count {
-  font-size: 11px;
+  font-family: var(--font-pixel);
+  font-size: 9px;
   font-weight: 700;
-  color: var(--dt-ink-muted, #94a3b8);
+  color: var(--dt-ink-muted, #b8cadb);
 }
 
 .tt-chain {
@@ -104,10 +107,10 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: var(--dt-radius-sm, 8px);
-  border: 1px solid var(--dt-border, #2e3b4e);
-  background-color: var(--dt-surface-elevated, #222c3d);
-  box-shadow: var(--dt-bevel-shadow, 0 2px 0 #090d14);
+  border-radius: var(--dt-radius-sm, 4px);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  background-color: var(--dt-panel-surface, #365270);
+  box-shadow: var(--dt-pixel-bevel-sm);
 }
 
 .tt-node-completed {

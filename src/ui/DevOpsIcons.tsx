@@ -1,299 +1,1228 @@
-import type { SVGProps } from 'react';
+import type { ReactNode, SVGProps } from 'react';
 
 export interface DevOpsIconProps extends SVGProps<SVGSVGElement> {
   readonly size?: number;
 }
 
-function SvgBase({
+const INK = '#121d29';
+
+/**
+ * Merges horizontal runs of identical palette keys into minimal crisp SVG rects.
+ * Each row is expected to be 16 chars wide on a 16x16 pixel-art grid.
+ */
+function renderPixelGrid(
+  rows: readonly string[],
+  palette: Readonly<Record<string, string>>,
+): ReactNode[] {
+  const rects: ReactNode[] = [];
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y];
+    let x = 0;
+    while (x < row.length) {
+      const ch = row[x];
+      const fill = palette[ch];
+      if (!fill) {
+        x += 1;
+        continue;
+      }
+      let run = 1;
+      while (x + run < row.length && row[x + run] === ch) {
+        run += 1;
+      }
+      rects.push(<rect key={`${y}_${x}`} x={x} y={y} width={run} height={1} fill={fill} />);
+      x += run;
+    }
+  }
+  return rects;
+}
+
+function PixelSvg({
   name,
   size = 16,
-  children,
+  rows,
+  palette,
   className,
   ...rest
-}: DevOpsIconProps & { readonly name: string }) {
+}: DevOpsIconProps & {
+  readonly name: string;
+  readonly rows: readonly string[];
+  readonly palette: Readonly<Record<string, string>>;
+}) {
   return (
     <svg
-      viewBox="0 0 20 20"
+      viewBox="0 0 16 16"
       width={size}
       height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      shapeRendering="crispEdges"
       aria-hidden="true"
       data-icon={name}
       className={className ? `dt-icon ${className}` : 'dt-icon'}
       {...rest}
     >
-      {children}
+      {renderPixelGrid(rows, palette)}
     </svg>
   );
 }
 
 export function IconCash(props: DevOpsIconProps) {
   return (
-    <SvgBase name="cash" {...props}>
-      <rect x="2" y="4.5" width="16" height="11" rx="2" />
-      <circle cx="10" cy="10" r="2.6" />
-      <path d="M5 10h.01M15 10h.01" />
-    </SvgBase>
+    <PixelSvg
+      name="cash"
+      {...props}
+      palette={{
+        K: INK,
+        G: '#22c55e',
+        L: '#4ade80',
+        H: '#86efac',
+        D: '#15803d',
+        W: '#f0fdf4',
+      }}
+      rows={[
+        '................',
+        '................',
+        '...KKKKKKKKKKKK.',
+        '..KLLLLLLLLLLGK.',
+        '.KKKKKKKKKKKKDG.',
+        'KLLLLLLLLLLGKDG.',
+        'KLGGGGGGGGDGKDG.',
+        'KLGGHWWLGGDGKDG.',
+        'KLGGWLLWGGDGKDK.',
+        'KLGGHWWLGGDGKK..',
+        'KLGGGGGGGGDGK...',
+        'KDDDDDDDDDDDK...',
+        '.KKKKKKKKKKK....',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconBolt(props: DevOpsIconProps) {
   return (
-    <SvgBase name="bolt" {...props}>
-      <path d="M11 2 4.5 11H10l-1 7 6.5-9H10l1-7Z" />
-    </SvgBase>
+    <PixelSvg
+      name="bolt"
+      {...props}
+      palette={{
+        K: INK,
+        Y: '#ffd24d',
+        A: '#f59e0b',
+        D: '#b97510',
+        W: '#fffbeb',
+      }}
+      rows={[
+        '.......KKKKK....',
+        '......KWWWWK....',
+        '.....KWWYYK.....',
+        '....KWWYYK......',
+        '...KWWYYKKKKK...',
+        '..KYYYYYYYYAK...',
+        '..KDDDDDYYAAK...',
+        '.......KYYAK....',
+        '......KYYAK.....',
+        '.....KYYAK......',
+        '....KYYDK.......',
+        '...KYYDK........',
+        '...KADK.........',
+        '....KK..........',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconThermo(props: DevOpsIconProps) {
   return (
-    <SvgBase name="thermo" {...props}>
-      <path d="M12 11.7V4.5a2 2 0 0 0-4 0v7.2a3.8 3.8 0 1 0 4 0Z" />
-      <path d="M10 10.5V14" />
-      <circle cx="10" cy="14.2" r="1.2" fill="currentColor" stroke="none" />
-    </SvgBase>
+    <PixelSvg
+      name="thermo"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#e2e8f0',
+        G: '#94a3b8',
+        R: '#ef4444',
+        L: '#fca5a5',
+        D: '#991b1b',
+      }}
+      rows={[
+        '......KKKK......',
+        '.....KWWWWK.....',
+        '.....KWGGWK..KK.',
+        '.....KWRRWK.....',
+        '.....KWRRWK..KK.',
+        '.....KWRRWK.....',
+        '.....KWRRWK..KK.',
+        '.....KWRRWK.....',
+        '....KWWLLWWK....',
+        '...KWLLRRDRWK...',
+        '...KWLRRRDRWK...',
+        '...KWRRRRDRWK...',
+        '...KWDDDDDDWK...',
+        '....KWWWWWWK....',
+        '.....KKKKKK.....',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconServer(props: DevOpsIconProps) {
   return (
-    <SvgBase name="server" {...props}>
-      <rect x="2.5" y="3" width="15" height="5.5" rx="1.4" />
-      <rect x="2.5" y="11.5" width="15" height="5.5" rx="1.4" />
-      <path d="M5.5 5.8h.01M5.5 14.3h.01M12 5.8h3M12 14.3h3" />
-    </SvgBase>
+    <PixelSvg
+      name="server"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#698eb2',
+        M: '#426487',
+        D: '#243447',
+        S: '#19293a',
+        G: '#4ade80',
+        C: '#38bdf8',
+      }}
+      rows={[
+        '.KKKKKKKKKKKKKK.',
+        'KLLLLLLLLLLLLLLK',
+        'KMGDSCSSSSSSSSDK',
+        'KMDDSGDSSSSSSSDK',
+        'KDDDDDDDDDDDDDDK',
+        '.KKKKKKKKKKKKKK.',
+        'KLLLLLLLLLLLLLLK',
+        'KMGDSCSSSSSSSSDK',
+        'KMDDSGDSSSSSSSDK',
+        'KDDDDDDDDDDDDDDK',
+        '.KKKKKKKKKKKKKK.',
+        'KLLLLLLLLLLLLLLK',
+        'KMCDSSSSSSGSDDDK',
+        'KMDDSCSSSSSSSSDK',
+        'KDDDDDDDDDDDDDDK',
+        '.KKKKKKKKKKKKKK.',
+      ]}
+    />
   );
 }
 
 export function IconRack(props: DevOpsIconProps) {
   return (
-    <SvgBase name="rack" {...props}>
-      <rect x="4" y="2" width="12" height="16" rx="1.5" />
-      <path d="M4 7h12M4 12h12M7 4.5h1M7 9.5h1M7 14.5h1" />
-    </SvgBase>
+    <PixelSvg
+      name="rack"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#95a3b0',
+        M: '#5f6e7d',
+        B: '#364657',
+        D: '#1d2834',
+        G: '#4ade80',
+        C: '#38bdf8',
+        A: '#fbbf24',
+      }}
+      rows={[
+        '..KKKKKKKKKKKK..',
+        '..KLLLLLLLLLLK..',
+        '..KMCCCCCCCCMK..',
+        '..KBBBBBBBBBBK..',
+        '..KBDGSDDDDDDK..',
+        '..KBBBBBBBBBBK..',
+        '..KBDCSDDDDDDK..',
+        '..KBBBBBBBBBBK..',
+        '..KBDGSDDDDDDK..',
+        '..KBBBBBBBBBBK..',
+        '..KBDASDDDDDDK..',
+        '..KBBBBBBBBBBK..',
+        '..KBDDDDDDDDDK..',
+        '..KMMMMMMMMMMK..',
+        '..KKK......KKK..',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconShop(props: DevOpsIconProps) {
   return (
-    <SvgBase name="shop" {...props}>
-      <path d="M3 4h2l1.8 8.2a1.4 1.4 0 0 0 1.4 1.1h6.8a1.4 1.4 0 0 0 1.3-1L18 6.5H6" />
-      <circle cx="8.5" cy="16.5" r="1.1" />
-      <circle cx="15" cy="16.5" r="1.1" />
-    </SvgBase>
+    <PixelSvg
+      name="shop"
+      {...props}
+      palette={{
+        K: INK,
+        R: '#ef4444',
+        L: '#f87171',
+        H: '#fca5a5',
+        D: '#b91c1c',
+        S: '#991b1b',
+        A: '#fde68a',
+      }}
+      rows={[
+        '....KK....KK....',
+        '...KAAK..KAAK...',
+        '...KAK....KAK...',
+        '..KAK......KAK..',
+        '.KKKKKKKKKKKKKK.',
+        'KHHHHHHHHHHHHLLK',
+        'KRRRRRRRRRRRRRDK',
+        '.KDRDRDRDRDRDRK.',
+        '.KLRLRLRLRLRLDK.',
+        '.KDRDRDRDRDRDSK.',
+        '..KLRLRLRLRLDK..',
+        '..KDRDRDRDRDSK..',
+        '..KSSSSSSSSSSK..',
+        '...KKKKKKKKKK...',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconResearch(props: DevOpsIconProps) {
   return (
-    <SvgBase name="research" {...props}>
-      <path d="M7.5 3h5M8.5 3v4.5L4.4 14.8A1.6 1.6 0 0 0 5.8 17h8.4a1.6 1.6 0 0 0 1.4-2.2L11.5 7.5V3" />
-      <path d="M6.3 12.5h7.4" />
-    </SvgBase>
+    <PixelSvg
+      name="research"
+      {...props}
+      palette={{
+        K: INK,
+        G: '#e2e8f0',
+        S: '#94a3b8',
+        C: '#38bdf8',
+        B: '#0284c7',
+        L: '#bae6fd',
+        W: '#f8fafc',
+      }}
+      rows={[
+        '.....KKKKKK.....',
+        '....KGGGGGGK....',
+        '.....KGSGSK.....',
+        '.....KGSGSK.....',
+        '.....KGWSGK.....',
+        '....KGGWSGGK....',
+        '...KGGLLLLGGK...',
+        '..KGCCCCCCCCGK..',
+        '.KGCLLCCCCCBCGK.',
+        '.KCCCCCCCCBBCGK.',
+        '.KCBCCCCCCBBCGK.',
+        '.KBBBBBBBBBBBGK.',
+        '..KBBBBBBBBBGK..',
+        '...KKKKKKKKKK...',
+        '..KKK..KK..KKK..',
+        '..KKK..KK..KKK..',
+      ]}
+    />
   );
 }
 
 export function IconContracts(props: DevOpsIconProps) {
   return (
-    <SvgBase name="contracts" {...props}>
-      <path d="M5 2.8h7l3 3v11.4H5V2.8Z" />
-      <path d="M12 2.8v3h3M7.5 9.5h5M7.5 12.8h5" />
-    </SvgBase>
+    <PixelSvg
+      name="contracts"
+      {...props}
+      palette={{
+        K: INK,
+        B: '#c58f58',
+        D: '#8a5e36',
+        W: '#f8fafc',
+        P: '#dbeafe',
+        M: '#94a3b8',
+        G: '#22c55e',
+        L: '#4ade80',
+        S: '#cbd5e1',
+      }}
+      rows={[
+        '.....KKKKKK.....',
+        '..KKKSSSSSSKKK..',
+        '.KBBKSMMMMSKBK..',
+        '.KBBKKKKKKKKBK..',
+        '.KBKWWWWWWWWKBK.',
+        '.KBKWGGWMMMWKBK.',
+        '.KBKWWLWMMMWKBK.',
+        '.KBKWWWWWWWWKBK.',
+        '.KBKWGGWMMMWKBK.',
+        '.KBKWWLWMMMWKBK.',
+        '.KBKWWWWWWWWKBK.',
+        '.KBKWPPWMMMWKBK.',
+        '.KDKPPPPPPPPKDK.',
+        '.KDDKKKKKKKKDDK.',
+        '..KKKKKKKKKKKK..',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconLogs(props: DevOpsIconProps) {
   return (
-    <SvgBase name="logs" {...props}>
-      <rect x="2.5" y="3" width="15" height="14" rx="2" />
-      <path d="m6 7.5 2.8 2.5L6 12.5M10.5 12.8H14" />
-    </SvgBase>
+    <PixelSvg
+      name="logs"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#698eb2',
+        M: '#3b5673',
+        S: '#0c1826',
+        G: '#4ade80',
+        C: '#38bdf8',
+      }}
+      rows={[
+        'KKKKKKKKKKKKKKKK',
+        'KLLLLLLLLLLLLLLK',
+        'KMSSSSSSSSSSSSMK',
+        'KMSCGSSSSSSSSSMK',
+        'KMSSCGSSSSSSCSMK',
+        'KMSCGSSSSSSSSSMK',
+        'KMSSSSSSSSGGGGMK',
+        'KMSSSSSSSSSSSSMK',
+        'KMSCCCCCCCSSSSMK',
+        'KMSSSSSSSSSSSSMK',
+        'KMSGGGGSSSSSSSMK',
+        'KMSSSSSSSSSSSSMK',
+        'KMMMMMMMMMMMMMMK',
+        'KKKKKKKKKKKKKKKK',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconCoffee(props: DevOpsIconProps) {
   return (
-    <SvgBase name="coffee" {...props}>
-      <path d="M4 8h9.5v4.5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8Z" />
-      <path d="M13.5 9.5h1.8a2 2 0 1 1 0 4h-1.8M7 3.5v2M10.2 3v2.5" />
-    </SvgBase>
+    <PixelSvg
+      name="coffee"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#f8fafc',
+        L: '#dbeafe',
+        S: '#94a3b8',
+        C: '#8a5e36',
+        D: '#5c3a1e',
+        V: '#e2e8f0',
+      }}
+      rows={[
+        '....KV...KV.....',
+        '.....KV...KV....',
+        '....KV...KV.....',
+        '................',
+        '..KKKKKKKKKKK...',
+        '.KLLCCCCCCCCLK..',
+        '.KWDDDDDDDDDWKK.',
+        '.KWWWWWWWWWWWLKK',
+        '.KWWWWWWWWWWWSKK',
+        '.KWWWWWWWWWWWLKK',
+        '.KWWWWWWWWWWWSK.',
+        '..KLLLLLLLLLSK..',
+        '..KSSSSSSSSSSK..',
+        '...KKKKKKKKKK...',
+        '.KKKKKKKKKKKKKK.',
+        '..KKKKKKKKKKKK..',
+      ]}
+    />
   );
 }
 
 export function IconNews(props: DevOpsIconProps) {
   return (
-    <SvgBase name="news" {...props}>
-      <rect x="2.5" y="3.5" width="12.5" height="13" rx="1.5" />
-      <path d="M15 6.5h1.8a1 1 0 0 1 1 1v7.5a1.5 1.5 0 0 1-1.5 1.5H15M5.5 7h6.5M5.5 10h6.5M5.5 13h4" />
-    </SvgBase>
+    <PixelSvg
+      name="news"
+      {...props}
+      palette={{
+        K: INK,
+        P: '#f4f1ea',
+        S: '#d6d0c2',
+        I: '#1f2937',
+        M: '#64748b',
+      }}
+      rows={[
+        '.KKKKKKKKKKKKKK.',
+        'KPPPPPPPPPPPPPPK',
+        'KPIIIIIIIIIIIIPK',
+        'KPPPPPPPPPPPPPPK',
+        'KPIIIPPMMMMMMPPK',
+        'KPIIIPPPPPPPPPPK',
+        'KPIIIPPMMMMMMPPK',
+        'KPPPPPPPPPPPPPPK',
+        'KPMMMMMPPMMMMPPK',
+        'KPPPPPPPPPPPPPPK',
+        'KPMMMMMPPMMMMPPK',
+        'KPPPPPPPPPPPPPPK',
+        'KSSSSSSSSSSSSSSK',
+        '.KKKKKKKKKKKKKK.',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconSoundOn(props: DevOpsIconProps) {
   return (
-    <SvgBase name="sound-on" {...props}>
-      <path d="M3.5 8h3L10.5 4.5v11L6.5 12h-3V8Z" />
-      <path d="M13.5 7.2a4 4 0 0 1 0 5.6M15.8 5a7 7 0 0 1 0 10" />
-    </SvgBase>
+    <PixelSvg
+      name="sound-on"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#dbeafe',
+        M: '#94a3b8',
+        C: '#38bdf8',
+      }}
+      rows={[
+        '.......KK.......',
+        '......KLLK..K...',
+        '.....KLLLK..CK..',
+        '..KKKLLLLK...CK.',
+        '.KLLLLLLLK.K.CK.',
+        '.KLLLLMMMK.CKCK.',
+        '.KMMMMMMMK.CKCK.',
+        '.KMMMMMMMK.CKCK.',
+        '.KMMMMMMMK.K.CK.',
+        '..KKKMMMMK...CK.',
+        '.....KMMMK..CK..',
+        '......KMMK..K...',
+        '.......KK.......',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconSoundOff(props: DevOpsIconProps) {
   return (
-    <SvgBase name="sound-off" {...props}>
-      <path d="M3.5 8h3L10.5 4.5v11L6.5 12h-3V8Z" />
-      <path d="m13 8 4 4M17 8l-4 4" />
-    </SvgBase>
+    <PixelSvg
+      name="sound-off"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#cbd5e1',
+        M: '#64748b',
+        R: '#f87171',
+      }}
+      rows={[
+        '.......KK.......',
+        '......KLLK......',
+        '.....KLLLK......',
+        '..KKKLLLLK.K..K.',
+        '.KLLLLLLLK.RK.R.',
+        '.KLLLLMMMK..RR..',
+        '.KMMMMMMMK..RR..',
+        '.KMMMMMMMK.R..R.',
+        '.KMMMMMMMK.K..K.',
+        '..KKKMMMMK......',
+        '.....KMMMK......',
+        '......KMMK......',
+        '.......KK.......',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconEye(props: DevOpsIconProps) {
   return (
-    <SvgBase name="eye" {...props}>
-      <path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5Z" />
-      <circle cx="10" cy="10" r="2.2" />
-    </SvgBase>
+    <PixelSvg
+      name="eye"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#f8fafc',
+        C: '#38bdf8',
+        B: '#0284c7',
+      }}
+      rows={[
+        '................',
+        '................',
+        '................',
+        '.....KKKKKK.....',
+        '...KKWWWWWWKK...',
+        '..KWWWBCCWWWK...',
+        '.KWWWBKCCWWWWK..',
+        '.KWWWBCCCWWWWK..',
+        '.KWWWBBBBWWWWK..',
+        '..KWWWWWWWWWK...',
+        '...KKWWWWWWKK...',
+        '.....KKKKKK.....',
+        '................',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconFlame(props: DevOpsIconProps) {
   return (
-    <SvgBase name="flame" {...props}>
-      <path d="M10.5 2.5s4 3.4 4 7.8a4.5 4.5 0 1 1-9 0c0-1.9.9-3.6 2-4.8.1 1.4.8 2.2 1.6 2.5-.2-2 .5-3.9 1.4-5.5Z" />
-    </SvgBase>
+    <PixelSvg
+      name="flame"
+      {...props}
+      palette={{
+        K: INK,
+        R: '#ef4444',
+        O: '#f97316',
+        Y: '#ffd24d',
+        W: '#fffbeb',
+      }}
+      rows={[
+        '.......KK.......',
+        '......KRRK......',
+        '.....KROORK.....',
+        '....KROOORK.....',
+        '....KROOYORK..K.',
+        '...KROOYYOORKRK.',
+        '..KROOYYYYOORRK.',
+        '..KROOYYWYYOORK.',
+        '..KROYYWWWYOORK.',
+        '..KROYYWWWYOORK.',
+        '...KROYYYYYORK..',
+        '...KRRROOORRRK..',
+        '....KRRRRRRRK...',
+        '.....KKKKKKK....',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconZoomIn(props: DevOpsIconProps) {
   return (
-    <SvgBase name="zoom-in" {...props}>
-      <path d="M10 4.5v11M4.5 10h11" />
-    </SvgBase>
+    <PixelSvg
+      name="zoom-in"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#f8fafc',
+        L: '#bae6fd',
+      }}
+      rows={[
+        '................',
+        '................',
+        '......KKKK......',
+        '......KWLK......',
+        '......KWLK......',
+        '......KWLK......',
+        '..KKKKKWLKKKKK..',
+        '..KWWWWWWWWWLK..',
+        '..KLLLLWWLLLLK..',
+        '..KKKKKWLKKKKK..',
+        '......KWLK......',
+        '......KWLK......',
+        '......KWLK......',
+        '......KKKK......',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconZoomOut(props: DevOpsIconProps) {
   return (
-    <SvgBase name="zoom-out" {...props}>
-      <path d="M4.5 10h11" />
-    </SvgBase>
+    <PixelSvg
+      name="zoom-out"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#f8fafc',
+        L: '#bae6fd',
+      }}
+      rows={[
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '..KKKKKKKKKKKK..',
+        '..KWWWWWWWWWWK..',
+        '..KLLLLLLLLLLK..',
+        '..KKKKKKKKKKKK..',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconCenter(props: DevOpsIconProps) {
   return (
-    <SvgBase name="center" {...props}>
-      <circle cx="10" cy="10" r="4.5" />
-      <path d="M10 2.5v2.5M10 15v2.5M2.5 10H5M15 10h2.5" />
-    </SvgBase>
+    <PixelSvg
+      name="center"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#f8fafc',
+        C: '#38bdf8',
+      }}
+      rows={[
+        '......KKKK......',
+        '......KWWK......',
+        '....KKKWWKKK....',
+        '...KWK.WW.KWK...',
+        '..KWK..KK..KWK..',
+        '..KK..KCCK..KK..',
+        'KKKK..KCCK..KKKK',
+        'KWWK..KCCK..KWWK',
+        'KWWK..KCCK..KWWK',
+        'KKKK..KCCK..KKKK',
+        '..KK..KCCK..KK..',
+        '..KWK..KK..KWK..',
+        '...KWK.WW.KWK...',
+        '....KKKWWKKK....',
+        '......KWWK......',
+        '......KKKK......',
+      ]}
+    />
   );
 }
 
 export function IconAlert(props: DevOpsIconProps) {
   return (
-    <SvgBase name="alert" {...props}>
-      <path d="M10 3 2.6 16h14.8L10 3Z" />
-      <path d="M10 8v3.6M10 14h.01" />
-    </SvgBase>
+    <PixelSvg
+      name="alert"
+      {...props}
+      palette={{
+        K: INK,
+        Y: '#ffd24d',
+        A: '#f59e0b',
+        D: '#b97510',
+      }}
+      rows={[
+        '.......KK.......',
+        '......KYYK......',
+        '.....KYYYYK.....',
+        '.....KYYYYK.....',
+        '....KYYKKYYK....',
+        '....KYYKKYYK....',
+        '...KYYYKKYYAK...',
+        '...KYYYKKYYAK...',
+        '..KYYYYKKYYYAK..',
+        '..KYYYYYYYYYAK..',
+        '.KYYYYYKKYYYYAK.',
+        '.KYYYYYKKYYYYAK.',
+        '.KAAAAAAAAAAAAK.',
+        'KDDDDDDDDDDDDDDK',
+        'KKKKKKKKKKKKKKKK',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconPackage(props: DevOpsIconProps) {
   return (
-    <SvgBase name="package" {...props}>
-      <path d="m10 2.5 6.8 3.6v7.8L10 17.5l-6.8-3.6V6.1L10 2.5Z" />
-      <path d="M3.2 6.1 10 9.8l6.8-3.7M10 9.8v7.7" />
-    </SvgBase>
+    <PixelSvg
+      name="package"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#e6b882',
+        M: '#c58f58',
+        D: '#8a5e36',
+        T: '#fef3c7',
+      }}
+      rows={[
+        '......KKKK......',
+        '....KKLLLLKK....',
+        '..KKLLLTTLLLKK..',
+        '.KLLLLTTTTLLLLK.',
+        '.KMMLLTTTTLLDDK.',
+        '.KMMMMMTTDDDDDK.',
+        '.KMMMMMDDMDDDDK.',
+        '.KMMMMMTTDDDDDK.',
+        '.KMMMMMTTDDDDDK.',
+        '.KMMMMMDDMDDDDK.',
+        '.KMMMMMTTDDDDDK.',
+        '..KKMMMTTDDDKK..',
+        '....KKMTTDKK....',
+        '......KKKK......',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconShield(props: DevOpsIconProps) {
   return (
-    <SvgBase name="shield" {...props}>
-      <path d="M10 2.5 16.5 5v4.8c0 3.7-2.6 6.4-6.5 7.7-3.9-1.3-6.5-4-6.5-7.7V5L10 2.5Z" />
-      <path d="m7.5 10 1.8 1.8 3.4-3.6" />
-    </SvgBase>
+    <PixelSvg
+      name="shield"
+      {...props}
+      palette={{
+        K: INK,
+        C: '#38bdf8',
+        B: '#0284c7',
+        D: '#075985',
+        W: '#f8fafc',
+        G: '#4ade80',
+      }}
+      rows={[
+        '......KKKK......',
+        '..KKKKCCCCKKKK..',
+        '.KCCCCCCCCCCCCK.',
+        '.KCCCCBBBBBBBBK.',
+        '.KCCCBBBBBWBBBK.',
+        '.KCCBBBBBWGBBBK.',
+        '.KCCBBWBGGBBBBK.',
+        '.KCCBBWGGGBBBDK.',
+        '..KCCBBGGBBBDDK.',
+        '..KCCBBBBBBDDK..',
+        '...KCCBBBBDDK...',
+        '....KCCBBDDK....',
+        '.....KCCDDK.....',
+        '......KDDK......',
+        '.......KK.......',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconEra(props: DevOpsIconProps) {
   return (
-    <SvgBase name="era" {...props}>
-      <path d="m10 2.8 7 3.8-7 3.8-7-3.8 7-3.8Z" />
-      <path d="m3 10.2 7 3.8 7-3.8M3 13.7l7 3.8 7-3.8" />
-    </SvgBase>
+    <PixelSvg
+      name="era"
+      {...props}
+      palette={{
+        K: INK,
+        H: '#fff2a6',
+        Y: '#ffd24d',
+        A: '#f2aa24',
+        D: '#b97510',
+      }}
+      rows={[
+        '......KKKK......',
+        '....KKHHHHKK....',
+        '..KKHHYYYYYYKK..',
+        '.KHHYYYYYYYYAAK.',
+        '.KYYYYYYYYYYAAK.',
+        '.KYYAAAAYYYYAAK.',
+        '.KYYAAYYYYYYAAK.',
+        '.KYYYYYYAAAAADK.',
+        '.KYYAAAAYYYYADK.',
+        '.KYYAAAAAAYYADK.',
+        '.KYYYYYYYYYYADK.',
+        '.KAAAAAAAAADDDK.',
+        '..KKDDDDDDDDKK..',
+        '....KKDDDDKK....',
+        '......KKKK......',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconProfile(props: DevOpsIconProps) {
   return (
-    <SvgBase name="profile" {...props}>
-      <circle cx="10" cy="6.8" r="3" />
-      <path d="M4 16.8a6 6 0 0 1 12 0" />
-    </SvgBase>
+    <PixelSvg
+      name="profile"
+      {...props}
+      palette={{
+        K: INK,
+        S: '#f1c27d',
+        H: '#6b4423',
+        C: '#38bdf8',
+        B: '#0284c7',
+      }}
+      rows={[
+        '.....KKKKKK.....',
+        '....KHHHHHHK....',
+        '....KHSSSSHK....',
+        '....KSSSSSSK....',
+        '....KSKSSKSK....',
+        '....KSSSSSSK....',
+        '.....KKKKKK.....',
+        '...KKCCCCCCKK...',
+        '..KCCCCCCCCBBK..',
+        '..KCCCCCCCCBBK..',
+        '..KCCCCBBBBBBK..',
+        '..KBBBBBBBBBBK..',
+        '...KKKKKKKKKK...',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
+  );
+}
+
+export function IconGear(props: DevOpsIconProps) {
+  return (
+    <PixelSvg
+      name="gear"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#cbd5e1',
+        M: '#8ba1b7',
+        D: '#4c6278',
+        S: '#1c2e41',
+      }}
+      rows={[
+        '......KKKK......',
+        '......KLLK......',
+        '..KK.KLLLLK.KK..',
+        '.KLLKKLLLLKKMLK.',
+        '.KLLLLMMMMMMMDK.',
+        '..KLLMMKKMMMDK..',
+        'KKKLLMKSKMMMDKKK',
+        'KLLLLMKSSKMMMDDK',
+        'KMMMMMKSSKMMMDDK',
+        'KKKMMMKSKMMMDDKK',
+        '..KMMMMKKMMMDDK.',
+        '.KMMDDDDDDDDDDK.',
+        '.KDDKKDDDDKKDDK.',
+        '..KK.KDDDDK.KK..',
+        '......KDDK......',
+        '......KKKK......',
+      ]}
+    />
+  );
+}
+
+export function IconSpeed(props: DevOpsIconProps) {
+  return (
+    <PixelSvg
+      name="speed"
+      {...props}
+      palette={{
+        K: INK,
+        G: '#4ade80',
+        L: '#86efac',
+        D: '#15803d',
+      }}
+      rows={[
+        '................',
+        '................',
+        '.KK.....KK......',
+        '.KLK....KLK.....',
+        '.KLLK...KLLK....',
+        '.KGGGK..KGGGK...',
+        '.KGGGGK.KGGGGK..',
+        '.KGGGGKKKGGGGK..',
+        '.KGGGGDK.KGGGDK.',
+        '.KGGGDK..KGGDK..',
+        '.KGGDK...KGDK...',
+        '.KGDK....KDK....',
+        '.KKK.....KK.....',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
+  );
+}
+
+export function IconPause(props: DevOpsIconProps) {
+  return (
+    <PixelSvg
+      name="pause"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#f8fafc',
+        L: '#bae6fd',
+        D: '#698eb2',
+      }}
+      rows={[
+        '................',
+        '................',
+        '...KKKK..KKKK...',
+        '...KWWK..KWWK...',
+        '...KWLK..KWLK...',
+        '...KWLK..KWLK...',
+        '...KWLK..KWLK...',
+        '...KWLK..KWLK...',
+        '...KWLK..KWLK...',
+        '...KWLK..KWLK...',
+        '...KWLK..KWLK...',
+        '...KDDK..KDDK...',
+        '...KKKK..KKKK...',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
+  );
+}
+
+export function IconPlay(props: DevOpsIconProps) {
+  return (
+    <PixelSvg
+      name="play"
+      {...props}
+      palette={{
+        K: INK,
+        G: '#4ade80',
+        L: '#bbf7d0',
+        D: '#15803d',
+      }}
+      rows={[
+        '................',
+        '...KK...........',
+        '...KLKK.........',
+        '...KLLLKK.......',
+        '...KGGGGGKK.....',
+        '...KGGGGGGGKK...',
+        '...KGGGGGGGGGKK.',
+        '...KGGGGGGGGGKK.',
+        '...KGGGGGGGDDK..',
+        '...KGGGGGDDK....',
+        '...KGGGDDK......',
+        '...KGDDK........',
+        '...KDK..........',
+        '...KK...........',
+        '................',
+        '................',
+      ]}
+    />
+  );
+}
+
+export function IconClipboard(props: DevOpsIconProps) {
+  return (
+    <PixelSvg
+      name="clipboard"
+      {...props}
+      palette={{
+        K: INK,
+        B: '#c58f58',
+        D: '#8a5e36',
+        W: '#f8fafc',
+        G: '#22c55e',
+        L: '#94a3b8',
+        S: '#cbd5e1',
+      }}
+      rows={[
+        '.....KKKKKK.....',
+        '..KKKSSSSSSKKK..',
+        '.KBBKSLMMMLKBK..',
+        '.KBBKKKKKKKKBK..',
+        '.KBKWWWWWWWWKBK.',
+        '.KBKWGGWLLLLKBK.',
+        '.KBKWWWWWWWWKBK.',
+        '.KBKWGGWLLLLKBK.',
+        '.KBKWWWWWWWWKBK.',
+        '.KBKWLLWLLLLKBK.',
+        '.KBKWWWWWWWWKBK.',
+        '.KBKWLLWLLLLKBK.',
+        '.KDKWWWWWWWWKDK.',
+        '.KDDKKKKKKKKDDK.',
+        '..KKKKKKKKKKKK..',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconNetwork(props: DevOpsIconProps) {
   return (
-    <SvgBase name="network" {...props}>
-      <circle cx="10" cy="4.5" r="2" />
-      <circle cx="4.5" cy="14.5" r="2" />
-      <circle cx="15.5" cy="14.5" r="2" />
-      <path d="M10 6.5v3.2L4.5 12.5M10 9.7l5.5 2.8" />
-    </SvgBase>
+    <PixelSvg
+      name="network"
+      {...props}
+      palette={{
+        K: INK,
+        C: '#38bdf8',
+        G: '#4ade80',
+        S: '#cbd5e1',
+      }}
+      rows={[
+        '.....KKKKKK.....',
+        '.....KCCCCK.....',
+        '.....KCCCCK.....',
+        '.....KKKKKK.....',
+        '.......KK.......',
+        '.......KSK......',
+        '...KKKKKKKKKK...',
+        '...KS......SK...',
+        '.KKKKKK..KKKKKK.',
+        '.KGGGGK..KGGGGK.',
+        '.KGGGGK..KGGGGK.',
+        '.KKKKKK..KKKKKK.',
+        '................',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconCooling(props: DevOpsIconProps) {
   return (
-    <SvgBase name="cooling" {...props}>
-      <path d="M10 2.5v15M2.5 10h15M4.8 4.8l10.4 10.4M15.2 4.8 4.8 15.2" />
-      <circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none" />
-    </SvgBase>
+    <PixelSvg
+      name="cooling"
+      {...props}
+      palette={{
+        K: INK,
+        C: '#38bdf8',
+        L: '#bae6fd',
+        W: '#f0f9ff',
+      }}
+      rows={[
+        '.......KK.......',
+        '......KWWK......',
+        '..K..KCLCLK..K..',
+        '.KCK..KCCK..KCK.',
+        '..KCK.KCCK.KCK..',
+        '...KCKKLLKKCK...',
+        'KKK.KKLWWLKK.KKK',
+        'KWWCCCLWWLCCCWWK',
+        'KLLCCCLWWLCCCLLK',
+        'KKK.KKLWWLKK.KKK',
+        '...KCKKLLKKCK...',
+        '..KCK.KCCK.KCK..',
+        '.KCK..KCCK..KCK.',
+        '..K..KCLCLK..K..',
+        '......KLLK......',
+        '.......KK.......',
+      ]}
+    />
   );
 }
 
 export function IconCharts(props: DevOpsIconProps) {
   return (
-    <SvgBase name="charts" {...props}>
-      <path d="M3 16.5h14" />
-      <path d="M5.5 16.5v-4.5M10 16.5V7.5M14.5 16.5v-7" />
-    </SvgBase>
+    <PixelSvg
+      name="charts"
+      {...props}
+      palette={{
+        K: INK,
+        G: '#4ade80',
+        C: '#38bdf8',
+        A: '#fbbf24',
+        S: '#cbd5e1',
+      }}
+      rows={[
+        '..........KKKK..',
+        '..........KAAK..',
+        '..........KAAK..',
+        '..........KAAK..',
+        '......KKKKKAAK..',
+        '......KCCCKAAK..',
+        '......KCCCKAAK..',
+        '..KKKKKCCCKAAK..',
+        '..KGGGKCCCKAAK..',
+        '..KGGGKCCCKAAK..',
+        '..KGGGKCCCKAAK..',
+        '.KKKKKKKKKKKKKK.',
+        '.KSSSSSSSSSSSSK.',
+        '.KKKKKKKKKKKKKK.',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconLeaf(props: DevOpsIconProps) {
   return (
-    <SvgBase name="leaf" {...props}>
-      <path d="M16 4c-5.5 0-11 2.8-11 9 0 1.4.4 2.5 1 3.3 4.8-.6 9.8-3.8 10-12.3Z" />
-      <path d="M4.5 16.5 12 9" />
-    </SvgBase>
+    <PixelSvg
+      name="leaf"
+      {...props}
+      palette={{
+        K: INK,
+        L: '#86efac',
+        G: '#22c55e',
+        D: '#15803d',
+      }}
+      rows={[
+        '..........KKKKK.',
+        '.......KKKLLLLK.',
+        '.....KKLLLLGGGK.',
+        '....KLLLGGGLGGK.',
+        '...KLLGGGGLLGGK.',
+        '..KLLGGGGLLGGDK.',
+        '..KGGGGGLLGGDDK.',
+        '..KGGGGLLGGDDK..',
+        '..KGGGLLGGDDK...',
+        '...KGGLLGDDK....',
+        '...KGLGDDDK.....',
+        '..KKGDKKKK......',
+        '.KGK............',
+        '.KK.............',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconAutomation(props: DevOpsIconProps) {
   return (
-    <SvgBase name="automation" {...props}>
-      <rect x="2.5" y="3" width="6" height="5" rx="1.2" />
-      <rect x="11.5" y="12" width="6" height="5" rx="1.2" />
-      <path d="M8.5 5.5h4a2 2 0 0 1 2 2V12" />
-      <path d="m12.5 10 2 2 2-2" />
-    </SvgBase>
+    <PixelSvg
+      name="automation"
+      {...props}
+      palette={{
+        K: INK,
+        C: '#38bdf8',
+        G: '#4ade80',
+        S: '#cbd5e1',
+        A: '#fbbf24',
+      }}
+      rows={[
+        '.KKKKKK.........',
+        '.KCCCCK.........',
+        '.KCCCCKKKKK.....',
+        '.KKKKKKSSSKK....',
+        '..........KSK...',
+        '..........KSK...',
+        '..........KAK...',
+        '.........KAAAK..',
+        '..........KAK...',
+        '.........KKKKKK.',
+        '.........KGGGGK.',
+        '.........KGGGGK.',
+        '.........KKKKKK.',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }
 
 export function IconCrew(props: DevOpsIconProps) {
   return (
-    <SvgBase name="crew" {...props}>
-      <circle cx="7.2" cy="7" r="2.6" />
-      <path d="M2.5 16.2a4.7 4.7 0 0 1 9.4 0" />
-      <circle cx="13.8" cy="7.8" r="2" />
-      <path d="M12.4 16.2a3.7 3.7 0 0 1 5.1-2.5" />
-    </SvgBase>
+    <PixelSvg
+      name="crew"
+      {...props}
+      palette={{
+        K: INK,
+        S: '#f1c27d',
+        H: '#4b2e19',
+        A: '#6b4423',
+        C: '#38bdf8',
+        G: '#4ade80',
+        R: '#f87171',
+      }}
+      rows={[
+        '......KKKK......',
+        '.KKK.KHHHHK.KKK.',
+        'KAAAKKSSSSKKAAAK',
+        'KSSSKKSSSSKKSSSK',
+        'KSSSK.KKKK.KSSSK',
+        '.KKKKKCCCCKKKKK.',
+        'KGGGGKCCCCKRRRRK',
+        'KGGGGKCCCCKRRRRK',
+        'KGGGGKCCCCKRRRRK',
+        'KGGGGKCCCCKRRRRK',
+        'KKKKKKCCCCKKKKKK',
+        '......KKKK......',
+        '................',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
   );
 }

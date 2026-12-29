@@ -130,14 +130,24 @@ export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
       role="presentation"
       onClick={onClose}
     >
-      <article
-        id="world-news-modal"
-        className="news-paper"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="news-paper-headline"
+      <div
+        className="news-outer-frame"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="news-frame-bar" aria-hidden="true">
+          <span className="news-frame-title">PRENSA · EDICIÓN IMPRESA</span>
+          <span className="news-frame-leds">
+            <span className="news-frame-led" />
+            <span className="news-frame-led news-frame-led-ok" />
+          </span>
+        </div>
+        <article
+          id="world-news-modal"
+          className="news-paper"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="news-paper-headline"
+        >
         {/* Top Masthead & Close Stamp */}
         <header className="news-masthead">
           <div className="news-masthead-top">
@@ -374,7 +384,8 @@ export function WorldNewsModal({ gameState, onClose }: WorldNewsModalProps) {
             </section>
           ) : null}
         </div>
-      </article>
+        </article>
+      </div>
     </div>
   );
 }

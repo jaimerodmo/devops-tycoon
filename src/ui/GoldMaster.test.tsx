@@ -140,6 +140,7 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
       './postmortemModal.css',
       './shiftHandoverModal.css',
       './sprintOkrCard.css',
+      './pixelLogo.css',
       '../canvas/pixiCanvas.css',
     ];
     for (const cssFile of cssFiles) {
@@ -175,5 +176,69 @@ describe('Phase 4 Gold Master — UI Resilience, Achievements Gallery & Studio C
         }
       }
     }
+  });
+
+  it('certifies Visual Refactor v3.0 Phase 4 Gold Master (self-hosted pixel font, Slate-Steel tokens, 16x16 pixel icons, logo placement & golden upgrade callout)', async () => {
+    const fsMod = (await import(/* @vite-ignore */ 'node:' + 'fs')) as {
+      readonly statSync: (path: string) => { readonly size: number };
+    };
+    for (const fontFile of [
+      '../../public/fonts/silkscreen-latin-400-normal.woff2',
+      '../../public/fonts/silkscreen-latin-700-normal.woff2',
+    ]) {
+      const fullPath = new URL(fontFile, import.meta.url).pathname;
+      expect(fsMod.statSync(fullPath).size).toBeGreaterThan(1000);
+    }
+
+    const indexCss = await readTextRelative('../index.css');
+    expect(indexCss).toContain("font-family: 'Silkscreen'");
+    expect(indexCss).toContain('#1e3145');
+    expect(indexCss).toContain('#263b52');
+    expect(indexCss).toContain('#2c435c');
+    expect(indexCss).toContain('--font-pixel');
+
+    const iconsSrc = await readTextRelative('./DevOpsIcons.tsx');
+    expect(iconsSrc).toContain('viewBox="0 0 16 16"');
+    expect(iconsSrc).toContain('shapeRendering="crispEdges"');
+
+    const { AuthGate } = await import('./AuthGate.tsx');
+    const authHtml = renderToStaticMarkup(
+      <AuthGate
+        isLoadingAuth={false}
+        cloudConfigured={true}
+        onSignIn={vi.fn()}
+        onRegister={vi.fn()}
+      />,
+    );
+    expect(authHtml).toContain('data-testid="devops-pixel-logo"');
+
+    const { HudOverlay } = await import('./HudOverlay.tsx');
+    const wealthyState = createInitialState({ initialBudget: 50_000 });
+    const hudHtml = renderToStaticMarkup(
+      <HudOverlay
+        gameState={wealthyState}
+        selectedHardwareId={null}
+        selectedRackId={null}
+        authUser={null}
+        syncStatus="local"
+        lastCloudSaveAt={null}
+        onSelectHardware={vi.fn()}
+        onSelectRack={vi.fn()}
+        onDispatch={vi.fn()}
+        onReset={vi.fn()}
+        onSignOut={vi.fn()}
+        onManualSave={vi.fn()}
+      />,
+    );
+    // Logo must NOT appear in gameplay HUD top bar (Decision D3)
+    expect(hudHtml).not.toContain('data-testid="devops-pixel-logo"');
+    // 5 chunky dock buttons & golden ¡MEJORA! callout active when upgrade is affordable
+    expect(hudHtml).toContain('TIENDA');
+    expect(hudHtml).toContain('I+D');
+    expect(hudHtml).toContain('OPS');
+    expect(hudHtml).toContain('LOGS');
+    expect(hudHtml).toContain('CAFÉ');
+    expect(hudHtml).toContain('data-testid="dock-upgrade-callout"');
+    expect(hudHtml).toContain('¡MEJORA!');
   });
 });

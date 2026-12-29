@@ -11,8 +11,8 @@
     max(16px, env(safe-area-inset-right))
     max(16px, env(safe-area-inset-bottom))
     max(16px, env(safe-area-inset-left));
-  background-color: var(--dt-bg, #131822);
-  color: var(--dt-ink, #f1f5f9);
+  background-color: var(--dt-bg, #1e3145);
+  color: var(--dt-ink, #f8fafc);
   overflow-y: auto;
   touch-action: pan-y;
   overscroll-behavior: contain;
@@ -23,14 +23,14 @@
   width: 100%;
   max-width: 520px;
   margin: auto 0;
-  background-color: var(--dt-surface, #1a2230);
-  border: 2px solid var(--dt-coral, #f43f5e);
-  border-radius: var(--dt-radius-md, 12px);
+  background-color: var(--dt-panel-bg, #2c435c);
+  border: var(--dt-pixel-border, 2px solid #121d29);
+  border-radius: var(--dt-radius-lg, 8px);
   padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), var(--dt-bevel-shadow, 0 2px 0 #090d14);
+  box-shadow: var(--dt-pixel-bevel);
 }
 
 .eb-header {
