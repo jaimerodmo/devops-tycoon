@@ -1,5 +1,5 @@
 import { Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
-import type { Application } from 'pixi.js';
+import type { Application, Texture } from 'pixi.js';
 import type { SoundEffectId } from '../audio/index.ts';
 import {
   CREW_ROLES,
@@ -48,6 +48,7 @@ import {
   COMPUTE_SLOTS,
   computeRackRoofDropPoint,
   COOLING_SLOTS,
+  DESK_SEAT_TILE,
   DESK_STAND_TILE,
   DESK_TILE,
   DOOR_PICKUP_TILE,
@@ -83,9 +84,11 @@ import {
 import { createMaterialTextureAtlas } from './materialTextures.ts';
 import type { MaterialTextureAtlas } from './materialTextures.ts';
 import {
+  bakeCharacterAtlas,
   bakeHardwareAtlas,
   bakeOfficeAtlas,
   bakeRoomAtlas,
+  bakeVfxAtlas,
   OFFICE_PROP_PLACEMENTS,
   PixelAtlas,
   TRAY_WIRE_COLORS,
@@ -94,6 +97,7 @@ import {
 import {
   computeElectricalBuses,
   computeThermalField,
+  resolveThermalTileSpriteId,
 } from './tacticalOverlay.ts';
 import type { TacticalMachineSource } from './tacticalOverlay.ts';
 
@@ -112,7 +116,7 @@ interface TrafficParticle {
 }
 
 interface FxParticle {
-  readonly graphic: Graphics;
+  readonly sprite: Sprite;
   active: boolean;
   x: number;
   y: number;
@@ -122,10 +126,13 @@ interface FxParticle {
   maxLife: number;
   startScale: number;
   endScale: number;
+  frames: readonly Texture[];
+  fps: number;
+  animTime: number;
 }
 
 interface CodeParticle {
-  readonly label: Text;
+  readonly sprite: Sprite;
   active: boolean;
   x: number;
   y: number;
@@ -146,7 +153,8 @@ interface FloatingCheckmark {
 
 interface FloatingTextSlot {
   readonly container: Container;
-  readonly bg: Graphics;
+  readonly bubbleSprite: Sprite;
+  readonly bgFallback: Graphics;
   readonly label: Text;
   active: boolean;
   baseX: number;
@@ -156,7 +164,7 @@ interface FloatingTextSlot {
 }
 
 interface TacticalFlowDot {
-  readonly graphic: Graphics;
+  readonly sprite: Sprite;
   active: boolean;
   fromX: number;
   fromY: number;
@@ -306,6 +314,7 @@ export class ServerRoomScene {
   private readonly containmentFloorLayer = new Container();
   private readonly wallTrayLayer = new Container();
   private readonly wallFixtureLayer = new Container();
+  private readonly tacticalTileLayer = new Container();
   private readonly tacticalFloorLayer = new Graphics();
   private readonly doorLayer = new Container();
   private readonly slotHintLayer = new Container();
@@ -328,13 +337,13 @@ export class ServerRoomScene {
   private readonly overloadFlickerOverlay = new Graphics();
   private readonly blackoutOverlay = new Graphics();
   private readonly emergencyLightOverlay = new Graphics();
-  private readonly blackoutUpsBeacons: Graphics[] = [];
+  private readonly blackoutUpsBeacons: Sprite[] = [];
   private readonly roomLabelLayer = new Container();
 
-  // Pre-allocated electrical overload flashes, interactive cabinet glow/LED & blackout beacon (zero per-frame allocations)
-  private readonly electricalPanelFlash = new Graphics();
-  private readonly rackOverloadFlashes: Graphics[] = [];
-  private readonly emergencyBeaconGlow = new Graphics();
+  // Pre-allocated pixel-art electrical overload flashes, interactive cabinet glow/LED & blackout beacon (zero per-frame allocations)
+  private readonly electricalPanelFlash = new Sprite();
+  private readonly rackOverloadFlashes: Sprite[] = [];
+  private readonly emergencyBeaconGlow = new Sprite();
   private readonly electricalPanelHoverGlow = new Graphics();
   private readonly electricalPanelLed = new Graphics();
 
@@ -344,30 +353,14 @@ export class ServerRoomScene {
   private readonly doorBeaconGlow = new Graphics();
   private readonly doorBeacon = new Graphics();
 
-  // Persistent animated characters & staged delivery install overlays
-  private readonly engineerSprite = new DevOpsEngineerSprite();
+  // Persistent animated pixel-art characters & staged delivery install overlays
+  private readonly engineerSprite: DevOpsEngineerSprite;
   private readonly crewSprites: readonly {
     readonly roleId: CrewRoleId;
     readonly sprite: DevOpsEngineerSprite;
     readonly patrolStart: GridPoint;
-  }[] = CREW_ROLES.map((role, idx) => {
-    const startPts: readonly GridPoint[] = [
-      { gx: 2, gy: 2 },
-      { gx: 5, gy: 4 },
-      { gx: 7, gy: 7 },
-      { gx: 10, gy: 11 },
-    ];
-    const sprite = new DevOpsEngineerSprite({
-      hoodieColor: role.hoodieColorHex,
-      hoodieLightColor: role.hoodieLightColorHex,
-      accentColor: role.accentColorHex,
-    });
-    const pt = startPts[idx % startPts.length];
-    sprite.setGridPosition(pt.gx, pt.gy);
-    sprite.container.visible = false;
-    return { roleId: role.id, sprite, patrolStart: pt };
-  });
-  private readonly courierSprite = new CourierSprite();
+  }[];
+  private readonly courierSprite: CourierSprite;
   private readonly stagedInstallCrate = new Container();
   private readonly installProgressContainer = new Container();
   private readonly installProgressFill = new Graphics();
@@ -376,14 +369,29 @@ export class ServerRoomScene {
   private readonly trafficParticles: TrafficParticle[] = [];
   private readonly fxParticles: FxParticle[] = [];
   private readonly codeParticles: CodeParticle[] = [];
-  private readonly heatWaves: Graphics[] = [];
+  private readonly heatWaves: Sprite[] = [];
   private readonly heatWaveBasePoints: Point2D[] = [];
   private readonly checkmarks: FloatingCheckmark[] = [];
   private readonly floatingTexts: FloatingTextSlot[] = [];
   private readonly tacticalFlowDots: TacticalFlowDot[] = [];
 
+  // Cached VFX frame texture arrays (zero per-frame lookup/allocation)
+  private fxFlameFrames: Texture[] = [];
+  private fxSmokeFrames: Texture[] = [];
+  private fxSparkFrames: Texture[] = [];
+  private fxHeatFrames: Texture[] = [];
+  private fxHeatWaveFrames: Texture[] = [];
+  private fxSteamFrames: Texture[] = [];
+  private fxCoolFrames: Texture[] = [];
+  private fxDustFrames: Texture[] = [];
+  private fxStarFrames: Texture[] = [];
+  private fxCodeFrames: Texture[] = [];
+  private bubbleIncomeSmTex: Texture | null = null;
+  private bubbleIncomeLgTex: Texture | null = null;
+  private tacticalElecNodeTex: Texture | null = null;
+  private deskSteamEmitClock = 0;
+
   private readonly titleStyle: TextStyle;
-  private readonly codeStyle: TextStyle;
   private readonly spriteStyles: SpriteTextStyles;
   private readonly floatingTextStyle: TextStyle;
 
@@ -522,10 +530,38 @@ export class ServerRoomScene {
     this.onOpenPowerPanel = onOpenPowerPanel;
     this.onSceneSound = onSceneSound;
     this.materialAtlas = createMaterialTextureAtlas();
-    this.pixelAtlas = new PixelAtlas();
+    this.pixelAtlas = new PixelAtlas({ pageSize: 1024, maxPages: 1 });
     bakeRoomAtlas(this.pixelAtlas);
     bakeHardwareAtlas(this.pixelAtlas);
     bakeOfficeAtlas(this.pixelAtlas);
+    bakeCharacterAtlas(this.pixelAtlas);
+    bakeVfxAtlas(this.pixelAtlas);
+    this.pixelAtlas.flush();
+
+    this.engineerSprite = new DevOpsEngineerSprite({
+      personaId: 'engineer',
+      atlas: this.pixelAtlas,
+    });
+    this.crewSprites = CREW_ROLES.map((role, idx) => {
+      const startPts: readonly GridPoint[] = [
+        { gx: 2, gy: 2 },
+        { gx: 5, gy: 4 },
+        { gx: 7, gy: 7 },
+        { gx: 10, gy: 11 },
+      ];
+      const sprite = new DevOpsEngineerSprite({
+        personaId: role.id,
+        atlas: this.pixelAtlas,
+        hoodieColor: role.hoodieColorHex,
+        hoodieLightColor: role.hoodieLightColorHex,
+        accentColor: role.accentColorHex,
+      });
+      const pt = startPts[idx % startPts.length];
+      sprite.setGridPosition(pt.gx, pt.gy);
+      sprite.container.visible = false;
+      return { roleId: role.id, sprite, patrolStart: pt };
+    });
+    this.courierSprite = new CourierSprite(this.pixelAtlas);
 
     this.prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -547,14 +583,6 @@ export class ServerRoomScene {
       fontSize: 11.5,
       fontWeight: '800',
       fill: PALETTE.pillText,
-    });
-
-    this.codeStyle = new TextStyle({
-      fontFamily: monoFamily,
-      fontSize: 11,
-      fontWeight: '800',
-      fill: PALETTE.visor,
-      stroke: { color: PALETTE.outline, width: 3 },
     });
 
     this.spriteStyles = {
@@ -644,6 +672,7 @@ export class ServerRoomScene {
     );
     this.machineBadgeLayer.eventMode = 'none';
     this.machineBadgeLayer.sortableChildren = true;
+    this.tacticalTileLayer.eventMode = 'none';
     this.tacticalFloorLayer.eventMode = 'none';
     this.tacticalTopLayer.eventMode = 'none';
     this.tacticalTopLayer.addChild(
@@ -659,6 +688,7 @@ export class ServerRoomScene {
       this.containmentFloorLayer,
       this.wallTrayLayer,
       this.wallFixtureLayer,
+      this.tacticalTileLayer,
       this.tacticalFloorLayer,
       this.doorLayer,
       this.slotHintLayer,
@@ -1063,7 +1093,35 @@ export class ServerRoomScene {
   }
 
   private initPools(): void {
-    // 1. Pooled 2x2px wire micro-pulse packets (baked in PixelAtlas, zero thick borders or ovals)
+    const collectTex = (ids: readonly string[]): Texture[] => {
+      const out: Texture[] = [];
+      for (const id of ids) {
+        const tex = this.pixelAtlas.getTexture(id);
+        if (tex) out.push(tex);
+      }
+      return out;
+    };
+
+    this.fxFlameFrames = collectTex([
+      'fx:flame_0',
+      'fx:flame_1',
+      'fx:flame_2',
+      'fx:flame_3',
+    ]);
+    this.fxSmokeFrames = collectTex(['fx:smoke_0', 'fx:smoke_1', 'fx:smoke_2']);
+    this.fxSparkFrames = collectTex(['fx:spark_0', 'fx:spark_1']);
+    this.fxHeatFrames = collectTex(['fx:heat_0', 'fx:heat_1']);
+    this.fxHeatWaveFrames = collectTex(['fx:heat_wave_0', 'fx:heat_wave_1']);
+    this.fxSteamFrames = collectTex(['fx:steam_0', 'fx:steam_1']);
+    this.fxCoolFrames = collectTex(['fx:cool_0', 'fx:cool_1']);
+    this.fxDustFrames = collectTex(['fx:dust_0', 'fx:dust_1']);
+    this.fxStarFrames = collectTex(['fx:star_0']);
+    this.fxCodeFrames = collectTex(['fx:code_0', 'fx:code_1']);
+    this.bubbleIncomeSmTex = this.pixelAtlas.getTexture('bubble:income_sm');
+    this.bubbleIncomeLgTex = this.pixelAtlas.getTexture('bubble:income_lg');
+    this.tacticalElecNodeTex = this.pixelAtlas.getTexture('tactical:elec_node');
+
+    // 1. Pooled 2x2px wire micro-pulse packets (baked in PixelAtlas)
     const packetTex = this.pixelAtlas.getTexture('packet:white');
     for (let i = 0; i < MAX_TRAFFIC_PARTICLES; i++) {
       let visual: Sprite | Graphics;
@@ -1086,16 +1144,15 @@ export class ServerRoomScene {
       });
     }
 
-    // 2. Pooled FX sprites (A/C cold mist, PSU smoke/sparks, repair sparks, dust, coffee steam)
+    // 2. Pooled pixel-art FX sprites (flames, smoke, sparks, OC heat, steam, cool mist, dust, stars)
+    // Strictly pre-allocated: ZERO Graphics redraws or allocations inside ticker!
     for (let i = 0; i < MAX_FX_PARTICLES; i++) {
-      const g = new Graphics();
-      g.circle(0, 0, 5)
-        .fill({ color: 0xffffff })
-        .stroke({ color: PALETTE.outline, width: 1.2, alpha: 0.45 });
-      g.visible = false;
-      this.particleLayer.addChild(g);
+      const sprite = new Sprite();
+      sprite.anchor.set(0.5, 0.5);
+      sprite.visible = false;
+      this.particleLayer.addChild(sprite);
       this.fxParticles.push({
-        graphic: g,
+        sprite,
         active: false,
         x: 0,
         y: 0,
@@ -1104,21 +1161,22 @@ export class ServerRoomScene {
         life: 0,
         maxLife: 1,
         startScale: 1,
-        endScale: 0.2,
+        endScale: 0.4,
+        frames: this.fxDustFrames,
+        fps: 8,
+        animTime: 0,
       });
     }
 
-    // 2b. Pooled binary code particles ('0' / '1') emitted when working on laptop
+    // 2b. Pooled pixel binary code glyphs ('0' / '1') emitted when working on laptop / Debug Desk
     for (let i = 0; i < MAX_CODE_PARTICLES; i++) {
-      const label = new Text({
-        text: i % 2 === 0 ? '0' : '1',
-        style: this.codeStyle,
-      });
-      label.anchor.set(0.5, 0.5);
-      label.visible = false;
-      this.particleLayer.addChild(label);
+      const tex = this.fxCodeFrames[i % Math.max(1, this.fxCodeFrames.length)];
+      const sprite = new Sprite(tex);
+      sprite.anchor.set(0.5, 0.5);
+      sprite.visible = false;
+      this.particleLayer.addChild(sprite);
       this.codeParticles.push({
-        label,
+        sprite,
         active: false,
         x: 0,
         y: 0,
@@ -1129,34 +1187,32 @@ export class ServerRoomScene {
       });
     }
 
-    // 3. Pre-allocated heat shimmer waves for >= 36°C room overheating (smooth continuous scroll without tick resets)
+    // 3. Pre-allocated pixel heat shimmer strips for >= 36°C rooms (zero bezier Graphics)
     const waveTiles: readonly GridPoint[] = [
-      { gx: 3, gy: 2 },
-      { gx: 5, gy: 2 },
-      { gx: 4, gy: 4 },
-      { gx: 6, gy: 4 },
+      { gx: 5, gy: 3 },
+      { gx: 7, gy: 3 },
+      { gx: 6, gy: 6 },
+      { gx: 8, gy: 6 },
     ];
     for (let i = 0; i < HEAT_WAVE_COUNT; i++) {
-      const wave = new Graphics();
-      wave
-        .moveTo(0, 0)
-        .bezierCurveTo(10, -8, -10, -18, 4, -28)
-        .stroke({ color: 0xf97316, width: 2.5, alpha: 0.58 });
+      const tex = this.fxHeatWaveFrames[i % Math.max(1, this.fxHeatWaveFrames.length)];
+      const wave = new Sprite(tex);
+      wave.anchor.set(0.5, 0.9);
       const basePt = isoToScreen(
         waveTiles[i % waveTiles.length].gx,
         waveTiles[i % waveTiles.length].gy,
-        40,
+        56,
       );
       this.heatWaveBasePoints.push(basePt);
-      wave.position.set(basePt.x, basePt.y);
+      wave.position.set(Math.round(basePt.x), Math.round(basePt.y));
       wave.visible = false;
       this.heatWavesLayer.addChild(wave);
       this.heatWaves.push(wave);
     }
 
-    // 4. Pre-allocated green checkmark badges shown upon repair completion
+    // 4. Pre-allocated pixel-art green checkmark speech bubbles shown upon repair completion
     for (let i = 0; i < MAX_CHECKMARKS; i++) {
-      const container = createGreenCheckmarkBadge();
+      const container = createGreenCheckmarkBadge(this.pixelAtlas);
       this.overlayLayer.addChild(container);
       this.checkmarks.push({
         container,
@@ -1168,21 +1224,26 @@ export class ServerRoomScene {
       });
     }
 
-    // 5. Pre-allocated floating feedback & economic/milestone text pills (zero per-frame allocations)
+    // 5. Pre-allocated diegetic pixel speech bubbles (#F8FAFC + 1px #18222D + bottom pointer)
     for (let i = 0; i < MAX_FLOATING_TEXTS; i++) {
       const container = new Container();
-      const bg = new Graphics();
+      const bubbleSprite = new Sprite(this.bubbleIncomeSmTex ?? undefined);
+      bubbleSprite.anchor.set(0.5, 0.92);
+      const bgFallback = new Graphics();
+      bgFallback.visible = !this.bubbleIncomeSmTex;
       const label = new Text({
         text: '',
         style: this.floatingTextStyle,
       });
       label.anchor.set(0.5, 0.5);
-      container.addChild(bg, label);
+      label.position.set(0, -12);
+      container.addChild(bubbleSprite, bgFallback, label);
       container.visible = false;
       this.overlayLayer.addChild(container);
       this.floatingTexts.push({
         container,
-        bg,
+        bubbleSprite,
+        bgFallback,
         label,
         active: false,
         baseX: 0,
@@ -1192,82 +1253,52 @@ export class ServerRoomScene {
       });
     }
 
-    // 6. Pre-allocated chunky amber electrical overload flashes (wall breaker panel + up to 8 racks)
-    const drawAmberArcBurst = (g: Graphics, radius: number): void => {
-      g.circle(0, 0, radius * 1.35).fill({
-        color: PALETTE.power,
-        alpha: 0.28,
-      });
-      g.poly([
-        0,
-        -radius,
-        radius * 0.28,
-        -radius * 0.28,
-        radius,
-        0,
-        radius * 0.28,
-        radius * 0.28,
-        0,
-        radius,
-        -radius * 0.28,
-        radius * 0.28,
-        -radius,
-        0,
-        -radius * 0.28,
-        -radius * 0.28,
-      ])
-        .fill({ color: PALETTE.powerBright })
-        .stroke({ color: PALETTE.outline, width: 1.8 });
-      g.circle(0, 0, radius * 0.32).fill({ color: 0xfef3c7 });
-    };
-
-    drawAmberArcBurst(this.electricalPanelFlash, 10);
+    // 6. Pre-allocated pixel-art electrical arc bursts (wall breaker panel + up to 8 racks)
+    const arcTex = this.pixelAtlas.getTexture('fx:arc_burst');
+    if (arcTex) {
+      this.electricalPanelFlash.texture = arcTex;
+    }
+    this.electricalPanelFlash.anchor.set(0.5, 0.5);
     this.electricalPanelFlash.visible = false;
     this.overlayLayer.addChild(this.electricalPanelFlash);
 
     for (let i = 0; i < 8; i++) {
-      const flash = new Graphics();
-      drawAmberArcBurst(flash, 11);
+      const flash = new Sprite(arcTex ?? undefined);
+      flash.anchor.set(0.5, 0.5);
       flash.visible = false;
       this.overlayLayer.addChild(flash);
       this.rackOverloadFlashes.push(flash);
     }
 
-    // 7. Pre-allocated red emergency beacon strobe glow (centered on electrical cabinet status LED during blackout)
-    this.emergencyBeaconGlow
-      .circle(0, 0, 26)
-      .fill({ color: PALETTE.danger, alpha: 0.22 });
-    this.emergencyBeaconGlow
-      .circle(0, 0, 13)
-      .fill({ color: PALETTE.danger, alpha: 0.42 });
-    this.emergencyBeaconGlow
-      .circle(0, 0, 5.5)
-      .fill({ color: PALETTE.dangerSoft })
-      .stroke({ color: PALETTE.outline, width: 1.6 });
+    // 7. Pre-allocated pixel-art red emergency beacon halo (on electrical cabinet during blackout)
+    const redBeaconTex = this.pixelAtlas.getTexture('fx:beacon_red');
+    if (redBeaconTex) {
+      this.emergencyBeaconGlow.texture = redBeaconTex;
+    }
+    this.emergencyBeaconGlow.anchor.set(0.5, 0.5);
     this.emergencyBeaconGlow.visible = false;
     this.overlayLayer.addChild(this.emergencyBeaconGlow);
 
-    // 8. Pre-allocated wall electrical cabinet hover/tap highlight & live status LED (in doorLayer above walls)
+    // 8. Pre-allocated wall electrical cabinet hover/tap highlight & live status LED
     this.electricalPanelHoverGlow.alpha = 0;
     this.doorLayer.addChild(this.electricalPanelHoverGlow);
 
     this.electricalPanelLed
-      .circle(0, 0, 3)
+      .rect(-2, -2, 4, 4)
       .fill({ color: 0xffffff })
-      .stroke({ color: PALETTE.outline, width: 1.4 });
+      .stroke({ color: PALETTE.outline, width: 1 });
     this.electricalPanelLed.tint = PALETTE.ledGreen;
     this.doorLayer.addChild(this.electricalPanelLed);
 
-    // 9. Pre-allocated pooled tactical flow dots (Thermal airflow & Electrical bus current)
+    // 9. Pre-allocated pooled pixel tactical flow dots (Thermal airflow & Electrical bus current)
+    const flowDotTex = this.pixelAtlas.getTexture('tactical:flow_dot');
     for (let i = 0; i < MAX_TACTICAL_FLOW_DOTS; i++) {
-      const g = new Graphics();
-      g.circle(0, 0, 3.8)
-        .fill({ color: 0xffffff })
-        .stroke({ color: PALETTE.outline, width: 1.2 });
-      g.visible = false;
-      this.tacticalTopLayer.addChild(g);
+      const sprite = new Sprite(flowDotTex ?? undefined);
+      sprite.anchor.set(0.5, 0.5);
+      sprite.visible = false;
+      this.tacticalTopLayer.addChild(sprite);
       this.tacticalFlowDots.push({
-        graphic: g,
+        sprite,
         active: false,
         fromX: 0,
         fromY: 0,
@@ -1278,15 +1309,11 @@ export class ServerRoomScene {
       });
     }
 
-    // 10. Pre-allocated amber SAI beacons shining above blackout overlay to guide player during outages
+    // 10. Pre-allocated pixel amber SAI beacons shining above blackout overlay over yellow generators
+    const amberBeaconTex = this.pixelAtlas.getTexture('fx:beacon_amber');
     for (let i = 0; i < MAX_UPS_BLACKOUT_BEACONS; i++) {
-      const beacon = new Graphics();
-      beacon.circle(0, 0, 16).fill({ color: PALETTE.power, alpha: 0.24 });
-      beacon.circle(0, 0, 8).fill({ color: PALETTE.powerBright, alpha: 0.58 });
-      beacon
-        .circle(0, 0, 3.6)
-        .fill({ color: 0xfef3c7 })
-        .stroke({ color: PALETTE.outline, width: 1.2 });
+      const beacon = new Sprite(amberBeaconTex ?? undefined);
+      beacon.anchor.set(0.5, 0.5);
       beacon.visible = false;
       this.root.addChild(beacon);
       this.blackoutUpsBeacons.push(beacon);
@@ -1303,32 +1330,48 @@ export class ServerRoomScene {
     readonly y: number;
     readonly vx: number;
     readonly vy: number;
-    readonly tint: number;
+    readonly tint?: number;
     readonly maxLife: number;
     readonly startScale: number;
     readonly endScale: number;
-    readonly shape?: 'dot' | 'spark' | 'puff' | 'star';
+    readonly shape?: 'dot' | 'spark' | 'puff' | 'star' | 'flame' | 'smoke' | 'heat' | 'steam' | 'cool' | 'dust';
   }): void {
     const slot = this.fxParticles.find((p) => !p.active);
     if (!slot) return;
     const shape = config.shape ?? 'dot';
-    slot.graphic.clear();
-    if (shape === 'spark') {
-      slot.graphic
-        .poly([0, -5.2, 1.9, -1.2, 5.2, 0, 1.9, 1.2, 0, 5.2, -1.9, 1.2, -5.2, 0, -1.9, -1.2])
-        .fill({ color: 0xffffff });
-    } else if (shape === 'puff') {
-      slot.graphic
-        .circle(-2.2, 0.8, 3.6)
-        .fill({ color: 0xffffff, alpha: 0.72 })
-        .circle(2.4, -0.8, 4.1)
-        .fill({ color: 0xffffff, alpha: 0.62 });
+    let frames: Texture[] = this.fxDustFrames;
+    let fps = 8;
+    if (shape === 'flame') {
+      frames = this.fxFlameFrames;
+      fps = 10;
+    } else if (shape === 'smoke' || shape === 'puff') {
+      frames = this.fxSmokeFrames;
+      fps = 5;
+    } else if (shape === 'spark') {
+      frames = this.fxSparkFrames;
+      fps = 14;
+    } else if (shape === 'heat') {
+      frames = this.fxHeatFrames;
+      fps = 7;
+    } else if (shape === 'steam') {
+      frames = this.fxSteamFrames;
+      fps = 5;
+    } else if (shape === 'cool') {
+      frames = this.fxCoolFrames;
+      fps = 7;
     } else if (shape === 'star') {
-      slot.graphic
-        .poly([0, -6.2, 1.8, -1.8, 6.2, 0, 1.8, 1.8, 0, 6.2, -1.8, 1.8, -6.2, 0, -1.8, -1.8])
-        .fill({ color: 0xffffff });
-    } else {
-      slot.graphic.circle(0, 0, 3.2).fill({ color: 0xffffff });
+      frames = this.fxStarFrames;
+      fps = 6;
+    } else if (shape === 'dot' || shape === 'dust') {
+      frames = this.fxDustFrames;
+      fps = 6;
+    }
+
+    slot.frames = frames;
+    slot.fps = fps;
+    slot.animTime = 0;
+    if (frames.length > 0) {
+      slot.sprite.texture = frames[0];
     }
     slot.active = true;
     slot.x = config.x;
@@ -1339,27 +1382,33 @@ export class ServerRoomScene {
     slot.maxLife = config.maxLife;
     slot.startScale = config.startScale;
     slot.endScale = config.endScale;
-    slot.graphic.tint = config.tint;
-    slot.graphic.position.set(slot.x, slot.y);
-    slot.graphic.scale.set(slot.startScale);
-    slot.graphic.alpha = 0.88;
-    slot.graphic.visible = true;
+    slot.sprite.tint = shape === 'flame' || shape === 'smoke' || shape === 'spark' || shape === 'heat' || shape === 'steam' || shape === 'cool'
+      ? 0xffffff
+      : (config.tint ?? 0xffffff);
+    slot.sprite.position.set(Math.round(slot.x), Math.round(slot.y));
+    slot.sprite.scale.set(slot.startScale);
+    slot.sprite.alpha = shape === 'steam' ? 0.85 : 0.96;
+    slot.sprite.visible = true;
   }
 
   private spawnCodeParticle(x: number, y: number): void {
     const slot = this.codeParticles.find((p) => !p.active);
     if (!slot) return;
+    if (this.fxCodeFrames.length > 0) {
+      slot.sprite.texture =
+        this.fxCodeFrames[Math.floor(this.nextPseudoRand() * this.fxCodeFrames.length)];
+    }
     slot.active = true;
     slot.x = x + (this.nextPseudoRand() - 0.5) * 14;
     slot.y = y + (this.nextPseudoRand() - 0.5) * 6;
-    slot.vx = (this.nextPseudoRand() - 0.5) * 18;
-    slot.vy = -26 - this.nextPseudoRand() * 16;
+    slot.vx = (this.nextPseudoRand() - 0.5) * 14;
+    slot.vy = -22 - this.nextPseudoRand() * 14;
     slot.life = 0;
     slot.maxLife = 0.72;
-    slot.label.position.set(slot.x, slot.y);
-    slot.label.scale.set(0.85);
-    slot.label.alpha = 0.96;
-    slot.label.visible = true;
+    slot.sprite.position.set(Math.round(slot.x), Math.round(slot.y));
+    slot.sprite.scale.set(1);
+    slot.sprite.alpha = 0.96;
+    slot.sprite.visible = true;
   }
 
   private readonly emitEngineerFx = (
@@ -1367,40 +1416,27 @@ export class ServerRoomScene {
     x: number,
     y: number,
   ): void => {
-    const jitter = (this.nextPseudoRand() - 0.5) * 20;
+    const jitter = (this.nextPseudoRand() - 0.5) * 16;
     if (kind === 'dust') {
       this.spawnFxParticle({
         x,
         y,
-        vx: jitter * 0.7,
-        vy: -16 - this.nextPseudoRand() * 14,
-        tint: 0x94a3b8,
-        maxLife: 0.42,
-        startScale: 0.75,
-        endScale: 0.15,
-        shape: 'puff',
+        vx: jitter * 0.6,
+        vy: -12 - this.nextPseudoRand() * 10,
+        maxLife: 0.38,
+        startScale: 1.0,
+        endScale: 0.5,
+        shape: 'dust',
       });
     } else if (kind === 'spark') {
       this.spawnFxParticle({
         x,
         y,
-        vx: jitter * 2.6,
-        vy: -44 - this.nextPseudoRand() * 28,
-        tint: PALETTE.gold,
+        vx: jitter * 2.2,
+        vy: -36 - this.nextPseudoRand() * 20,
         maxLife: 0.34,
-        startScale: 0.65,
-        endScale: 0.1,
-        shape: 'spark',
-      });
-      this.spawnFxParticle({
-        x: x + (this.nextPseudoRand() - 0.5) * 6,
-        y: y + (this.nextPseudoRand() - 0.5) * 4,
-        vx: -jitter * 1.9,
-        vy: -32 - this.nextPseudoRand() * 22,
-        tint: PALETTE.powerBright,
-        maxLife: 0.28,
-        startScale: 0.48,
-        endScale: 0.08,
+        startScale: 1.0,
+        endScale: 0.6,
         shape: 'spark',
       });
     } else if (kind === 'code') {
@@ -1409,36 +1445,33 @@ export class ServerRoomScene {
       this.spawnFxParticle({
         x: x - 8,
         y,
-        vx: -26,
-        vy: -42,
-        tint: PALETTE.ledGreen,
+        vx: -20,
+        vy: -32,
         maxLife: 0.48,
-        startScale: 0.72,
-        endScale: 0.12,
+        startScale: 1.0,
+        endScale: 0.5,
         shape: 'star',
       });
       this.spawnFxParticle({
         x: x + 8,
         y,
-        vx: 26,
-        vy: -42,
-        tint: PALETTE.gold,
+        vx: 20,
+        vy: -32,
         maxLife: 0.48,
-        startScale: 0.72,
-        endScale: 0.12,
+        startScale: 1.0,
+        endScale: 0.5,
         shape: 'star',
       });
     } else {
       this.spawnFxParticle({
         x,
         y,
-        vx: jitter * 0.4,
-        vy: -24 - this.nextPseudoRand() * 10,
-        tint: 0xe2e8f0,
+        vx: jitter * 0.35,
+        vy: -18 - this.nextPseudoRand() * 8,
         maxLife: 0.85,
-        startScale: 0.55,
-        endScale: 1.15,
-        shape: 'puff',
+        startScale: 0.9,
+        endScale: 1.1,
+        shape: 'steam',
       });
     }
   };
@@ -1449,11 +1482,11 @@ export class ServerRoomScene {
       this.checkmarks.find((c) => !c.active) ?? this.checkmarks[0];
     if (!slot) return;
     slot.active = true;
-    slot.baseX = pos.x;
-    slot.baseY = pos.y;
+    slot.baseX = Math.round(pos.x);
+    slot.baseY = Math.round(pos.y);
     slot.life = 0;
-    slot.container.position.set(pos.x, pos.y);
-    slot.container.scale.set(0.3);
+    slot.container.position.set(slot.baseX, slot.baseY);
+    slot.container.scale.set(0.4);
     slot.container.alpha = 1;
     slot.container.visible = true;
   };
@@ -1471,32 +1504,64 @@ export class ServerRoomScene {
       );
     if (!slot) return;
 
-    const accentColor =
+    // Reference-style crisp pixel speech bubble text colors over #F8FAFC background
+    const textColor =
       tone === 'success'
-        ? PALETTE.networkBright
+        ? 0x15803d
         : tone === 'cooling'
-          ? PALETTE.coolingCold
+          ? 0x0369a1
           : tone === 'warning'
-            ? PALETTE.powerBright
-            : PALETTE.computeBright;
+            ? 0xb45309
+            : 0x0f172a;
 
     slot.label.text = text;
-    slot.label.tint = accentColor;
-    const width = Math.max(46, Math.ceil(slot.label.width) + 16);
-    const height = Math.max(20, Math.ceil(slot.label.height) + 8);
-    slot.bg.clear();
-    slot.bg
-      .roundRect(-width / 2, -height / 2, width, height, height / 2)
-      .fill({ color: PALETTE.pillBg, alpha: 0.95 })
-      .stroke({ color: accentColor, width: 2, alpha: 0.96 });
+    slot.label.tint = textColor;
+
+    const useLarge = text.length > 6;
+    const bubbleTex = useLarge ? this.bubbleIncomeLgTex : this.bubbleIncomeSmTex;
+    if (bubbleTex) {
+      slot.bubbleSprite.texture = bubbleTex;
+      slot.bubbleSprite.visible = true;
+      slot.bgFallback.visible = false;
+      slot.label.position.set(0, -12);
+    } else {
+      slot.bubbleSprite.visible = false;
+      slot.bgFallback.visible = true;
+      const width = Math.max(46, Math.ceil(slot.label.width) + 12);
+      slot.bgFallback.clear();
+      slot.bgFallback
+        .rect(-width / 2, -21, width, 17)
+        .fill({ color: 0xf8fafc })
+        .stroke({ color: PALETTE.outline, width: 1.5 });
+      slot.label.position.set(0, -12.5);
+    }
+
+    // Anti-overlap staggering against currently active bubbles
+    let baseX = Math.round(x);
+    let baseY = Math.round(y);
+    for (let pass = 0; pass < 3; pass++) {
+      let collided = false;
+      for (let i = 0; i < this.floatingTexts.length; i++) {
+        const other = this.floatingTexts[i];
+        if (!other.active || other === slot) continue;
+        if (
+          Math.abs(other.baseX - baseX) < 58 &&
+          Math.abs(other.baseY - baseY) < 26
+        ) {
+          baseY -= 26;
+          collided = true;
+        }
+      }
+      if (!collided) break;
+    }
 
     slot.active = true;
-    slot.baseX = x;
-    slot.baseY = y;
+    slot.baseX = baseX;
+    slot.baseY = baseY;
     slot.life = 0;
-    slot.maxLife = tone === 'warning' ? 1.25 : 1.85;
-    slot.container.position.set(x, y);
-    slot.container.scale.set(0.45);
+    slot.maxLife = tone === 'warning' ? 1.4 : 2.1;
+    slot.container.position.set(baseX, baseY);
+    slot.container.scale.set(0.6);
     slot.container.alpha = 1;
     slot.container.visible = true;
   }
@@ -2592,6 +2657,9 @@ export class ServerRoomScene {
 
   private redrawTacticalOverlay(): void {
     this.tacticalFloorLayer.clear();
+    for (const child of this.tacticalTileLayer.removeChildren()) {
+      child.destroy();
+    }
     this.tacticalDimOverlay.clear();
     this.tacticalBusGraphics.clear();
     for (const child of this.tacticalBadgesLayer.removeChildren()) {
@@ -2599,52 +2667,64 @@ export class ServerRoomScene {
     }
     for (let i = 0; i < this.tacticalFlowDots.length; i++) {
       this.tacticalFlowDots[i].active = false;
-      this.tacticalFlowDots[i].graphic.visible = false;
+      this.tacticalFlowDots[i].sprite.visible = false;
     }
 
     const state = this.state;
     if (!state || this.viewLens === 'normal') {
+      this.tacticalTileLayer.visible = false;
       this.tacticalFloorLayer.visible = false;
       this.tacticalTopLayer.visible = false;
       return;
     }
 
+    this.tacticalTileLayer.visible = true;
     this.tacticalFloorLayer.visible = true;
     this.tacticalTopLayer.visible = true;
 
     if (this.viewLens === 'thermal') {
       const field = computeThermalField(state, this.tacticalSources);
 
-      // 1. 8x8 translucent local thermal floor diamonds
+      // 1. 14x14 pixel-art Bayer 2x2 dithered thermal floor tiles (exact 64x32 isometric grid)
       for (const tile of field.tiles) {
         const c = isoToScreen(tile.gx, tile.gy);
-        drawIsoDiamond(
-          this.tacticalFloorLayer,
-          c.x,
-          c.y,
-          HALF_TILE_W - 2,
-          HALF_TILE_H - 1,
-        )
-          .fill({ color: tile.color, alpha: tile.alpha })
-          .stroke({ color: tile.color, width: 1, alpha: Math.min(0.7, tile.alpha + 0.16) });
+        const texId = resolveThermalTileSpriteId(tile.localTempC);
+        const tex = this.pixelAtlas.getTexture(texId);
+        if (tex) {
+          const sp = new Sprite(tex);
+          sp.anchor.set(0.5, 0.5);
+          sp.position.set(Math.round(c.x), Math.round(c.y));
+          sp.alpha = Math.min(0.88, Math.max(0.52, tile.alpha + 0.34));
+          this.tacticalTileLayer.addChild(sp);
+        } else {
+          drawIsoDiamond(
+            this.tacticalFloorLayer,
+            c.x,
+            c.y,
+            HALF_TILE_W - 2,
+            HALF_TILE_H - 1,
+          )
+            .fill({ color: tile.color, alpha: tile.alpha })
+            .stroke({ color: tile.color, width: 1, alpha: Math.min(0.7, tile.alpha + 0.16) });
+        }
       }
 
-      // 2. Cold airflow vectors from active A/C units + pooled cyan flow dots
+      // 2. Cold airflow vectors from active A/C units + pooled pixel flow dots
       let dotIdx = 0;
       for (const vec of field.coolingVectors) {
         const fromPt = isoToScreen(vec.fromGx, vec.fromGy, 54);
         const toPt = isoToScreen(vec.toGx, vec.toGy, 12);
         this.tacticalBusGraphics
-          .moveTo(fromPt.x, fromPt.y)
-          .lineTo(toPt.x, toPt.y)
-          .stroke({ color: PALETTE.outline, width: 4.2, alpha: 0.55 });
+          .moveTo(Math.round(fromPt.x), Math.round(fromPt.y))
+          .lineTo(Math.round(toPt.x), Math.round(toPt.y))
+          .stroke({ color: PALETTE.outline, width: 4, alpha: 0.55 });
         this.tacticalBusGraphics
-          .moveTo(fromPt.x, fromPt.y)
-          .lineTo(toPt.x, toPt.y)
+          .moveTo(Math.round(fromPt.x), Math.round(fromPt.y))
+          .lineTo(Math.round(toPt.x), Math.round(toPt.y))
           .stroke({
             color: vec.isTurbo ? 0xa5f3fc : PALETTE.coolingCold,
-            width: 2.2,
-            alpha: 0.9,
+            width: 2,
+            alpha: 0.92,
           });
 
         const dotsPerVec = Math.min(2, this.tacticalFlowDots.length - dotIdx);
@@ -2657,14 +2737,26 @@ export class ServerRoomScene {
           dot.toY = toPt.y;
           dot.progress = (k * 0.5) % 1;
           dot.speed = vec.isTurbo ? 0.95 : 0.62;
-          dot.graphic.tint = vec.isTurbo ? 0xa5f3fc : PALETTE.coolingCold;
-          dot.graphic.visible = true;
+          dot.sprite.tint = vec.isTurbo ? 0xa5f3fc : PALETTE.coolingCold;
+          dot.sprite.visible = true;
         }
       }
 
-      // 3. Compact rack/tower hotspot badges
-      for (const hotspot of field.hotspots) {
-        const pos = isoToScreen(hotspot.gx, hotspot.gy, 86);
+      // 3. Top 4 hottest non-overlapping rack/tower hotspot badges
+      const rankedHotspots = [...field.hotspots]
+        .sort((a, b) => b.localTempC - a.localTempC)
+        .slice(0, 4);
+      const placedBadgeCoords: { x: number; y: number }[] = [];
+      for (const hotspot of rankedHotspots) {
+        const pos = isoToScreen(hotspot.gx, hotspot.gy, 98);
+        let bx = Math.round(pos.x);
+        let by = Math.round(pos.y);
+        for (const prev of placedBadgeCoords) {
+          if (Math.abs(prev.x - bx) < 86 && Math.abs(prev.y - by) < 18) {
+            by = prev.y - 20;
+          }
+        }
+        placedBadgeCoords.push({ x: bx, y: by });
         const pill = createPillBadge({
           text: hotspot.text,
           style:
@@ -2672,14 +2764,14 @@ export class ServerRoomScene {
               ? this.spriteStyles.pillDangerMono
               : this.spriteStyles.pillMono,
           borderColor: hotspot.color,
-          padX: 6,
+          padX: 5,
           padY: 2,
         });
-        pill.position.set(pos.x, pos.y);
+        pill.position.set(bx, by);
         this.tacticalBadgesLayer.addChild(pill);
       }
     } else if (this.viewLens === 'electrical') {
-      // Subtle schematic contrast wash over the 8x8 floor diamond
+      // Subtle schematic contrast wash over the 14x14 floor diamond
       const topCorner = isoToScreen(-0.5, -0.5);
       const rightCorner = isoToScreen(GRID_SIZE - 0.5, -0.5);
       const bottomCorner = isoToScreen(GRID_SIZE - 0.5, GRID_SIZE - 0.5);
@@ -2695,7 +2787,7 @@ export class ServerRoomScene {
           leftCorner.x,
           leftCorner.y,
         ])
-        .fill({ color: 0x020617, alpha: 0.25 });
+        .fill({ color: 0x091426, alpha: 0.28 });
 
       const overlay = computeElectricalBuses(
         state,
@@ -2705,21 +2797,24 @@ export class ServerRoomScene {
 
       let dotIdx = 0;
       for (const seg of overlay.segments) {
-        const strokeWidth = seg.isPrimaryBus ? 3.2 : 2.2;
+        const strokeWidth = seg.isPrimaryBus ? 3 : 2;
         this.tacticalBusGraphics
-          .moveTo(seg.from.x, seg.from.y)
-          .lineTo(seg.to.x, seg.to.y)
-          .stroke({ color: PALETTE.outline, width: strokeWidth + 2.8, alpha: 0.72 });
+          .moveTo(Math.round(seg.from.x), Math.round(seg.from.y))
+          .lineTo(Math.round(seg.to.x), Math.round(seg.to.y))
+          .stroke({ color: PALETTE.outline, width: strokeWidth + 2, alpha: 0.72 });
         this.tacticalBusGraphics
-          .moveTo(seg.from.x, seg.from.y)
-          .lineTo(seg.to.x, seg.to.y)
+          .moveTo(Math.round(seg.from.x), Math.round(seg.from.y))
+          .lineTo(Math.round(seg.to.x), Math.round(seg.to.y))
           .stroke({ color: seg.color, width: strokeWidth, alpha: 0.94 });
 
-        // Endpoints
-        this.tacticalBusGraphics
-          .circle(seg.to.x, seg.to.y, 4.2)
-          .fill({ color: seg.color })
-          .stroke({ color: PALETTE.outline, width: 1.5 });
+        // Crisp pixel diamond endpoints
+        if (this.tacticalElecNodeTex) {
+          const node = new Sprite(this.tacticalElecNodeTex);
+          node.anchor.set(0.5, 0.5);
+          node.position.set(Math.round(seg.to.x), Math.round(seg.to.y));
+          node.tint = seg.color;
+          this.tacticalBadgesLayer.addChild(node);
+        }
 
         if (
           dotIdx < this.tacticalFlowDots.length &&
@@ -2734,8 +2829,8 @@ export class ServerRoomScene {
           dot.toY = seg.to.y;
           dot.progress = (dotIdx * 0.27) % 1;
           dot.speed = Math.min(1.25, 0.45 + seg.loadRatio * 0.55);
-          dot.graphic.tint = seg.color;
-          dot.graphic.visible = true;
+          dot.sprite.tint = seg.color;
+          dot.sprite.visible = true;
         }
 
         if (seg.label) {
@@ -2746,10 +2841,10 @@ export class ServerRoomScene {
                 ? this.spriteStyles.pillDangerMono
                 : this.spriteStyles.pillMono,
             borderColor: seg.color,
-            padX: 6,
+            padX: 5,
             padY: 2,
           });
-          pill.position.set(seg.to.x, seg.to.y - 26);
+          pill.position.set(Math.round(seg.to.x), Math.round(seg.to.y - 26));
           this.tacticalBadgesLayer.addChild(pill);
         }
       }
@@ -3341,20 +3436,20 @@ export class ServerRoomScene {
     }
     this.overloadFlickerOverlay.visible = isElectricalOverload;
 
-    // Night-blue blackout dimming (#061028 alpha 0.58) + red emergency lighting wash
+    // Deep slate-blue blackout dimming (#091426 alpha 0.50) + subtle red/amber emergency wash
     this.blackoutOverlay.clear();
     this.blackoutOverlay
       .rect(0, 0, w, h)
-      .fill({ color: 0x061028, alpha: 0.58 });
+      .fill({ color: 0x091426, alpha: 0.5 });
     this.blackoutOverlay.visible = isBreakerTripped;
 
     this.emergencyLightOverlay.clear();
     this.emergencyLightOverlay
       .rect(0, 0, w, h)
-      .fill({ color: 0x991b1b, alpha: 0.22 });
+      .fill({ color: 0x991b1b, alpha: 0.16 });
     this.emergencyLightOverlay
-      .ellipse(w * 0.5, h * 0.34, Math.max(w, h) * 0.48, Math.max(w, h) * 0.34)
-      .fill({ color: PALETTE.danger, alpha: 0.26 });
+      .ellipse(w * 0.5, h * 0.34, Math.max(w, h) * 0.44, Math.max(w, h) * 0.3)
+      .fill({ color: PALETTE.danger, alpha: 0.18 });
     this.emergencyLightOverlay.visible = isBreakerTripped;
   }
 
@@ -4915,9 +5010,6 @@ export class ServerRoomScene {
         anchor: cabinetHandle.packetAnchor,
         units: mountedUnits,
       });
-      if (mountedUnits.some((u) => u.category === 'power' && u.isPoweredOn)) {
-        this.upsWorldPoints.push(cabinetHandle.packetAnchor);
-      }
 
       // Map EVERY mounted unit (ToR switch, compute server, 2U Rack UPS) to its cabinet handle
       // so engineer pathing & floating repair feedback target this cabinet cleanly
@@ -5104,6 +5196,7 @@ export class ServerRoomScene {
         gy: recSlot.gy,
         elevation: recSlot.elevation,
         layer: recSlot.layer,
+        atlas: this.pixelAtlas,
         styles: this.spriteStyles,
       });
       // Hide pulsing wrench badge once engineer is already on their way to pick it up
@@ -5472,6 +5565,7 @@ export class ServerRoomScene {
     this.smokeEmitClock += animDt;
     this.overloadEmitClock += animDt;
     this.ocHeatEmitClock += animDt;
+    this.deskSteamEmitClock += animDt;
 
     // 0. Smooth camera focus / restore tween (easeInOutCubic) + damped camera shake (zero allocations)
     let needsCameraTransform = false;
@@ -5486,6 +5580,8 @@ export class ServerRoomScene {
       needsCameraTransform = true;
       if (rawT >= 1) {
         this.camTweenActive = false;
+        this.camX = Math.round(this.camX);
+        this.camY = Math.round(this.camY);
       }
     }
 
@@ -5496,6 +5592,8 @@ export class ServerRoomScene {
       if (this.shakeElapsed >= this.shakeDuration) {
         this.shakeIntensity = 0;
         this.shakeElapsed = 0;
+        this.camX = Math.round(this.camX);
+        this.camY = Math.round(this.camY);
         needsCameraTransform = true;
       } else {
         const decay = Math.exp(-this.shakeElapsed * 8.5);
@@ -5600,12 +5698,12 @@ export class ServerRoomScene {
             this.spawnFxParticle({
               x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 18,
               y: m.fxOrigin.y + (this.nextPseudoRand() - 0.5) * 8,
-              vx: (m.turboMode ? -46 : -34) - this.nextPseudoRand() * 20,
-              vy: (m.turboMode ? 28 : 22) + this.nextPseudoRand() * 14,
-              tint: m.turboMode ? 0x7dd3fc : PALETTE.coolingCold,
-              maxLife: m.turboMode ? 0.92 : 0.8,
-              startScale: m.turboMode ? 0.85 : 0.72,
-              endScale: 0.18,
+              vx: (m.turboMode ? -42 : -30) - this.nextPseudoRand() * 18,
+              vy: (m.turboMode ? 24 : 18) + this.nextPseudoRand() * 12,
+              maxLife: m.turboMode ? 0.85 : 0.72,
+              startScale: 1.0,
+              endScale: 0.7,
+              shape: 'cool',
             });
           }
         } else {
@@ -5659,41 +5757,40 @@ export class ServerRoomScene {
         }
       }
 
-      // Subtle warm air particles rising from Tier 2 (+40%) server ventilation grilles (pooled FX, zero allocations)
+      // Subtle pixel warm air wisps rising from Tier 2 (+40%) server ventilation grilles
       if (
         m.ocHeatOrigins &&
         m.isOperational &&
         !isBreakerTripped &&
-        this.ocHeatEmitClock >= 0.28
+        this.ocHeatEmitClock >= 0.32
       ) {
         for (let h = 0; h < m.ocHeatOrigins.length; h++) {
           const origin = m.ocHeatOrigins[h];
-          const tintRoll = this.nextPseudoRand();
-          const heatTint =
-            tintRoll < 0.45
-              ? PALETTE.ocHeatWarm
-              : tintRoll < 0.78
-                ? PALETTE.ocTier2
-                : PALETTE.ocTier2Glow;
           this.spawnFxParticle({
             x: origin.x + (this.nextPseudoRand() - 0.5) * 6,
             y: origin.y + (this.nextPseudoRand() - 0.5) * 3,
-            vx: (this.nextPseudoRand() - 0.5) * 12,
-            vy: -18 - this.nextPseudoRand() * 12,
-            tint: heatTint,
+            vx: (this.nextPseudoRand() - 0.5) * 10,
+            vy: -16 - this.nextPseudoRand() * 10,
             maxLife: 0.65,
-            startScale: 0.36,
-            endScale: 0.85,
+            startScale: 0.9,
+            endScale: 1.15,
+            shape: 'heat',
           });
         }
       }
 
-      // Alert badges pulsing (plus floating bob for DELIVERED_AT_DOOR wrench badges)
+      // Alert pixel speech bubbles gentle bob (respecting prefers-reduced-motion)
       if (m.alertBadge) {
-        const pulse = 1 + Math.sin(this.animClock * 7 + idx) * 0.14;
-        m.alertBadge.scale.set(pulse);
+        const bob = this.prefersReducedMotion
+          ? 0
+          : Math.round(Math.sin(this.animClock * 4.5 + idx) * 2);
         if (m.kind === 'doorCrate') {
-          m.alertBadge.position.y = -40 + Math.sin(this.animClock * 4.5 + idx) * 2.5;
+          m.alertBadge.position.y = -34 + bob;
+        } else {
+          const scalePulse = this.prefersReducedMotion
+            ? 1
+            : 1 + Math.sin(this.animClock * 5 + idx) * 0.05;
+          m.alertBadge.scale.set(scalePulse);
         }
       }
 
@@ -5702,22 +5799,63 @@ export class ServerRoomScene {
         m.danglingCable.rotation = Math.sin(this.animClock * 4.2 + idx) * 0.25;
       }
 
-      // PSU burnout dark smoke & electric sparks
-      if (m.incidentKind === 'psu_burnout' && this.smokeEmitClock >= 0.22) {
-        const isSpark = this.nextPseudoRand() < 0.38;
-        this.spawnFxParticle({
-          x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 14,
-          y: m.fxOrigin.y,
-          vx: (this.nextPseudoRand() - 0.5) * (isSpark ? 54 : 16),
-          vy: isSpark
-            ? -50 - this.nextPseudoRand() * 26
-            : -28 - this.nextPseudoRand() * 14,
-          tint: isSpark ? PALETTE.gold : 0x334155,
-          maxLife: isSpark ? 0.32 : 0.95,
-          startScale: isSpark ? 0.55 : 0.78,
-          endScale: isSpark ? 0.1 : 1.5,
-        });
+      // Fault / Overheat pixel flames, rising smoke & electric sparks (matching official reference)
+      if (
+        (m.incidentKind === 'psu_burnout' || m.incidentKind === 'overheat') &&
+        this.smokeEmitClock >= 0.24
+      ) {
+        const roll = this.nextPseudoRand();
+        if (roll < 0.48) {
+          this.spawnFxParticle({
+            x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 10,
+            y: m.fxOrigin.y + 4,
+            vx: (this.nextPseudoRand() - 0.5) * 6,
+            vy: -14 - this.nextPseudoRand() * 8,
+            maxLife: 0.65,
+            startScale: 1.1,
+            endScale: 0.85,
+            shape: 'flame',
+          });
+        } else if (roll < 0.8) {
+          this.spawnFxParticle({
+            x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 12,
+            y: m.fxOrigin.y - 2,
+            vx: (this.nextPseudoRand() - 0.5) * 12,
+            vy: -24 - this.nextPseudoRand() * 12,
+            maxLife: 0.95,
+            startScale: 0.9,
+            endScale: 1.25,
+            shape: 'smoke',
+          });
+        } else {
+          this.spawnFxParticle({
+            x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 12,
+            y: m.fxOrigin.y + 2,
+            vx: (this.nextPseudoRand() - 0.5) * 44,
+            vy: -38 - this.nextPseudoRand() * 20,
+            maxLife: 0.34,
+            startScale: 1.0,
+            endScale: 0.6,
+            shape: 'spark',
+          });
+        }
       }
+    }
+
+    // Subtle pixel coffee steam rising from the DevOps Desk ceramic mug
+    if (this.deskHandle && this.deskSteamEmitClock >= 0.95) {
+      this.deskSteamEmitClock = 0;
+      const deskPt = isoToScreen(DESK_TILE.gx, DESK_TILE.gy);
+      this.spawnFxParticle({
+        x: deskPt.x + 15,
+        y: deskPt.y - 31,
+        vx: (this.nextPseudoRand() - 0.5) * 4,
+        vy: -14 - this.nextPseudoRand() * 6,
+        maxLife: 0.95,
+        startScale: 0.85,
+        endScale: 1.1,
+        shape: 'steam',
+      });
     }
 
     const anyTurboCooling = this.machineHandles.some(
@@ -5731,48 +5869,44 @@ export class ServerRoomScene {
         (this.state?.room.hasColdAisleContainment ||
           this.state?.hasColdAisleContainment)
       ) {
-        const aisleGx = 2.8 + this.nextPseudoRand() * 3.4;
-        const aisleGy = 2.1 + this.nextPseudoRand() * 1.0;
-        const mistPos = isoToScreen(aisleGx, aisleGy, 36 + this.nextPseudoRand() * 34);
+        const aisleGx = 5.2 + this.nextPseudoRand() * 3.0;
+        const aisleGy = 4.1 + this.nextPseudoRand() * 1.1;
+        const mistPos = isoToScreen(aisleGx, aisleGy, 34 + this.nextPseudoRand() * 26);
         this.spawnFxParticle({
           x: mistPos.x,
           y: mistPos.y,
-          vx: -18 - this.nextPseudoRand() * 14,
-          vy: 10 + this.nextPseudoRand() * 10,
-          tint: PALETTE.coolingCold,
-          maxLife: 0.78,
-          startScale: 0.65,
-          endScale: 0.16,
+          vx: -14 - this.nextPseudoRand() * 12,
+          vy: 8 + this.nextPseudoRand() * 8,
+          maxLife: 0.72,
+          startScale: 1.0,
+          endScale: 0.6,
+          shape: 'cool',
         });
       }
       this.acEmitClock = 0;
     }
-    if (this.smokeEmitClock >= 0.22) {
+    if (this.smokeEmitClock >= 0.24) {
       this.smokeEmitClock = 0;
     }
-    if (this.ocHeatEmitClock >= 0.28) {
+    if (this.ocHeatEmitClock >= 0.32) {
       this.ocHeatEmitClock = 0;
     }
 
-    // 2b. Electrical overload amber sparks on wall breaker panel & rack cabinets (zero allocations, pooled FX)
-    if (isElectricalOverload && this.overloadEmitClock >= 0.14) {
+    // 2b. Electrical overload pixel sparks on wall breaker panel & rack cabinets (zero allocations)
+    if (isElectricalOverload && this.overloadEmitClock >= 0.18) {
       this.overloadEmitClock = 0;
 
-      // Amber sparks bursting tightly contained around the wall electrical cabinet
-      for (let s = 0; s < 2; s++) {
-        this.spawnFxParticle({
-          x: this.electricalPanelPoint.x + (this.nextPseudoRand() - 0.5) * 10,
-          y: this.electricalPanelPoint.y + (this.nextPseudoRand() - 0.5) * 9,
-          vx: (this.nextPseudoRand() - 0.5) * 48,
-          vy: -22 - this.nextPseudoRand() * 28,
-          tint: s === 0 ? PALETTE.powerBright : PALETTE.gold,
-          maxLife: 0.22 + this.nextPseudoRand() * 0.14,
-          startScale: 0.52,
-          endScale: 0.1,
-        });
-      }
+      this.spawnFxParticle({
+        x: this.electricalPanelPoint.x + (this.nextPseudoRand() - 0.5) * 10,
+        y: this.electricalPanelPoint.y + (this.nextPseudoRand() - 0.5) * 9,
+        vx: (this.nextPseudoRand() - 0.5) * 40,
+        vy: -20 - this.nextPseudoRand() * 22,
+        maxLife: 0.28,
+        startScale: 1.0,
+        endScale: 0.6,
+        shape: 'spark',
+      });
 
-      // Cycle across installed 5U rack cabinets (or compute units) for amber overload sparks
       let rackCount = 0;
       for (let idx = 0; idx < this.machineHandles.length; idx++) {
         const m = this.machineHandles[idx];
@@ -5789,14 +5923,14 @@ export class ServerRoomScene {
           if (m.kind === 'rackCabinet5u' || m.kind === 'rack1u' || m.kind === 'rack2u' || m.kind === 'tower') {
             if (seen === pickIndex) {
               this.spawnFxParticle({
-                x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 20,
-                y: m.fxOrigin.y - 6 + (this.nextPseudoRand() - 0.5) * 14,
-                vx: (this.nextPseudoRand() - 0.5) * 82,
-                vy: -42 - this.nextPseudoRand() * 38,
-                tint: PALETTE.powerBright,
-                maxLife: 0.3 + this.nextPseudoRand() * 0.15,
-                startScale: 0.65,
-                endScale: 0.1,
+                x: m.fxOrigin.x + (this.nextPseudoRand() - 0.5) * 18,
+                y: m.fxOrigin.y - 4 + (this.nextPseudoRand() - 0.5) * 12,
+                vx: (this.nextPseudoRand() - 0.5) * 60,
+                vy: -34 - this.nextPseudoRand() * 24,
+                maxLife: 0.34,
+                startScale: 1.0,
+                endScale: 0.6,
+                shape: 'spark',
               });
               break;
             }
@@ -5861,26 +5995,34 @@ export class ServerRoomScene {
       p.visual.position.set(Math.round(px), Math.round(py));
     }
 
-    // 4. Advance Pooled FX Particles
+    // 4. Advance Pooled Pixel-Art FX Particles (frame swap only, ZERO allocations)
     for (let i = 0; i < this.fxParticles.length; i++) {
       const p = this.fxParticles[i];
       if (!p.active) continue;
       p.life += animDt;
       if (p.life >= p.maxLife) {
         p.active = false;
-        p.graphic.visible = false;
+        p.sprite.visible = false;
         continue;
+      }
+      p.animTime += animDt;
+      if (p.frames.length > 1) {
+        const frameIdx = Math.floor(p.animTime * p.fps) % p.frames.length;
+        const nextTex = p.frames[frameIdx];
+        if (p.sprite.texture !== nextTex) {
+          p.sprite.texture = nextTex;
+        }
       }
       const t = p.life / p.maxLife;
       p.x += p.vx * animDt;
       p.y += p.vy * animDt;
-      p.graphic.position.set(p.x, p.y);
+      p.sprite.position.set(Math.round(p.x), Math.round(p.y));
       const sc = p.startScale + (p.endScale - p.startScale) * t;
-      p.graphic.scale.set(sc);
-      p.graphic.alpha = (1 - t) * 0.88;
+      p.sprite.scale.set(sc);
+      p.sprite.alpha = (1 - t * 0.72) * 0.96;
     }
 
-    // 4b. Advance Pooled Binary Code Particles ('0' / '1')
+    // 4b. Advance Pooled Pixel Binary Code Glyphs ('0' / '1')
     const codeDt = this.debugMode ? Math.max(animDt, dt) : animDt;
     for (let i = 0; i < this.codeParticles.length; i++) {
       const cp = this.codeParticles[i];
@@ -5888,15 +6030,14 @@ export class ServerRoomScene {
       cp.life += codeDt;
       if (cp.life >= cp.maxLife) {
         cp.active = false;
-        cp.label.visible = false;
+        cp.sprite.visible = false;
         continue;
       }
       const t = cp.life / cp.maxLife;
       cp.x += cp.vx * codeDt;
       cp.y += cp.vy * codeDt;
-      cp.label.position.set(cp.x, cp.y);
-      cp.label.scale.set(0.85 + t * 0.25);
-      cp.label.alpha = (1 - t) * 0.96;
+      cp.sprite.position.set(Math.round(cp.x), Math.round(cp.y));
+      cp.sprite.alpha = (1 - t) * 0.96;
     }
 
     // 5. Advance Floating Green Checkmarks (✓)
@@ -5910,13 +6051,13 @@ export class ServerRoomScene {
         continue;
       }
       const u = c.life / c.maxLife;
-      const popScale = u < 0.2 ? 0.4 + (u / 0.2) * 0.8 : 1.2 - ((u - 0.2) / 0.8) * 0.2;
+      const popScale = u < 0.2 ? 0.4 + (u / 0.2) * 0.7 : 1.1 - ((u - 0.2) / 0.8) * 0.1;
       c.container.scale.set(popScale);
-      c.container.position.set(c.baseX, c.baseY - u * 26);
+      c.container.position.set(Math.round(c.baseX), Math.round(c.baseY - u * 22));
       c.container.alpha = u > 0.65 ? Math.max(0, 1 - (u - 0.65) / 0.35) : 1;
     }
 
-    // 5b. Advance Pooled Floating Maintenance Feedback Texts (zero allocations!)
+    // 5b. Advance Pooled Diegetic Pixel Speech Bubbles (zero allocations!)
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const f = this.floatingTexts[i];
       if (!f.active) continue;
@@ -5928,31 +6069,34 @@ export class ServerRoomScene {
       }
       const u = f.life / f.maxLife;
       const popScale =
-        u < 0.14
-          ? 0.45 + (u / 0.14) * 0.67
-          : u < 0.26
-            ? 1.12 - ((u - 0.14) / 0.12) * 0.12
+        u < 0.12
+          ? 0.6 + (u / 0.12) * 0.48
+          : u < 0.24
+            ? 1.08 - ((u - 0.12) / 0.12) * 0.08
             : 1.0;
       const easeOutLift = 1 - (1 - u) * (1 - u);
       f.container.scale.set(popScale);
-      f.container.position.set(f.baseX, f.baseY - easeOutLift * 38);
-      f.container.alpha = u > 0.68 ? Math.max(0, 1 - (u - 0.68) / 0.32) : 1;
+      f.container.position.set(Math.round(f.baseX), Math.round(f.baseY - easeOutLift * 22));
+      f.container.alpha = u > 0.72 ? Math.max(0, 1 - (u - 0.72) / 0.28) : 1;
     }
 
-    // 6. Smooth continuous thermal shimmer waves when room >= 36°C (zero jitter, zero allocations)
+    // 6. Smooth pixel heat shimmer strips when room >= 36°C (zero jitter, zero allocations)
     const isHot = this.state.room.temperatureC >= 36;
     if (isHot) {
-      this.thermalOverlay.alpha = 0.72 + Math.sin(this.animClock * 4.5) * 0.28;
+      this.thermalOverlay.alpha = this.prefersReducedMotion
+        ? 0.75
+        : 0.72 + Math.sin(this.animClock * 4.5) * 0.28;
       for (let i = 0; i < this.heatWaves.length; i++) {
         const wave = this.heatWaves[i];
         const base = this.heatWaveBasePoints[i];
         wave.visible = true;
-        const rise = (this.animClock * 24 + i * 18) % 52;
-        wave.position.set(
-          base.x + Math.sin(this.animClock * 2.4 + i * 1.3) * 3.2,
-          base.y - rise,
-        );
-        wave.alpha = Math.sin((rise / 52) * Math.PI) * 0.65;
+        if (this.fxHeatWaveFrames.length > 1 && !this.prefersReducedMotion) {
+          const frameIdx = Math.floor(this.animClock * 6 + i) % this.fxHeatWaveFrames.length;
+          wave.texture = this.fxHeatWaveFrames[frameIdx];
+        }
+        const rise = (this.animClock * 20 + i * 16) % 44;
+        wave.position.set(Math.round(base.x), Math.round(base.y - rise));
+        wave.alpha = Math.sin((rise / 44) * Math.PI) * 0.72;
       }
     } else {
       this.thermalOverlay.alpha = 1;
@@ -5961,18 +6105,18 @@ export class ServerRoomScene {
       }
     }
 
-    // 6a. Animate pooled tactical overlay flow dots (cooling vectors / live electrical buses)
+    // 6a. Animate pooled pixel tactical overlay flow dots (cooling vectors / live electrical buses)
     if (this.viewLens !== 'normal') {
       const flowDt = isPaused ? dt * 0.25 : dt;
       for (let i = 0; i < this.tacticalFlowDots.length; i++) {
         const dot = this.tacticalFlowDots[i];
         if (!dot.active) continue;
         dot.progress = (dot.progress + flowDt * dot.speed) % 1;
-        dot.graphic.position.set(
-          dot.fromX + (dot.toX - dot.fromX) * dot.progress,
-          dot.fromY + (dot.toY - dot.fromY) * dot.progress,
+        dot.sprite.position.set(
+          Math.round(dot.fromX + (dot.toX - dot.fromX) * dot.progress),
+          Math.round(dot.fromY + (dot.toY - dot.fromY) * dot.progress),
         );
-        dot.graphic.alpha = 0.35 + Math.sin(dot.progress * Math.PI) * 0.65;
+        dot.sprite.alpha = 0.45 + Math.sin(dot.progress * Math.PI) * 0.55;
       }
     }
 
@@ -6387,6 +6531,171 @@ export class ServerRoomScene {
         speedMultiplier: state.speed || 1,
       },
     };
+  }
+
+  /**
+   * Returns PixelAtlas VRAM and sprite metrics for QA diagnostics.
+   */
+  public getAtlasStats(): {
+    readonly pages: number;
+    readonly vramBytes: number;
+    readonly spriteCount: number;
+  } {
+    return {
+      pages: this.pixelAtlas.getPageCount(),
+      vramBytes: this.pixelAtlas.getVramBytes(),
+      spriteCount: this.pixelAtlas.getSpriteIds().length,
+    };
+  }
+
+  /**
+   * Deterministically stages Phase 3 visual QA showcase presets (dev-only helper).
+   */
+  public stagePhase3Showcase(
+    preset: 'crew' | 'debug' | 'blackout' | 'thermal',
+  ): void {
+    if (this.destroyed) return;
+    if (preset === 'crew') {
+      this.setViewLens('normal');
+      this.setDebugMode(false);
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 6.2,
+        gy: 7.4,
+        dir: 'ne',
+        pose: 'laptop_0',
+      });
+      const crewPoses: readonly {
+        readonly roleId: CrewRoleId;
+        readonly gx: number;
+        readonly gy: number;
+        readonly dir: 'se' | 'sw' | 'ne' | 'nw';
+        readonly pose: 'laptop_0' | 'wrench_0' | 'carry_0' | 'coffee_0';
+      }[] = [
+        { roleId: 'junior_ops', gx: 5.0, gy: 7.0, dir: 'ne', pose: 'carry_0' },
+        { roleId: 'sre_oncall', gx: 6.0, gy: 4.1, dir: 'ne', pose: 'laptop_0' },
+        { roleId: 'thermal_hw_eng', gx: 7.2, gy: 7.0, dir: 'ne', pose: 'wrench_0' },
+        { roleId: 'cloud_architect', gx: 10.6, gy: 12.1, dir: 'sw', pose: 'coffee_0' },
+      ];
+      for (const spec of crewPoses) {
+        const slot = this.crewSprites.find((c) => c.roleId === spec.roleId);
+        if (slot) {
+          slot.sprite.container.visible = true;
+          slot.sprite.setPoseOverrideForShowcase({
+            gx: spec.gx,
+            gy: spec.gy,
+            dir: spec.dir,
+            pose: spec.pose,
+          });
+        }
+      }
+      this.courierSprite.setShowcasePose(2.6, 6.2, 'se', 'push_loaded_0');
+
+      // Spawn crisp diegetic income bubbles well separated above racks
+      const b1 = isoToScreen(5, 3, 108);
+      const b2 = isoToScreen(7, 6, 114);
+      this.spawnFloatingText(b1.x, b1.y, '+$150', 'success');
+      this.spawnFloatingText(b2.x, b2.y, '+$450', 'success');
+      // Freeze their pop scale at 1.0 for sharp screenshot readability
+      for (const f of this.floatingTexts) {
+        if (f.active) {
+          f.life = 0.7;
+          f.container.scale.set(1);
+          f.container.alpha = 1;
+        }
+      }
+      this.focusWorldPoint(6.2, 6.2, 0.72, 26);
+    } else if (preset === 'debug') {
+      this.setViewLens('normal');
+      this.setDebugMode(true);
+      this.courierSprite.clearShowcasePose();
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: DESK_SEAT_TILE.gx,
+        gy: DESK_SEAT_TILE.gy,
+        dir: 'ne',
+        pose: 'sit_debug_0',
+        zIndexOverride: DESK_TILE.gx + DESK_TILE.gy + 0.36,
+      });
+      const deskPt = isoToScreen(DESK_TILE.gx, DESK_TILE.gy);
+      this.spawnCodeParticle(deskPt.x + 8, deskPt.y - 44);
+      this.spawnCodeParticle(deskPt.x - 4, deskPt.y - 50);
+      this.spawnFxParticle({
+        x: deskPt.x + 15,
+        y: deskPt.y - 31,
+        vx: 0,
+        vy: -8,
+        maxLife: 2,
+        startScale: 1,
+        endScale: 1,
+        shape: 'steam',
+      });
+      this.focusWorldPoint(11.15, 11.4, 2.0, 26);
+    } else if (preset === 'blackout') {
+      this.setViewLens('normal');
+      this.setDebugMode(false);
+      this.courierSprite.clearShowcasePose();
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 5.0,
+        gy: 7.4,
+        dir: 'ne',
+        pose: 'wrench_0',
+      });
+      // Seed visible flames, smoke, sparks on fault racks and OC2 heat wisps
+      for (const m of this.machineHandles) {
+        if (m.incidentKind === 'psu_burnout' || m.incidentKind === 'overheat') {
+          this.spawnFxParticle({
+            x: m.fxOrigin.x,
+            y: m.fxOrigin.y + 4,
+            vx: 0,
+            vy: -4,
+            maxLife: 2,
+            startScale: 1.35,
+            endScale: 1.35,
+            shape: 'flame',
+          });
+          this.spawnFxParticle({
+            x: m.fxOrigin.x + 3,
+            y: m.fxOrigin.y - 10,
+            vx: 0,
+            vy: -6,
+            maxLife: 2,
+            startScale: 1.25,
+            endScale: 1.25,
+            shape: 'smoke',
+          });
+          this.spawnFxParticle({
+            x: m.fxOrigin.x - 8,
+            y: m.fxOrigin.y + 2,
+            vx: -8,
+            vy: -12,
+            maxLife: 2,
+            startScale: 1.2,
+            endScale: 1.2,
+            shape: 'spark',
+          });
+        }
+        if (m.ocHeatOrigins) {
+          for (const origin of m.ocHeatOrigins) {
+            this.spawnFxParticle({
+              x: origin.x,
+              y: origin.y - 2,
+              vx: 0,
+              vy: -6,
+              maxLife: 2,
+              startScale: 1.15,
+              endScale: 1.15,
+              shape: 'heat',
+            });
+          }
+        }
+      }
+      this.updateAtmosphereOverlays();
+      this.resetCamera();
+    } else if (preset === 'thermal') {
+      this.setDebugMode(false);
+      this.courierSprite.clearShowcasePose();
+      this.setViewLens('thermal');
+      this.resetCamera();
+    }
   }
 
   public destroy(): void {

@@ -250,6 +250,16 @@ export function PixiCanvas({
                   elevation?: number,
                 ) => void;
                 readonly resetCamera: () => void;
+                readonly setViewLens: (lens: TacticalViewLens) => void;
+                readonly setDebugMode: (active: boolean) => void;
+                readonly stagePhase3Showcase: (
+                  preset: 'crew' | 'debug' | 'blackout' | 'thermal',
+                ) => void;
+                readonly getAtlasStats: () => {
+                  readonly pages: number;
+                  readonly vramBytes: number;
+                  readonly spriteCount: number;
+                };
                 readonly getCameraState: () => {
                   readonly x: number;
                   readonly y: number;
@@ -268,6 +278,21 @@ export function PixiCanvas({
             resetCamera: () => {
               sceneRef.current?.resetCamera();
             },
+            setViewLens: (lens) => {
+              sceneRef.current?.setViewLens(lens);
+            },
+            setDebugMode: (active) => {
+              sceneRef.current?.setDebugMode(active);
+            },
+            stagePhase3Showcase: (preset) => {
+              sceneRef.current?.stagePhase3Showcase(preset);
+            },
+            getAtlasStats: () =>
+              sceneRef.current?.getAtlasStats() ?? {
+                pages: 0,
+                vramBytes: 0,
+                spriteCount: 0,
+              },
             getCameraState: () =>
               sceneRef.current?.getCameraState() ?? {
                 x: 0,

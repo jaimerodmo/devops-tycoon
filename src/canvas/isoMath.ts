@@ -134,7 +134,7 @@ export function computeRackRoofDropPoint(gx: number, gy: number): RackDropAnchor
 
 export const DESK_TILE: GridPoint = { gx: 11, gy: 11 };
 export const DESK_STAND_TILE: GridPoint = { gx: 10, gy: 11 };
-export const DESK_SEAT_TILE: GridPoint = { gx: 11.25, gy: 11.2 };
+export const DESK_SEAT_TILE: GridPoint = { gx: 11.18, gy: 11.65 };
 export const DOOR_WALL_GY = 5.5;
 
 /**

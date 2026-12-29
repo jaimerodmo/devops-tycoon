@@ -215,37 +215,45 @@ async function main() {
       mobile: true,
     });
 
-    // 1. Mobile Era 2 full view
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=era2` });
+    // 1. Phase 3 — Crew, Engineer, Courier with cart & diegetic bubbles
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_crew` });
     await waitForShowcaseReady(cdp);
-    await sleep(650);
-    const camEra2 = await cdp.eval('window.__DEVOPS_VISUAL_QA__.getCameraState()');
-    console.log('[visual-qa] era2 camera:', JSON.stringify(camEra2));
-    await saveScreenshot(cdp, 'mobile-era2-full.png');
+    await sleep(350);
+    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('crew')");
+    const atlasStats = await cdp.eval('window.__DEVOPS_VISUAL_QA__.getAtlasStats()');
+    console.log('[visual-qa] atlas stats:', JSON.stringify(atlasStats));
+    await sleep(450);
+    await saveScreenshot(cdp, 'phase3-crew-and-bubbles.png');
 
-    // 2. Mobile Era 3 full view
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=era3` });
+    // 2. Phase 3 — Close zoom on DevOps Office with seated Engineer in Debug mode
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_debug` });
     await waitForShowcaseReady(cdp);
-    await sleep(650);
-    const camEra3 = await cdp.eval('window.__DEVOPS_VISUAL_QA__.getCameraState()');
-    console.log('[visual-qa] era3 camera:', JSON.stringify(camEra3));
-    await saveScreenshot(cdp, 'mobile-era3-full.png');
+    await sleep(350);
+    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('debug')");
+    await sleep(450);
+    await saveScreenshot(cdp, 'phase3-zoom-office-debug.png');
 
-    // 3. Close zoom on racks, overhead trays & cold aisle containment
-    await cdp.eval('window.__DEVOPS_VISUAL_QA__.focusWorldPoint(6.5, 4.7, 1.32, 48)');
-    await sleep(400);
-    await saveScreenshot(cdp, 'zoom-racks-and-aisle.png');
+    // 3. Phase 3 — Blackout emergency atmosphere, pixel flames/smoke & OC2 particles
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_blackout` });
+    await waitForShowcaseReady(cdp);
+    await sleep(350);
+    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('blackout')");
+    await sleep(450);
+    await saveScreenshot(cdp, 'phase3-blackout-and-faults.png');
 
-    // 4. Close zoom on yellow industrial generators & DevOps Office
-    await cdp.eval('window.__DEVOPS_VISUAL_QA__.focusWorldPoint(7.8, 11.4, 0.72, 16)');
-    await sleep(400);
-    await saveScreenshot(cdp, 'zoom-generators-and-office.png');
+    // 4. Phase 3 — Pixel-art Bayer-dithered thermal tactical lens + 0.25 tray auto-fade
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase3_thermal` });
+    await waitForShowcaseReady(cdp);
+    await sleep(350);
+    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('thermal')");
+    await sleep(450);
+    await saveScreenshot(cdp, 'phase3-thermal-lens.png');
 
     if (cdp.errors.length > 0) {
       console.error('[visual-qa] Browser errors detected:\n' + cdp.errors.join('\n'));
       process.exitCode = 1;
     } else {
-      console.log('[visual-qa] All 4 captures completed with 0 browser errors.');
+      console.log('[visual-qa] All 4 Phase 3 captures completed with 0 browser errors.');
     }
   } finally {
     if (cdp) cdp.close();
@@ -256,6 +264,7 @@ async function main() {
     } catch {
       // Ignore cleanup errors
     }
+    process.exit(process.exitCode ?? 0);
   }
 }
 

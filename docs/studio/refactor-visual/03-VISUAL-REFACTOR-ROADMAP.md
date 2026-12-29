@@ -2,7 +2,7 @@
 
 > **Orquestación:** `01-game-director` · `07-art-director-pixi` (Gatekeeper Visual) · `09-qa-playtest-lead` (Gatekeeper Técnico y QA)  
 > **Ejecución por Disciplina:** `03-gameplay-level` · `05-ux-ui-designer` · `06-engine-architect` · `07-art-director-pixi` · `08-audio-juice` · `09-qa-playtest-lead`  
-> **Estado:** **FASE 0–1 MERGED EN `main` · FASE 2 IMPLEMENTADA (`feat/visual-v3-phase2-hardware-catalog`) — GATE 2 APROBADO, PENDIENTE DE REVISIÓN CEO**
+> **Estado:** **FASES 0–2 MERGED EN `main` · FASE 3 IMPLEMENTADA (`feat/visual-v3-phase3-characters-vfx`) — GATE 3 APROBADO, PENDIENTE DE REVISIÓN CEO**
 
 ---
 
@@ -85,8 +85,8 @@
      - Lentes `thermal` y `electrical` en `src/canvas/tacticalOverlay.ts` adaptadas a baldosas `64×32` con tramado pixelado y atenuación automática (`alpha 0.25`) de bandejas aéreas.
      - Cámara con *integer-snapping* al terminar easing/pan para nitidez absoluta.
 - **Art & Quality Gate 3 (Obligatorio antes de Fase 4):**
-  - [ ] **`07-art-director-pixi`:** Revisión de siluetas y animaciones de los 6 personajes (sin clipping en racks ni tabique de oficina), claridad de globos diegéticos y transición suave entre vistas normal/térmica/eléctrica/apagón.
-  - [ ] **`09-qa-playtest-lead`:** Verificación estricta de pool `<= 40` partículas, `0` alocaciones en `ticker`, `prefers-reduced-motion` probado, 60 FPS objetivo sin *stutter* en cámara/zoom y `typecheck`/`lint`/`test`/`build` en verde.
+  - [x] **`07-art-director-pixi`:** Revisión de siluetas y animaciones de los 6 personajes (sin clipping en racks ni tabique de oficina), claridad de globos diegéticos y transición suave entre vistas normal/térmica/eléctrica/apagón.
+  - [x] **`09-qa-playtest-lead`:** Verificación estricta de pool `<= 40` partículas, `0` alocaciones en `ticker`, `prefers-reduced-motion` probado, 60 FPS objetivo sin *stutter* en cámara/zoom y `typecheck`/`lint`/`test`/`build` en verde.
 
 ---
 

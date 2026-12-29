@@ -402,3 +402,40 @@
 - **Rúbrica Binaria Final (`390×844`):** Generadores amarillos pixel-art **`PASS`** · Racks/torres/clima pixel-art nítido **`PASS`** · Oficina DevOps completa (tabiques cutaway, ventanal, puerta, 2 escritorios, sillas, cafetera, pizarra, expendedora) **`PASS`** · Encuadre móvil `390×844` **`PASS`** · Depth sorting limpio **`PASS`**.
 - **Invariante estricto verificado:** **`0` cambios** en `src/engine/`, `src/data/`, `src/services/` y `api/`.
 
+---
+
+## Art & Quality Gate 3 — Refactor Visual v3.0 Fase 3 (Personajes Pixel-Art, Globos Diegéticos, VFX, Atmósfera y Lentes Tácticas)
+
+- **Rama:** `feat/visual-v3-phase3-characters-vfx` (desde `main`)
+- **Fecha:** 2026-12-29
+- **Estado:** **`APPROVED`** — pendiente de revisión del CEO antes de arrancar Fase 4 (Rediseño UI React v3.0)
+- **Firmas:** `07-art-director-pixi` · `08-audio-juice` · `03-gameplay-level` · `09-qa-playtest-lead` · `01-game-director`
+
+### Entregables Certificados
+- `src/canvas/pixelArt/characterBakery.ts`: Personajes pixel-art HD 4-dir (`se`, `sw`, `ne`, `nw`) con paletas indexadas, *hue-shifting* (cero `#000000`) y *sel-out* `1px` `#18222D` para Ingeniero Principal (`idle`, `walk_0..3`, `carry_0..1`, `laptop_0..1`, `wrench_0..1`, `coffee_0..1`, `sit_debug_0..1`, `lockout`), 4 roles de `CREW_ROLES` con accesorios propios (`junior_ops` gorra/lanyard, `sre_oncall` pager/laptop verde, `thermal_hw_eng` gafas/chaleco reflectante/llave, `cloud_architect` gafas/ultrabook) y `Courier` empujando carro/plataforma azul con 2 cajas o vacío.
+- `src/canvas/pixelArt/vfxBakery.ts`: Globos diegéticos `#F8FAFC` con borde `1px` `#18222D` y puntero inferior (`alert_warn`, `alert_danger`, `wrench`, `disk`, `cable`, `check`, `income_sm`, `income_lg`), partículas pixeladas (`flame_0..3`, `smoke_0..2`, `spark_0..1`, `heat_0..1`, `heat_wave_0..1`, `steam_0..1`, `cool_0..1`, `dust_0..1`, `star_0`, `code_0..1`, `beacon_red`, `beacon_amber`, `arc_burst`) y tiles térmicos isométricos `64×32` con tramado Bayer 2×2.
+- Reescritura completa de `src/canvas/DevOpsEngineerSprite.ts` y `src/canvas/CourierSprite.ts` (eliminación total de rigs vectoriales legacy; `0` `new Graphics()` y `0` alocaciones en `update()`).
+- `src/canvas/ServerRoomScene.ts`, `src/canvas/hardwareSprites.ts`, `src/canvas/tacticalOverlay.ts`, `src/canvas/isoMath.ts`: atlas único `1024×1024`, pool estricto `<= 40` partículas (`16 + 20 + 4 = 40`), globos anti-solape, llamas/humo/chispas en fallos, vapor de café, balizas ámbar filtradas estrictamente a generadores amarillos (`hw_ups_floor`), cámara *integer-snapped* tras *easing/shake*, lente térmica pixel-perfect con auto-fade `alpha 0.25` de bandejas y `DESK_SEAT_TILE` alineado a `(11.18, 11.65)`.
+
+### Registro del Bucle Autónomo de Auto-Inspección Visual (`390×844`, `DPR 2`)
+
+| Ronda | Hallazgos de `07-art-director-pixi` | Correcciones Aplicadas | Resultado |
+| :-: | :--- | :--- | :-: |
+| **Ronda 1** | `phase3-crew-and-bubbles.png` ya excelente (Courier con carro, Crew, globos `+$150`/`+$450`/`!`/llave). Detectados 3 ajustes clave: (1) `monitorGlow` flotaba alto sobre los monitores y `chairBack` algo desplazado en `phase3-zoom-office-debug.png`; (2) 2 balizas ámbar de apagón caían sobre racks (2U UPS internos) en lugar de solo generadores amarillos; (3) pills térmicas algo juntas en `phase3-thermal-lens.png` y `walk_3` igual a `walk_1`. | `glowSp.position.set(0, -31)` + `chairBack` alineado a `(chairPos.x - 1, chairPos.y + 1)`; filtro de `upsWorldPoints` solo a `hw_ups_floor`; `blackoutOverlay` alpha `0.40`; top 4 hotspots térmicos escalonados; `walk_3` diferenciado (`bob = -2`); `+$150`/`+$450` ajustados sobre racks; `process.exit()` limpio en `scripts/visual-qa.mjs`. | **3/5 PASS** |
+| **Ronda 2** | Debug Desk **perfecto** (DevOps sentado en silla con glow cian flush en monitores y rostro + `0`/`1` pixelados), apagón **perfecto** (3 balizas ámbar clavadas en los 3 generadores amarillos + llama/humo en R5). Único detalle: borde derecho de `+4.8u · 38°C` ligeramente tocado por `+1.5u · 35°C`. | Umbral horizontal anti-solape de badges térmicos ampliado de `62px` a `86px`. | **4/5 PASS** |
+| **Ronda 3** | Las 4 capturas limpias, nítidas y sin solapes (`+1.5u · 35°C`, `+4.8u · 38°C`, `+6.4u · 40°C`, `+2.0u · 31°C` 100% legibles). `0` errores de consola/runtime en navegador. | Sin cambios pendientes. | **5/5 PASS** |
+
+### Rúbrica Binaria Final (`390×844`)
+- [x] **PASS** — DevOps, 4 roles de Crew y Repartidor con carro en Pixel Art HD proporcionado (cero sprites vectoriales antiguos y ojos bien separados).
+- [x] **PASS** — DevOps en modo Debug sentado correctamente frente a los monitores sin solapes rotos con silla o mesa.
+- [x] **PASS** — Globos diegéticos (`+$150`, `+$450`, `!`, llave) nítidos, estilo pixel-art y sin amontonarse.
+- [x] **PASS** — Llamas/humo/partículas pixeladas, atmósfera de apagón (con generadores amarillos protagonistas) y lente térmica Bayer 2×2 se leen limpias y nítidas en `390×844`.
+- [x] **PASS** — *Depth sorting* impecable (personajes detrás/delante de racks, oficinas, respaldo de silla y bandejas).
+
+### Métricas Técnicas Verificadas
+- **PixelAtlas VRAM:** `1` página `1024×1024` = **`4,194,304 bytes` (`4.00 MB <= 4 MB`)**, `431` sprites empaquetados, `0` solapes.
+- **Pool de partículas:** `MAX_TRAFFIC_PARTICLES (16) + MAX_FX_PARTICLES (20) + MAX_CODE_PARTICLES (4) = 40 <= 40`.
+- **Invariante core:** **`0` archivos modificados** en `src/engine/`, `src/data/`, `src/services/` y `api/`.
+- **Validación pre-PR:** `npm run typecheck` **PASS** · `npm run lint` (`oxlint --deny-warnings`, 133 files) **PASS** · `npm test` (**39/39 suites, 266/266 tests PASS**) · `npm run build` (**1.07s PASS**).
+
+
