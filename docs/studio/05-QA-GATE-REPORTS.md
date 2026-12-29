@@ -362,5 +362,29 @@
 - **Etiquetas despejadas y placa de Era sin colisión:** placa corta `ERA X · <escenario>` reubicada arriba-izquierda (`gx = -0.4, gy = 2.2`) lejos de `+ / -`; `updateMachineBadgeVisibility()` muestra badges solo al acercar zoom, seleccionar/enfocar o ante incidente/estado offline; `ZONA ENERGÍA` reducida a 1 etiqueta.
 - **Re-verificación:** `npm run typecheck` **PASS** (0 errores) · `npm run lint` **PASS** (0 warnings / 0 errores en 125 archivos) · `npm test` **PASS** (`37/37` archivos · `255/255` tests, incl. certificación de contención interior `14×14` en `pixelArtFoundation.test.ts` y `196` tiles en `canvasPhase3.test.tsx`) · `npm run build` **PASS** (`905` módulos en `1.17s`) · **0 cambios** en `src/engine/`, `src/data/`, `src/services/` y `api/`.
 
+---
 
+## REFACTOR VISUAL v3.0 · ART & QUALITY GATE 2 — Catálogo de Hardware, Contención y Oficina DevOps en Pixel Art HD
 
+- **Fecha:** 2026-12-29
+- **Rama:** `feat/visual-v3-phase2-hardware-catalog` (desde `main`, PR #60 merged)
+- **Agentes Participantes:** `07-art-director-pixi` (`hardwareBakery.ts`, `officeBakery.ts`, migración pixel-art de `hardwareSprites.ts`, contención de pasillo frío pixel-art), `03-gameplay-level` (disposición progresiva Era 1–4 de Oficina DevOps sin bloquear BFS), `09-qa-playtest-lead` (`hardwareOfficeCatalog.test.ts`, verificación VRAM `<= 4 MB`, estados y firma Gate 2), `01-game-director` (ratificación Gate 2).
+
+### 1. Matriz de Validación Técnica (v3.0 · Gate 2)
+
+| Check | Comando / Criterio | Resultado | Evidencia |
+| :--- | :--- | :---: | :--- |
+| **TypeScript (`app` + `node strict`)** | `npm run typecheck` | **PASS** | `0` errores |
+| **Lint Estricto (`--deny-warnings`)** | `npm run lint` (`oxlint --deny-warnings`) | **PASS** | **`0` warnings y `0` errores** en `128` archivos (`547ms`, `116` reglas) |
+| **Vitest Suite Completa** | `npm test` (`vitest run`) | **PASS** | **`38/38` archivos · `261/261` tests en verde** (`22.24s`), incl. `hardwareOfficeCatalog.test.ts` (`4/4`), `pixelArtFoundation.test.ts` (`7/7`), `canvasPhase2Redesign.test.ts` (`5/5`), `canvasPhase3.test.tsx` (`5/5`) |
+| **Production Build** | `npm run build` (`tsc -b && vite build`) | **PASS** | `dist/` generado en `1.12s` (`907` módulos): `index.js` `237.44 kB` (`59.48 kB` gzip), `game-canvas.js` `489.17 kB` (`136.95 kB` gzip), `vendor-pixi.js` `561.78 kB` (`161.23 kB` gzip) |
+| **Invariante Motor & Guardados** | `git diff --stat main -- src/engine src/data src/services api` | **PASS** | **`0` archivos modificados**; `CURRENT_SAVE_VERSION` y Supabase 100% intactos |
+| **Modularidad & Deuda Eliminada** | `hardwareBakery.ts` + `officeBakery.ts` + `hardwareSprites.ts` | **PASS** | `ServerRoomScene.ts` solo `+80` líneas; `hardwareSprites.ts` **`-2.850` líneas netas** (`0` llamadas a `drawIsoBox(`, `0` `new TextStyle(`) |
+| **Catálogo, Estados & VRAM (`<= 4 MB`)** | `src/canvas/pixelArt/hardwareOfficeCatalog.test.ts` | **PASS** | `ALL_HARDWARE` + `5U` + contención + oficina horneados en `<= 3` páginas `512×512` (`<= 3 MB <= 4 MB` VRAM), `0` solapamientos, `0` píxeles `#000000` opacos, sel-out `#18222D` y `destroy()` limpio; variantes `ON/OFF/OC1/OC2/FAULT` (+ `BATTERY` en generador amarillo) 100% distintas |
+| **Oficina Progresiva & Colisiones BFS** | `OFFICE_PROP_PLACEMENTS` (Decision D4) | **PASS** | 7 props escalados de Era 1 a Era 4 estrictamente dentro de `OFFICE_BOUNDS`, sin colisiones con `DESK_TILE`, doorway ni slots hardware; BFS llega intacto a `DESK_STAND_TILE` |
+| **Ticker Cero Alocaciones** | `ServerRoomScene.ts` (`m.animatedSprites`) | **PASS** | Ventiladores de torres y doble ventilador de `CRAC`/`Chiller`/`DTC` animados por intercambio de `Texture` pre-horneada respetando `prefers-reduced-motion` |
+
+### 2. Veredicto Art & Quality Gate 2 (v3.0)
+- **Bloqueantes `P0`/`P1` abiertos:** **`0`**.
+- **Estado:** **`APPROVED — PENDIENTE DE REVISIÓN DEL CEO (DEPLOY PREVIEW MÓVIL) ANTES DE FASE 3`**
+- **Firmado:** `07-art-director-pixi` · `09-qa-playtest-lead` · **Ratificado:** `01-game-director`
