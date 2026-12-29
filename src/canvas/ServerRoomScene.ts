@@ -83,7 +83,10 @@ import {
 import { createMaterialTextureAtlas } from './materialTextures.ts';
 import type { MaterialTextureAtlas } from './materialTextures.ts';
 import {
+  bakeHardwareAtlas,
+  bakeOfficeAtlas,
   bakeRoomAtlas,
+  OFFICE_PROP_PLACEMENTS,
   PixelAtlas,
   TRAY_WIRE_COLORS,
   TRAY_WIRE_ROWS,
@@ -520,6 +523,8 @@ export class ServerRoomScene {
     this.materialAtlas = createMaterialTextureAtlas();
     this.pixelAtlas = new PixelAtlas();
     bakeRoomAtlas(this.pixelAtlas);
+    bakeHardwareAtlas(this.pixelAtlas);
+    bakeOfficeAtlas(this.pixelAtlas);
 
     this.prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -2912,6 +2917,38 @@ export class ServerRoomScene {
         .stroke({ color: 0xe0f2fe, width: 1, alpha: 0.14 });
     }
 
+    // 3b. Overlay pre-baked pixel-art Bayer-dithered skylight roof tiles & sliding glass doors
+    const roofTileTex = this.pixelAtlas.getTexture('hw:containment:roof');
+    if (roofTileTex) {
+      for (let gx = 5; gx <= 8; gx++) {
+        for (let gy = 4; gy <= 5; gy++) {
+          const tilePt = isoToScreen(gx, gy, roofElevation);
+          const tileSp = new Sprite(roofTileTex);
+          tileSp.anchor.set(0.5, 0.5);
+          tileSp.position.set(Math.round(tilePt.x), Math.round(tilePt.y));
+          this.containmentLayer.addChild(tileSp);
+        }
+      }
+    }
+    const doorTex = this.pixelAtlas.getTexture('hw:containment:door');
+    if (doorTex) {
+      const backDoorSp = new Sprite(doorTex);
+      backDoorSp.anchor.set(0.5, 0.5);
+      backDoorSp.position.set(
+        Math.round((rfTL.x + flBL.x) * 0.5),
+        Math.round((rfTL.y + flBL.y) * 0.5),
+      );
+      this.containmentBackLayer.addChild(backDoorSp);
+
+      const frontDoorSp = new Sprite(doorTex);
+      frontDoorSp.anchor.set(0.5, 0.5);
+      frontDoorSp.position.set(
+        Math.round((rfTR.x + flBR.x) * 0.5),
+        Math.round((rfTR.y + flBR.y) * 0.5),
+      );
+      this.containmentLayer.addChild(frontDoorSp);
+    }
+
     this.containmentLayer.addChild(topG);
   }
 
@@ -4333,6 +4370,7 @@ export class ServerRoomScene {
       gx: DESK_TILE.gx,
       gy: DESK_TILE.gy,
       installedCount,
+      atlas: this.pixelAtlas,
       styles: this.spriteStyles,
     });
     if (this.deskHandle.monitorGlow) {
@@ -4346,6 +4384,23 @@ export class ServerRoomScene {
       }
     }
     this.blockedTiles.add(tileKey(DESK_TILE.gx, DESK_TILE.gy));
+
+    // 1b. Progressive Era 1-4 DevOps Office & Breakroom pixel-art props (Decision D4)
+    const currentEra = state?.currentEra ?? 1;
+    for (const prop of OFFICE_PROP_PLACEMENTS) {
+      if (prop.minEra > currentEra) continue;
+      const propTex = this.pixelAtlas.getTexture(prop.spriteId);
+      if (!propTex) continue;
+      const propPt = isoToScreen(prop.gx, prop.gy);
+      const propSp = new Sprite(propTex);
+      propSp.anchor.set(0.5, 0.84);
+      propSp.position.set(Math.round(propPt.x), Math.round(propPt.y));
+      propSp.zIndex = prop.gx + prop.gy + prop.zOffset;
+      this.sortableLayer.addChild(propSp);
+      if (prop.blocksTile) {
+        this.blockedTiles.add(tileKey(prop.gx, prop.gy));
+      }
+    }
 
     if (!state) return;
 
@@ -4469,6 +4524,7 @@ export class ServerRoomScene {
         isSelected:
           this.selectedRackId === null && unit.id === this.selectedHardwareId,
         hasIncident: incidentHardwareIds.has(unit.id),
+        atlas: this.pixelAtlas,
         styles: this.spriteStyles,
       });
       registerMachine(handle);
@@ -4520,6 +4576,8 @@ export class ServerRoomScene {
         roomTempC: tempC,
         isSelected:
           this.selectedRackId === null && unit.id === this.selectedHardwareId,
+        hasIncident: incidentHardwareIds.has(unit.id),
+        atlas: this.pixelAtlas,
         styles: this.spriteStyles,
       });
       registerMachine(handle);
@@ -4619,6 +4677,8 @@ export class ServerRoomScene {
         hasIncident: rackHasIncident,
         incidentKind: rackIncidentKind,
         ecoModeActive: state.room.ecoModeActive,
+        isBreakerTripped: state.room.isBreakerTripped,
+        atlas: this.pixelAtlas,
         styles: this.spriteStyles,
       });
       registerMachine(cabinetHandle);
@@ -4702,6 +4762,7 @@ export class ServerRoomScene {
               isSelected,
               hasIncident,
               ecoModeActive: state.room.ecoModeActive,
+              atlas: this.pixelAtlas,
               styles: this.spriteStyles,
             })
           : buildIsoRackServerSprite({
@@ -4711,6 +4772,7 @@ export class ServerRoomScene {
               isSelected,
               hasIncident,
               ecoModeActive: state.room.ecoModeActive,
+              atlas: this.pixelAtlas,
               styles: this.spriteStyles,
             });
       registerMachine(handle);
@@ -4762,6 +4824,9 @@ export class ServerRoomScene {
         gy: slot.gy,
         isSelected:
           this.selectedRackId === null && unit.id === this.selectedHardwareId,
+        hasIncident: incidentHardwareIds.has(unit.id),
+        isBreakerTripped: state.room.isBreakerTripped,
+        atlas: this.pixelAtlas,
         styles: this.spriteStyles,
       });
       registerMachine(handle);
@@ -5281,6 +5346,21 @@ export class ServerRoomScene {
         const spinRate = m.turboMode ? 18.0 : 9.5;
         for (let rIdx = 0; rIdx < m.fanRotors.length; rIdx++) {
           m.fanRotors[rIdx].rotation = this.animClock * spinRate + rIdx * 0.9;
+        }
+      }
+
+      // Pixel-art animated fan rotor frames (zero allocations, texture swap only)
+      if (m.animatedSprites && !this.prefersReducedMotion) {
+        for (let a = 0; a < m.animatedSprites.length; a++) {
+          const anim = m.animatedSprites[a];
+          if (anim.activeOnly && !m.isOperational) continue;
+          const frameIdx =
+            Math.floor(this.animClock * anim.fps + anim.phaseOffset) %
+            anim.frames.length;
+          const nextTex = anim.frames[frameIdx];
+          if (anim.sprite.texture !== nextTex) {
+            anim.sprite.texture = nextTex;
+          }
         }
       }
 

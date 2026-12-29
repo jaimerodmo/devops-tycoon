@@ -2,7 +2,7 @@
 
 > **Orquestación:** `01-game-director` · `07-art-director-pixi` (Gatekeeper Visual) · `09-qa-playtest-lead` (Gatekeeper Técnico y QA)  
 > **Ejecución por Disciplina:** `03-gameplay-level` · `05-ux-ui-designer` · `06-engine-architect` · `07-art-director-pixi` · `08-audio-juice` · `09-qa-playtest-lead`  
-> **Estado:** **FASE 0 APROBADA (D1–D5) · FASE 1 IMPLEMENTADA (`feat/visual-v3-phase1-foundation`) — GATE 1 APROBADO, PENDIENTE DE REVISIÓN CEO**
+> **Estado:** **FASE 0–1 MERGED EN `main` · FASE 2 IMPLEMENTADA (`feat/visual-v3-phase2-hardware-catalog`) — GATE 2 APROBADO, PENDIENTE DE REVISIÓN CEO**
 
 ---
 
@@ -64,8 +64,8 @@
   3. **Contención de Pasillo Frío (`hasColdAisleContainment`):** arcos y techo de cristal pixelado translúcido con tramado Bayer sobre el pasillo central de rejillas perforadas.
   4. Migración de `src/canvas/hardwareSprites.ts` a sprites pre-horneados con LEDs/ventiladores actualizados *in-place* y hitboxes táctiles `>= 44×44px` en pantalla móvil.
 - **Art & Quality Gate 2 (Obligatorio antes de Fase 3):**
-  - [ ] **`07-art-director-pixi`:** Revisión visual del catálogo completo (14 hardware + 5U + oficina + contención); diferenciación instantánea a golpe de vista entre `ON`, `OFF`, `OC1`, `OC2` y `FAULT` en `375×812`; cero solapamiento visual de bandejas sobre LEDs de racks.
-  - [ ] **`09-qa-playtest-lead`:** Verificación de VRAM de atlas (`<= 4 MB`), `0` alocaciones en `ticker`, depth sorting limpio (`zIndex = (gx + gy) * 100 + subLayer`), todos los hitboxes clicables sin solapamientos y `typecheck`/`lint`/`test`/`build` en verde.
+  - [x] **`07-art-director-pixi`:** Revisión visual del catálogo completo (14 hardware + 5U + oficina + contención); diferenciación instantánea a golpe de vista entre `ON`, `OFF`, `OC1`, `OC2` y `FAULT` en `375×812`; cero solapamiento visual de bandejas sobre LEDs de racks.
+  - [x] **`09-qa-playtest-lead`:** Verificación de VRAM de atlas (`<= 4 MB`), `0` alocaciones en `ticker`, depth sorting limpio (`zIndex = (gx + gy) * 100 + subLayer`), todos los hitboxes clicables sin solapamientos y `typecheck`/`lint`/`test`/`build` en verde.
 
 ---
 
