@@ -266,6 +266,7 @@ export function computeStructuralSpritesSignature(
   return [
     selectedHardwareId ?? '',
     selectedRackId ?? '',
+    state.currentEra,
     state.room.roomTier,
     state.room.ecoModeActive ? 1 : 0,
     state.room.powerZoneUnlocked ? 1 : 0,
@@ -1785,24 +1786,69 @@ export class ServerRoomScene {
     const isCompact = this.viewportW < 700;
     const topSafe = isCompact ? 132 : 116;
     const bottomSafe = isCompact ? 86 : 78;
-    const usableW = Math.max(240, this.viewportW - 12);
+    const usableW = Math.max(240, this.viewportW - 10);
     const usableH = Math.max(240, this.viewportH - topSafe - bottomSafe);
 
     // 14x14 isometric CPD world span at 64x32 tiles: width ~920px, height ~565px.
-    const fitW = usableW / (isCompact ? 860 : 940);
-    const fitH = usableH / 580;
+    // On mobile (390x844), frame tightly (~0.50 zoom) so generators, racks, cooling & office fill width unclipped.
+    const fitW = usableW / (isCompact ? 760 : 940);
+    const fitH = usableH / (isCompact ? 520 : 580);
     this.defaultZoom = Math.max(
       MIN_ZOOM,
       Math.min(
-        isCompact ? 0.62 : 1.05,
-        isCompact ? Math.min(fitW, fitH * 1.15) : Math.min(fitW, fitH) * 1.02,
+        isCompact ? 0.54 : 1.05,
+        isCompact ? Math.min(fitW, fitH) : Math.min(fitW, fitH) * 1.02,
       ),
     );
     this.camZoom = this.defaultZoom;
     this.camX = this.viewportW / 2;
-    this.camY = topSafe + usableH * 0.5 - 155 * this.camZoom;
+    this.camY = topSafe + usableH * 0.49 - (isCompact ? 175 : 155) * this.camZoom;
     this.cameraUserMoved = false;
     this.applyCameraTransform();
+  }
+
+  /**
+   * Moves the isometric camera immediately onto a grid coordinate (used by dev visual QA captures).
+   */
+  public focusWorldPoint(
+    gx: number,
+    gy: number,
+    zoom: number,
+    elevation = 24,
+  ): void {
+    if (this.destroyed) return;
+    this.camTweenActive = false;
+    this.savedCameraBeforeFocus = null;
+    this.focusTarget = null;
+    const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+    const anchor = isoToScreen(gx, gy, elevation);
+    this.camZoom = clampedZoom;
+    this.camX = this.viewportW * 0.5 - anchor.x * clampedZoom;
+    this.camY = this.viewportH * 0.52 - anchor.y * clampedZoom;
+    this.cameraUserMoved = true;
+    this.applyCameraTransform();
+    this.updateMachineBadgeVisibility();
+  }
+
+  /**
+   * Returns current camera coordinates and viewport metrics for visual QA diagnostics.
+   */
+  public getCameraState(): {
+    readonly x: number;
+    readonly y: number;
+    readonly zoom: number;
+    readonly defaultZoom: number;
+    readonly viewportW: number;
+    readonly viewportH: number;
+  } {
+    return {
+      x: Math.round(this.camX * 100) / 100,
+      y: Math.round(this.camY * 100) / 100,
+      zoom: Math.round(this.camZoom * 1000) / 1000,
+      defaultZoom: Math.round(this.defaultZoom * 1000) / 1000,
+      viewportW: this.viewportW,
+      viewportH: this.viewportH,
+    };
   }
 
   /**
@@ -2773,6 +2819,292 @@ export class ServerRoomScene {
    * - Zero columns crossing front rack doors; crisp 1px steel frame with `#18222D` sel-out and
    *   subtle cyan glass (`alpha <= 0.14`).
    */
+  /**
+   * Renders depth-sorted 3D cutaway partition walls enclosing the DevOps Office / Breakroom
+   * inside `sortableLayer` (above `roomTileLayer`), split per tile so interior props, desks,
+   * shelves, doorway traffic, and exterior racks sort cleanly with zero clipping.
+   */
+  private addOfficeCutawayWallsToSortableLayer(state: GameState): void {
+    const theme = getEraVisualTheme(state.currentEra);
+    const t = 0.14; // wall thickness in grid tiles
+    const backGy = OFFICE_BOUNDS.minGy - 0.5; // 9.5
+    const leftGx = OFFICE_BOUNDS.minGx - 0.5; // 8.5
+
+    const drawIsoWallBox = (
+      g: Graphics,
+      gx0: number,
+      gy0: number,
+      gx1: number,
+      gy1: number,
+      height: number,
+      topColor: number,
+      frontGyColor: number,
+      frontGxColor: number,
+      addBaseboard = true,
+    ): void => {
+      const bNE = isoToScreen(gx1, gy0, 0);
+      const bSE = isoToScreen(gx1, gy1, 0);
+      const bSW = isoToScreen(gx0, gy1, 0);
+
+      const tNW = isoToScreen(gx0, gy0, height);
+      const tNE = isoToScreen(gx1, gy0, height);
+      const tSE = isoToScreen(gx1, gy1, height);
+      const tSW = isoToScreen(gx0, gy1, height);
+
+      // Left-front (+gy) face (visible along back wall gy = 9.5)
+      g.poly([tSW.x, tSW.y, tSE.x, tSE.y, bSE.x, bSE.y, bSW.x, bSW.y])
+        .fill({ color: frontGyColor })
+        .stroke({ color: PALETTE.outline, width: 1.5 });
+
+      // Right-front (+gx) face (visible along left wall gx = 8.5)
+      g.poly([tNE.x, tNE.y, tSE.x, tSE.y, bSE.x, bSE.y, bNE.x, bNE.y])
+        .fill({ color: frontGxColor })
+        .stroke({ color: PALETTE.outline, width: 1.5 });
+
+      if (addBaseboard) {
+        const bbH = 4;
+        const mSW = isoToScreen(gx0, gy1, bbH);
+        const mSE = isoToScreen(gx1, gy1, bbH);
+        const mNE = isoToScreen(gx1, gy0, bbH);
+        g.poly([mSW.x, mSW.y, mSE.x, mSE.y, bSE.x, bSE.y, bSW.x, bSW.y]).fill({
+          color: PALETTE.wallBaseboard,
+          alpha: 0.9,
+        });
+        g.poly([mNE.x, mNE.y, mSE.x, mSE.y, bSE.x, bSE.y, bNE.x, bNE.y]).fill({
+          color: PALETTE.wallBaseboard,
+          alpha: 0.8,
+        });
+      }
+
+      // Top cap face
+      g.poly([tNW.x, tNW.y, tNE.x, tNE.y, tSE.x, tSE.y, tSW.x, tSW.y])
+        .fill({ color: topColor })
+        .stroke({ color: PALETTE.outline, width: 1.5 });
+    };
+
+    const drawBackWallWindow = (
+      g: Graphics,
+      gx0: number,
+      gx1: number,
+      gyFace: number,
+      botElev: number,
+      topElev: number,
+    ): void => {
+      const pTL = isoToScreen(gx0, gyFace, topElev);
+      const pTR = isoToScreen(gx1, gyFace, topElev);
+      const pBR = isoToScreen(gx1, gyFace, botElev);
+      const pBL = isoToScreen(gx0, gyFace, botElev);
+      g.poly([pTL.x, pTL.y, pTR.x, pTR.y, pBR.x, pBR.y, pBL.x, pBL.y])
+        .fill({ color: 0x1e293b, alpha: 0.9 })
+        .stroke({ color: PALETTE.outline, width: 1.5 });
+      const iTL = isoToScreen(gx0 + 0.08, gyFace, topElev - 2.5);
+      const iTR = isoToScreen(gx1 - 0.08, gyFace, topElev - 2.5);
+      const iBR = isoToScreen(gx1 - 0.08, gyFace, botElev + 2.5);
+      const iBL = isoToScreen(gx0 + 0.08, gyFace, botElev + 2.5);
+      g.poly([iTL.x, iTL.y, iTR.x, iTR.y, iBR.x, iBR.y, iBL.x, iBL.y]).fill({
+        color: 0x7dd3fc,
+        alpha: 0.34,
+      });
+      // Center mullion
+      const midX = (gx0 + gx1) * 0.5;
+      const mT = isoToScreen(midX, gyFace, topElev - 2);
+      const mB = isoToScreen(midX, gyFace, botElev + 2);
+      g.moveTo(mT.x, mT.y)
+        .lineTo(mB.x, mB.y)
+        .stroke({ color: PALETTE.trayMetalDark, width: 1.6 });
+      // Crisp diagonal glass glint
+      const glA = isoToScreen(gx0 + 0.16, gyFace, botElev + 5);
+      const glB = isoToScreen(gx0 + 0.38, gyFace, topElev - 4);
+      g.moveTo(glA.x, glA.y)
+        .lineTo(glB.x, glB.y)
+        .stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.65 });
+    };
+
+    const drawLeftWallWindow = (
+      g: Graphics,
+      gxFace: number,
+      gy0: number,
+      gy1: number,
+      botElev: number,
+      topElev: number,
+    ): void => {
+      const pTL = isoToScreen(gxFace, gy0, topElev);
+      const pTR = isoToScreen(gxFace, gy1, topElev);
+      const pBR = isoToScreen(gxFace, gy1, botElev);
+      const pBL = isoToScreen(gxFace, gy0, botElev);
+      g.poly([pTL.x, pTL.y, pTR.x, pTR.y, pBR.x, pBR.y, pBL.x, pBL.y])
+        .fill({ color: 0x1e293b, alpha: 0.9 })
+        .stroke({ color: PALETTE.outline, width: 1.5 });
+      const iTL = isoToScreen(gxFace, gy0 + 0.08, topElev - 2.5);
+      const iTR = isoToScreen(gxFace, gy1 - 0.08, topElev - 2.5);
+      const iBR = isoToScreen(gxFace, gy1 - 0.08, botElev + 2.5);
+      const iBL = isoToScreen(gxFace, gy0 + 0.08, botElev + 2.5);
+      g.poly([iTL.x, iTL.y, iTR.x, iTR.y, iBR.x, iBR.y, iBL.x, iBL.y]).fill({
+        color: 0x7dd3fc,
+        alpha: 0.3,
+      });
+      const glA = isoToScreen(gxFace, gy0 + 0.16, botElev + 5);
+      const glB = isoToScreen(gxFace, gy0 + 0.36, topElev - 4);
+      g.moveTo(glA.x, glA.y)
+        .lineTo(glB.x, glB.y)
+        .stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.55 });
+    };
+
+    const addSeg = (zIndex: number, drawFn: (g: Graphics) => void): void => {
+      const g = new Graphics();
+      g.zIndex = zIndex;
+      g.eventMode = 'none';
+      drawFn(g);
+      this.sortableLayer.addChild(g);
+    };
+
+    // 1. Back wall corner pillar (gx = 8.5..9.05, gy = 9.5)
+    addSeg(18.0, (g) => {
+      drawIsoWallBox(
+        g,
+        leftGx,
+        backGy,
+        9.05,
+        backGy + t,
+        42,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+    });
+
+    // 2. Framed open doorway (gx = 9.05..10.25) with wooden jambs, lintel & ajar door leaf
+    addSeg(19.3, (g) => {
+      // Left & right wooden jambs
+      drawIsoWallBox(g, 9.05, backGy, 9.15, backGy + t + 0.02, 34, PALETTE.woodLight, PALETTE.woodDark, PALETTE.woodDark, false);
+      drawIsoWallBox(g, 10.15, backGy, 10.25, backGy + t + 0.02, 34, PALETTE.woodLight, PALETTE.woodDark, PALETTE.woodDark, false);
+      // Thin overhead wall header above doorway
+      const hNW = isoToScreen(9.05, backGy, 42);
+      const hNE = isoToScreen(10.25, backGy, 42);
+      const hSE = isoToScreen(10.25, backGy + t, 42);
+      const hSW = isoToScreen(9.05, backGy + t, 42);
+      const hBSW = isoToScreen(9.05, backGy + t, 34);
+      const hBSE = isoToScreen(10.25, backGy + t, 34);
+      g.poly([hSW.x, hSW.y, hSE.x, hSE.y, hBSE.x, hBSE.y, hBSW.x, hBSW.y])
+        .fill({ color: theme.wallLeft })
+        .stroke({ color: PALETTE.outline, width: 1.4 });
+      g.poly([hNW.x, hNW.y, hNE.x, hNE.y, hSE.x, hSE.y, hSW.x, hSW.y])
+        .fill({ color: theme.wallCapTop })
+        .stroke({ color: PALETTE.outline, width: 1.4 });
+      // Subtle ajar wooden door leaf angled into office at gx=9.15
+      const dA = isoToScreen(9.15, backGy + t, 0);
+      const dB = isoToScreen(9.4, backGy + 0.52, 0);
+      const dBT = isoToScreen(9.4, backGy + 0.52, 32);
+      const dAT = isoToScreen(9.15, backGy + t, 32);
+      g.poly([dAT.x, dAT.y, dBT.x, dBT.y, dB.x, dB.y, dA.x, dA.y])
+        .fill({ color: PALETTE.woodLight })
+        .stroke({ color: PALETTE.outline, width: 1.4 });
+      const knob = isoToScreen(9.34, backGy + 0.42, 15);
+      g.circle(knob.x, knob.y, 1.5).fill({ color: PALETTE.hazardYellow });
+    });
+
+    // 3. Back wall solid segment + panoramic interior glazed window (gx = 10.25..11.5)
+    addSeg(20.4, (g) => {
+      drawIsoWallBox(
+        g,
+        10.25,
+        backGy,
+        11.5,
+        backGy + t,
+        42,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+      drawBackWallWindow(g, 10.45, 11.35, backGy + t, 14, 34);
+    });
+
+    // 4. Back wall behind whiteboard (gx = 11.5..12.5, z = 21.4 < whiteboard 21.9)
+    addSeg(21.4, (g) => {
+      drawIsoWallBox(
+        g,
+        11.5,
+        backGy,
+        12.5,
+        backGy + t,
+        42,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+    });
+
+    // 5. Back wall behind coffee station (gx = 12.5..13.5, z = 22.4 < coffee 22.92)
+    addSeg(22.4, (g) => {
+      drawIsoWallBox(
+        g,
+        12.5,
+        backGy,
+        OFFICE_BOUNDS.maxGx + 0.5,
+        backGy + t,
+        42,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+    });
+
+    // 6. Left cutaway wall segments along gx = 8.5 (gy = 9.5..13.5)
+    addSeg(18.4, (g) => {
+      drawIsoWallBox(
+        g,
+        leftGx,
+        backGy + t,
+        leftGx + t,
+        10.5,
+        42,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+    });
+    addSeg(19.4, (g) => {
+      drawIsoWallBox(
+        g,
+        leftGx,
+        10.5,
+        leftGx + t,
+        11.5,
+        42,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+      drawLeftWallWindow(g, leftGx + t, 10.65, 11.35, 14, 34);
+    });
+    addSeg(20.4, (g) => {
+      drawIsoWallBox(
+        g,
+        leftGx,
+        11.5,
+        leftGx + t,
+        12.5,
+        42,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+    });
+    addSeg(21.4, (g) => {
+      drawIsoWallBox(
+        g,
+        leftGx,
+        12.5,
+        leftGx + t,
+        OFFICE_BOUNDS.maxGy + 0.5,
+        26,
+        theme.wallCapTop,
+        theme.wallLeft,
+        theme.wallRight,
+      );
+    });
+  }
+
   private drawColdAisleContainment(): void {
     for (const child of this.containmentFloorLayer.removeChildren()) {
       child.destroy({ children: true });
@@ -2846,6 +3178,9 @@ export class ServerRoomScene {
         .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.88 });
     };
 
+    const roofTileTex = this.pixelAtlas.getTexture('hw:containment:roof');
+    const doorTex = this.pixelAtlas.getTexture('hw:containment:door');
+
     // 1. Floor-level subtle cool aisle wash strictly beneath all racks and characters
     const floorG = new Graphics();
     floorG
@@ -2853,10 +3188,20 @@ export class ServerRoomScene {
       .fill({ color: PALETTE.cableCyan, alpha: 0.06 });
     this.containmentFloorLayer.addChild(floorG);
 
-    // 2. Depth-sorted rear/interior structure (zIndex = 8.95 < R5..R8 zIndex 10..16):
+    // 2. Depth-sorted rear/interior structure (zIndex = 9.95 < R5..R8 zIndex 11..14):
     //    Rear-left end door & rear corner jambs are naturally occluded by Row 2 front racks.
     const backG = new Graphics();
-    drawPixelGlassDoor(backG, rfTL, rfBL, flBL, flTL);
+    if (!doorTex) {
+      drawPixelGlassDoor(backG, rfTL, rfBL, flBL, flTL);
+    } else {
+      const backDoorSp = new Sprite(doorTex);
+      backDoorSp.anchor.set(0.5, 0.5);
+      backDoorSp.position.set(
+        Math.round((rfTL.x + flBL.x) * 0.5),
+        Math.round((rfTL.y + flBL.y) * 0.5),
+      );
+      this.containmentBackLayer.addChild(backDoorSp);
+    }
     // Discrete rear top header anchored along Row 1 inner edge (gyMin)
     backG
       .moveTo(Math.round(rfTL.x), Math.round(rfTL.y))
@@ -2869,56 +3214,20 @@ export class ServerRoomScene {
     this.containmentBackLayer.addChild(backG);
 
     // 3. Top flat glazed skylight roof (strictly on rack roofY plane = 104, zero posts over R5–R8)
-    //    plus exposed narrow right-end sliding door (gx = 10.48, strictly clear to the right of R8).
+    //    plus exposed narrow right-end sliding door (clear to the right of R8).
     const topG = new Graphics();
-    drawPixelGlassDoor(topG, rfTR, rfBR, flBR, flTR);
-
-    const roofPoly = [
-      Math.round(rfTL.x),
-      Math.round(rfTL.y),
-      Math.round(rfTR.x),
-      Math.round(rfTR.y),
-      Math.round(rfBR.x),
-      Math.round(rfBR.y),
-      Math.round(rfBL.x),
-      Math.round(rfBL.y),
-    ];
-    topG
-      .poly(roofPoly)
-      .fill({ color: 0x38bdf8, alpha: glassAlpha })
-      .stroke({ color: PALETTE.pixelInk, width: 2 });
-    topG.poly(roofPoly).stroke({
-      color: PALETTE.trayMetalLight,
-      width: 1,
-      alpha: 0.92,
-    });
-
-    // 3 discrete bay-aligned transverse roof steel mullions (between contiguous R1|R2|R3|R4)
-    for (const bayGx of [5.5, 6.5, 7.5]) {
-      const r0 = isoToScreen(bayGx, gyMin, roofElevation);
-      const r1 = isoToScreen(bayGx, gyMax, roofElevation);
-      topG
-        .moveTo(Math.round(r0.x), Math.round(r0.y))
-        .lineTo(Math.round(r1.x), Math.round(r1.y))
-        .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.78 });
-      topG
-        .moveTo(Math.round(r0.x), Math.round(r0.y))
-        .lineTo(Math.round(r1.x), Math.round(r1.y))
-        .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.88 });
+    if (!doorTex) {
+      drawPixelGlassDoor(topG, rfTR, rfBR, flBR, flTR);
+    } else {
+      const frontDoorSp = new Sprite(doorTex);
+      frontDoorSp.anchor.set(0.5, 0.5);
+      frontDoorSp.position.set(
+        Math.round((rfTR.x + flBR.x) * 0.5),
+        Math.round((rfTR.y + flBR.y) * 0.5),
+      );
+      this.containmentLayer.addChild(frontDoorSp);
     }
 
-    // Subtle 1px diagonal architectural glass glint lines
-    for (const glintGx of [4.85, 6.15, 7.45]) {
-      const g0 = isoToScreen(glintGx, gyMin + 0.35, roofElevation);
-      const g1 = isoToScreen(glintGx + 0.55, gyMin + 0.9, roofElevation);
-      topG
-        .moveTo(Math.round(g0.x), Math.round(g0.y))
-        .lineTo(Math.round(g1.x), Math.round(g1.y))
-        .stroke({ color: 0xe0f2fe, width: 1, alpha: 0.14 });
-    }
-
-    // 3b. Overlay pre-baked pixel-art Bayer-dithered skylight roof tiles & sliding glass doors
-    const roofTileTex = this.pixelAtlas.getTexture('hw:containment:roof');
     if (roofTileTex) {
       for (let gx = 5; gx <= 8; gx++) {
         for (let gy = 4; gy <= 5; gy++) {
@@ -2929,25 +3238,41 @@ export class ServerRoomScene {
           this.containmentLayer.addChild(tileSp);
         }
       }
+    } else {
+      const roofPoly = [
+        Math.round(rfTL.x),
+        Math.round(rfTL.y),
+        Math.round(rfTR.x),
+        Math.round(rfTR.y),
+        Math.round(rfBR.x),
+        Math.round(rfBR.y),
+        Math.round(rfBL.x),
+        Math.round(rfBL.y),
+      ];
+      topG
+        .poly(roofPoly)
+        .fill({ color: 0x38bdf8, alpha: glassAlpha })
+        .stroke({ color: PALETTE.pixelInk, width: 2 });
+      topG.poly(roofPoly).stroke({
+        color: PALETTE.trayMetalLight,
+        width: 1,
+        alpha: 0.92,
+      });
     }
-    const doorTex = this.pixelAtlas.getTexture('hw:containment:door');
-    if (doorTex) {
-      const backDoorSp = new Sprite(doorTex);
-      backDoorSp.anchor.set(0.5, 0.5);
-      backDoorSp.position.set(
-        Math.round((rfTL.x + flBL.x) * 0.5),
-        Math.round((rfTL.y + flBL.y) * 0.5),
-      );
-      this.containmentBackLayer.addChild(backDoorSp);
 
-      const frontDoorSp = new Sprite(doorTex);
-      frontDoorSp.anchor.set(0.5, 0.5);
-      frontDoorSp.position.set(
-        Math.round((rfTR.x + flBR.x) * 0.5),
-        Math.round((rfTR.y + flBR.y) * 0.5),
-      );
-      this.containmentLayer.addChild(frontDoorSp);
-    }
+    // Discrete perimeter skylight trim rail for crisp alignment with rack tops
+    topG
+      .poly([
+        Math.round(rfTL.x),
+        Math.round(rfTL.y),
+        Math.round(rfTR.x),
+        Math.round(rfTR.y),
+        Math.round(rfBR.x),
+        Math.round(rfBR.y),
+        Math.round(rfBL.x),
+        Math.round(rfBL.y),
+      ])
+      .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.8 });
 
     this.containmentLayer.addChild(topG);
   }
@@ -3049,7 +3374,6 @@ export class ServerRoomScene {
       this.state !== null &&
       this.state.room.totalPowerWatts > this.state.room.contractedGridWatts + 1e-6;
     const theme = getEraVisualTheme(this.state?.currentEra ?? 1);
-    const tierConfig = ROOM_TIERS_BY_TIER[this.state?.room.roomTier ?? 1];
 
     // 4 outer corners of the 8x8 floor grid
     const topCorner = isoToScreen(-0.5, -0.5);
@@ -3723,24 +4047,7 @@ export class ServerRoomScene {
         alpha: 0.9,
       });
 
-    // Subtle Wall A/C mounting bracket outlines on Back-Right Wall (scales with roomTier)
-    for (const slot of COOLING_SLOTS.slice(0, tierConfig.maxCoolingSlots)) {
-      const acMount = isoToScreen(slot.gx, slot.gy - 0.46, 62);
-      g.poly([
-        acMount.x - 24,
-        acMount.y - 12,
-        acMount.x + 24,
-        acMount.y + 12,
-        acMount.x + 24,
-        acMount.y + 24,
-        acMount.x - 24,
-        acMount.y,
-      ])
-        .fill({ color: PALETTE.wallShadow, alpha: 0.22 })
-        .stroke({ color: 0x64748b, width: 1.4, alpha: 0.65 });
-    }
-
-    // 4. 10x10 Pixel-Art Raised Technical Floor, Perforated Cold-Aisle Grates & Warm DevOps Office
+    // 4. 14x14 Pixel-Art Raised Technical Floor, Perforated Cold-Aisle Grates & Warm DevOps Office
     for (const child of this.roomTileLayer.removeChildren()) {
       child.destroy();
     }
@@ -3839,97 +4146,8 @@ export class ServerRoomScene {
       }
     }
 
-    // 4c. Cutaway DevOps Office Partition Wall (`gx=9..13, gy=10..13`) with open doorway & window
-    const offCorner = isoToScreen(OFFICE_BOUNDS.minGx - 0.5, OFFICE_BOUNDS.minGy - 0.5);
-    const offRight = isoToScreen(OFFICE_BOUNDS.maxGx + 0.5, OFFICE_BOUNDS.minGy - 0.5);
-    const offFrontLeft = isoToScreen(OFFICE_BOUNDS.minGx - 0.5, OFFICE_BOUNDS.maxGy + 0.5);
-    const offDoorStart = isoToScreen(OFFICE_BOUNDS.minGx + 0.1, OFFICE_BOUNDS.minGy - 0.5);
-    const offDoorEnd = isoToScreen(OFFICE_BOUNDS.minGx + 1.25, OFFICE_BOUNDS.minGy - 0.5);
-    const partH = 30;
-
-    // Left cutaway side wall (gx = 8.5, gy = 9.5..13.5)
-    g.poly([
-      offCorner.x,
-      offCorner.y - partH,
-      offFrontLeft.x,
-      offFrontLeft.y - partH,
-      offFrontLeft.x,
-      offFrontLeft.y,
-      offCorner.x,
-      offCorner.y,
-    ])
-      .fill({ color: theme.wallRight })
-      .stroke({ color: PALETTE.outline, width: 1.5 });
-    g.poly([
-      offCorner.x,
-      offCorner.y - partH - 3,
-      offFrontLeft.x,
-      offFrontLeft.y - partH - 3,
-      offFrontLeft.x,
-      offFrontLeft.y - partH,
-      offCorner.x,
-      offCorner.y - partH,
-    ])
-      .fill({ color: theme.wallCapTop })
-      .stroke({ color: PALETTE.outline, width: 1 });
-
-    // Back cutaway wall segment (gy = 9.5, right of open doorway)
-    g.poly([
-      offDoorEnd.x,
-      offDoorEnd.y - partH,
-      offRight.x,
-      offRight.y - partH,
-      offRight.x,
-      offRight.y,
-      offDoorEnd.x,
-      offDoorEnd.y,
-    ])
-      .fill({ color: theme.wallLeft })
-      .stroke({ color: PALETTE.outline, width: 1.5 });
-    g.poly([
-      offDoorEnd.x,
-      offDoorEnd.y - partH - 3,
-      offRight.x,
-      offRight.y - partH - 3,
-      offRight.x,
-      offRight.y - partH,
-      offDoorEnd.x,
-      offDoorEnd.y - partH,
-    ])
-      .fill({ color: theme.wallCapTop })
-      .stroke({ color: PALETTE.outline, width: 1 });
-
-    // Glazed pixel-art office window inset
-    const winL = isoToScreen(OFFICE_BOUNDS.minGx + 1.65, OFFICE_BOUNDS.minGy - 0.5);
-    const winR = isoToScreen(OFFICE_BOUNDS.minGx + 3.8, OFFICE_BOUNDS.minGy - 0.5);
-    g.poly([
-      winL.x,
-      winL.y - partH + 6,
-      winR.x,
-      winR.y - partH + 6,
-      winR.x,
-      winR.y - 10,
-      winL.x,
-      winL.y - 10,
-    ])
-      .fill({ color: 0x38bdf8, alpha: 0.2 })
-      .stroke({ color: PALETTE.trayMetalDark, width: 1.4 });
-
-    // Wood doorway jambs flanking open office entrance
-    for (const jambPt of [offDoorStart, offDoorEnd]) {
-      g.poly([
-        jambPt.x - 2,
-        jambPt.y - partH,
-        jambPt.x + 2,
-        jambPt.y - partH,
-        jambPt.x + 2,
-        jambPt.y,
-        jambPt.x - 2,
-        jambPt.y,
-      ])
-        .fill({ color: PALETTE.woodDark })
-        .stroke({ color: PALETTE.outline, width: 1 });
-    }
+    // 4c. Cutaway DevOps Office Partition Walls render depth-sorted inside `sortableLayer`
+    //     (above `roomTileLayer`) so walls, doorway, window, racks and furniture never clip.
 
     // Subtle wall-floor Ambient Occlusion (AO) strips anchoring back walls to technical floor
     const aoDepth = 0.36;
@@ -4394,12 +4612,18 @@ export class ServerRoomScene {
       const propPt = isoToScreen(prop.gx, prop.gy);
       const propSp = new Sprite(propTex);
       propSp.anchor.set(0.5, 0.84);
-      propSp.position.set(Math.round(propPt.x), Math.round(propPt.y));
+      const yOffset = prop.id === 'whiteboard' ? -12 : 0;
+      propSp.position.set(Math.round(propPt.x), Math.round(propPt.y + yOffset));
       propSp.zIndex = prop.gx + prop.gy + prop.zOffset;
       this.sortableLayer.addChild(propSp);
       if (prop.blocksTile) {
         this.blockedTiles.add(tileKey(prop.gx, prop.gy));
       }
+    }
+
+    // 1c. Depth-sorted 3D cutaway DevOps Office partition walls (above roomTileLayer!)
+    if (state) {
+      this.addOfficeCutawayWallsToSortableLayer(state);
     }
 
     if (!state) return;

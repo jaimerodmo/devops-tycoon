@@ -10,6 +10,10 @@ import {
 } from './audio/index.ts';
 import { cycleTacticalViewLens, type TacticalViewLens } from './canvas/isoMath.ts';
 import { PixiCanvas, type CameraFocusTarget } from './canvas/PixiCanvas.tsx';
+import {
+  buildVisualShowcaseState,
+  resolveVisualShowcaseMode,
+} from './canvas/visualShowcase.ts';
 import { OFFLINE_HANDOVER_CONFIG, SIMULATION_CONFIG } from './data/index.ts';
 import {
   applyAction,
@@ -185,21 +189,37 @@ export function App({
   initialPasswordRecovery,
   initialGameState,
 }: AppProps = {}) {
-  const [gameState, setGameState] = useState<GameState>(
-    () => initialGameState ?? createInitialState(),
+  const [showcaseMode] = useState(() =>
+    import.meta.env.DEV ? resolveVisualShowcaseMode() : null,
+  );
+  const [gameState, setGameState] = useState<GameState>(() =>
+    initialGameState ??
+    (showcaseMode !== null
+      ? buildVisualShowcaseState(showcaseMode)
+      : createInitialState()),
   );
   const latestStateRef = useRef<GameState>(gameState);
   const lastAutosavedTickRef = useRef<number>(-1);
 
   const cloudConfigured = isSupabaseConfigured();
-  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(
-    () => initialAuthUser ?? null,
+  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(() =>
+    initialAuthUser !== undefined
+      ? initialAuthUser
+      : showcaseMode !== null
+        ? {
+            id: 'visual-qa-dev',
+            email: 'qa@local.dev',
+            username: 'ArtDirectorQA',
+          }
+        : null,
   );
-  const authUserRef = useRef<AuthUserSummary | null>(initialAuthUser ?? null);
-  const [isLoadingAuth, setIsLoadingAuth] = useState<boolean>(
-    () =>
-      initialLoadingAuth ??
-      (initialAuthUser === undefined && getSupabaseClient() !== null),
+  const authUserRef = useRef<AuthUserSummary | null>(authUser);
+  const [isLoadingAuth, setIsLoadingAuth] = useState<boolean>(() =>
+    initialLoadingAuth !== undefined
+      ? initialLoadingAuth
+      : showcaseMode !== null
+        ? false
+        : initialAuthUser === undefined && getSupabaseClient() !== null,
   );
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(
     () => initialPasswordRecovery ?? false,
@@ -225,10 +245,10 @@ export function App({
   }, [authUser]);
 
   const [selectedHardwareId, setSelectedHardwareId] = useState<string | null>(
-    () => gameState.hardware[0]?.id ?? null,
+    () => (showcaseMode !== null ? null : (gameState.hardware[0]?.id ?? null)),
   );
-  const [selectedRackId, setSelectedRackId] = useState<string | null>(
-    () => gameState.racks[0]?.id ?? null,
+  const [selectedRackId, setSelectedRackId] = useState<string | null>(() =>
+    showcaseMode !== null ? null : (gameState.racks[0]?.id ?? null),
   );
   const [nodeInspectNonce, setNodeInspectNonce] = useState(0);
   const [powerPanelNonce, setPowerPanelNonce] = useState(0);
@@ -375,6 +395,10 @@ export function App({
 
   const persistSnapshot = useCallback(
     async (state: GameState, options?: { readonly forceCloud?: boolean }) => {
+      if (showcaseMode !== null) {
+        setSyncStatus('local');
+        return;
+      }
       const currentUser = authUserRef.current;
       if (!currentUser) {
         setSyncStatus('local');
@@ -404,7 +428,7 @@ export function App({
         setSyncStatus('error');
       }
     },
-    [],
+    [showcaseMode],
   );
 
   const hydrateUserSave = useCallback(
@@ -481,7 +505,7 @@ export function App({
 
   // Hydrate auth session and most recent save (local vs cloud) on mount
   useEffect(() => {
-    if (initialAuthUser !== undefined) {
+    if (showcaseMode !== null || initialAuthUser !== undefined) {
       return;
     }
 
@@ -590,11 +614,11 @@ export function App({
       cancelled = true;
       authSub.subscription.unsubscribe();
     };
-  }, [applyHydratedState, hydrateUserSave, initialAuthUser]);
+  }, [applyHydratedState, hydrateUserSave, initialAuthUser, showcaseMode]);
 
   // Periodic time-based (15s) + visibilitychange + pagehide autosave (only when authenticated and not in recovery)
   useEffect(() => {
-    if (isLoadingAuth || isPasswordRecovery || !authUser) {
+    if (showcaseMode !== null || isLoadingAuth || isPasswordRecovery || !authUser) {
       return;
     }
 
@@ -621,11 +645,11 @@ export function App({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [authUser, isLoadingAuth, isPasswordRecovery, persistSnapshot]);
+  }, [authUser, isLoadingAuth, isPasswordRecovery, persistSnapshot, showcaseMode]);
 
   // Periodic tick-based autosave every 15 ticks (local immediate, cloud throttled)
   useEffect(() => {
-    if (isLoadingAuth || isPasswordRecovery || !authUser) {
+    if (showcaseMode !== null || isLoadingAuth || isPasswordRecovery || !authUser) {
       return;
     }
     if (
@@ -636,7 +660,7 @@ export function App({
     }
     lastAutosavedTickRef.current = gameState.tick;
     void persistSnapshot(gameState, { forceCloud: false });
-  }, [authUser, gameState, isLoadingAuth, isPasswordRecovery, persistSnapshot]);
+  }, [authUser, gameState, isLoadingAuth, isPasswordRecovery, persistSnapshot, showcaseMode]);
 
   // Simulation loop: blocked while auth loading, unauthenticated, recovery, paused, crisis, or Smart Auto-Pause
   useEffect(() => {

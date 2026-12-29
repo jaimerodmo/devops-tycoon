@@ -314,4 +314,29 @@ describe('Visual Refactor v3.0 Phase 2 — Hardware Catalog, Office Props & Cont
     expect(sceneSrc).toContain('hw:containment:door');
     expect(sceneSrc).toContain('m.animatedSprites');
   });
+
+  it('bakes office:secondary_desk and produces deterministic Era 2 & Era 3 visual showcase states', async () => {
+    const { buildVisualShowcaseState } = await import('../visualShowcase.ts');
+    const atlas = new PixelAtlas();
+    bakeRoomAtlas(atlas);
+    bakeHardwareAtlas(atlas);
+    bakeOfficeAtlas(atlas);
+
+    expect(atlas.has('office:secondary_desk')).toBe(true);
+    expect(atlas.getVramBytes()).toBeLessThanOrEqual(MAX_ATLAS_VRAM_BYTES);
+    expect(atlas.getPageCount()).toBeLessThanOrEqual(3);
+    atlas.destroy();
+
+    const era2 = buildVisualShowcaseState('era2');
+    const era3 = buildVisualShowcaseState('era3');
+    expect(era2.currentEra).toBe(2);
+    expect(era2.racks).toHaveLength(6);
+    expect(era2.hasColdAisleContainment).toBe(true);
+    expect(era2.activeIncidents).toHaveLength(0);
+    expect(era3.currentEra).toBe(3);
+    expect(era3.racks).toHaveLength(8);
+    expect(era3.hardware.some((h) => h.hardwareId === 'hw_ups_floor')).toBe(true);
+    expect(era3.hardware.some((h) => h.status === 'OFFLINE_FAULT')).toBe(true);
+  });
 });
+

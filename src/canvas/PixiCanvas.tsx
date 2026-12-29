@@ -238,6 +238,48 @@ export function PixiCanvas({
         scene.setDebugMode(latestIsDebuggingRef.current);
         scene.setViewLens(latestViewLensRef.current);
 
+        if (import.meta.env.DEV && typeof window !== 'undefined') {
+          (
+            window as unknown as {
+              __DEVOPS_VISUAL_QA__?: {
+                readonly isReady: () => boolean;
+                readonly focusWorldPoint: (
+                  gx: number,
+                  gy: number,
+                  zoom: number,
+                  elevation?: number,
+                ) => void;
+                readonly resetCamera: () => void;
+                readonly getCameraState: () => {
+                  readonly x: number;
+                  readonly y: number;
+                  readonly zoom: number;
+                  readonly defaultZoom: number;
+                  readonly viewportW: number;
+                  readonly viewportH: number;
+                };
+              };
+            }
+          ).__DEVOPS_VISUAL_QA__ = {
+            isReady: () => sceneRef.current !== null && !cancelled,
+            focusWorldPoint: (gx, gy, zoom, elevation) => {
+              sceneRef.current?.focusWorldPoint(gx, gy, zoom, elevation);
+            },
+            resetCamera: () => {
+              sceneRef.current?.resetCamera();
+            },
+            getCameraState: () =>
+              sceneRef.current?.getCameraState() ?? {
+                x: 0,
+                y: 0,
+                zoom: 1,
+                defaultZoom: 1,
+                viewportW: initialWidth,
+                viewportH: initialHeight,
+              },
+          };
+        }
+
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver(() => {
             syncSize();
@@ -262,6 +304,11 @@ export function PixiCanvas({
 
     return () => {
       cancelled = true;
+      if (import.meta.env.DEV && typeof window !== 'undefined') {
+        delete (
+          window as unknown as { __DEVOPS_VISUAL_QA__?: unknown }
+        ).__DEVOPS_VISUAL_QA__;
+      }
       window.removeEventListener('resize', syncSize);
       resizeObserver?.disconnect();
       if (canvasEl) {

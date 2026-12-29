@@ -35,6 +35,7 @@ export const OFFICE_PROP_PLACEMENTS: readonly OfficePropPlacement[] = [
   { id: 'coffee_station', spriteId: 'office:coffee_station', gx: 13, gy: 10, minEra: 1, zOffset: -0.08, blocksTile: false },
   { id: 'parts_shelf', spriteId: 'office:parts_shelf', gx: 9, gy: 13, minEra: 1, zOffset: -0.06, blocksTile: false },
   { id: 'whiteboard', spriteId: 'office:whiteboard', gx: 12, gy: 10, minEra: 2, zOffset: -0.1, blocksTile: false },
+  { id: 'secondary_desk', spriteId: 'office:secondary_desk', gx: 11, gy: 13, minEra: 2, zOffset: -0.02, blocksTile: false },
   { id: 'vending_machine', spriteId: 'office:vending_machine', gx: 13, gy: 11, minEra: 2, zOffset: -0.05, blocksTile: false },
   { id: 'trash_bin', spriteId: 'office:trash_bin', gx: 13, gy: 12, minEra: 2, zOffset: 0.02, blocksTile: false },
   { id: 'bookshelf', spriteId: 'office:bookshelf', gx: 9, gy: 12, minEra: 3, zOffset: -0.06, blocksTile: false },
@@ -58,22 +59,6 @@ function fillIsoLeftQuad(
   const ht = Math.max(1, Math.round(h));
   for (let u = 0; u < w; u++) {
     const dy = Math.floor((u + 1) / 2);
-    buf.drawVLine(x0 + u, y0Top + dy, y0Top + dy + ht - 1, rgba);
-  }
-}
-
-function fillIsoRightQuad(
-  buf: PixelBuffer,
-  x0: number,
-  y0Top: number,
-  spanW: number,
-  h: number,
-  rgba: RgbaColor,
-): void {
-  const w = Math.max(1, Math.round(spanW));
-  const ht = Math.max(1, Math.round(h));
-  for (let u = 0; u < w; u++) {
-    const dy = -Math.floor((u + 1) / 2);
     buf.drawVLine(x0 + u, y0Top + dy, y0Top + dy + ht - 1, rgba);
   }
 }
@@ -292,7 +277,8 @@ export function buildCoffeeStationBuffer(): PixelBuffer {
 }
 
 /**
- * 3. Architectural Whiteboard (46x46 px): mounted on back office wall with diagram lines & post-its.
+ * 3. Architectural Whiteboard (46x46 px): mounted flat against the gy=9.5 back office wall
+ *    (sloping down-right parallel to the wall plane) with diagram boxes & sticky notes.
  */
 export function buildWhiteboardBuffer(): PixelBuffer {
   const buf = new PixelBuffer(46, 46);
@@ -300,25 +286,129 @@ export function buildWhiteboardBuffer(): PixelBuffer {
   const board = hexToRgba(0xf1f5f9);
   const boardShade = hexToRgba(0xdce4ec);
 
-  // Legs
-  buf.drawVLine(10, 32, 41, hexToRgba(0x475569));
-  buf.drawVLine(36, 20, 30, hexToRgba(0x334155));
+  // Subtle wall-mount bracket tabs along lower edge
+  buf.fillRect(10, 29, 2, 3, hexToRgba(0x475569));
+  buf.fillRect(34, 41, 2, 3, hexToRgba(0x334155));
 
-  // Angled whiteboard matching right back wall (gy=0 slope -> rising right)
-  fillIsoRightQuad(buf, 8, 16, 30, 22, frame);
-  fillIsoRightQuad(buf, 10, 18, 26, 18, board);
-  fillIsoRightQuad(buf, 10, 32, 26, 4, boardShade);
+  // Angled whiteboard aligned to gy=9.5 back wall slope (down-right +gx)
+  fillIsoLeftQuad(buf, 8, 7, 30, 22, frame);
+  fillIsoLeftQuad(buf, 10, 9, 26, 18, board);
+  fillIsoLeftQuad(buf, 10, 24, 26, 3, boardShade);
 
-  // Architecture diagram boxes + arrows
-  buf.fillRect(14, 21, 5, 4, hexToRgba(0x38bdf8));
-  buf.fillRect(23, 17, 5, 4, hexToRgba(0x4ade80));
-  buf.fillRect(23, 25, 5, 4, hexToRgba(0xfbbf24));
-  buf.drawLine(19, 22, 23, 19, hexToRgba(0x475569));
-  buf.drawLine(19, 24, 23, 27, hexToRgba(0x475569));
+  // Architecture diagram boxes + connector lines (following 2:1 slope)
+  buf.fillRect(13, 14, 5, 4, hexToRgba(0x38bdf8));
+  buf.fillRect(22, 16, 5, 4, hexToRgba(0x4ade80));
+  buf.fillRect(22, 23, 5, 4, hexToRgba(0xfbbf24));
+  buf.drawLine(18, 16, 22, 18, hexToRgba(0x475569));
+  buf.drawLine(18, 18, 22, 25, hexToRgba(0x475569));
 
-  // Tiny sticky notes
-  buf.fillRect(30, 14, 3, 3, hexToRgba(0xfef08a));
-  buf.fillRect(30, 19, 3, 3, hexToRgba(0xfda4af));
+  // Sticky notes
+  buf.fillRect(30, 22, 3, 3, hexToRgba(0xfef08a));
+  buf.fillRect(30, 27, 3, 3, hexToRgba(0xfda4af));
+
+  // Marker tray along bottom-right edge
+  buf.drawIsoLine2to1(11, 29, 12, 1, 1, hexToRgba(0x475569));
+  buf.setPixel(18, 32, hexToRgba(0xef4444));
+  buf.setPixel(21, 33, hexToRgba(0x0284c7));
+
+  buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
+  return buf;
+}
+
+/**
+ * 3b. Secondary DevOps Workstation (62x64 px) — compact desk + single lit monitor + chair
+ *     so Era 2+ DevOps Office features multiple active workstations like the reference image.
+ */
+export function buildSecondaryDeskBuffer(): PixelBuffer {
+  const buf = new PixelBuffer(62, 64);
+  const cx = 31;
+  const cy = 48;
+
+  const woodTop = hexToRgba(0xc49460);
+  const woodMid = hexToRgba(0x9e6e40);
+  const woodDark = hexToRgba(0x7c532d);
+  const legDark = hexToRgba(0x2d3742);
+  const legShade = hexToRgba(0x202833);
+  const bezel = hexToRgba(0x222c38);
+  const screen = hexToRgba(0x13202e);
+  const chairBlue = hexToRgba(0x2e6f9e);
+  const chairDark = hexToRgba(0x1f4f73);
+
+  // Metal desk legs
+  buf.fillRect(cx - 20, cy - 16, 3, 18, legDark);
+  buf.fillRect(cx - 1, cy - 6, 3, 18, legDark);
+  buf.fillRect(cx + 17, cy - 16, 3, 18, legShade);
+
+  // Warm wood desktop prism
+  buf.fillIsoPrism({
+    cx,
+    cy: cy - 14,
+    halfW: 21,
+    halfH: 10,
+    height: 4,
+    topColor: woodTop,
+    leftColor: woodMid,
+    rightColor: woodDark,
+    seamColor: hexToRgba(0x694524),
+  });
+
+  const topY = cy - 18;
+  // Compact PC tower on right edge of desk
+  buf.fillIsoPrism({
+    cx: cx + 11,
+    cy: topY - 1,
+    halfW: 5,
+    halfH: 3,
+    height: 12,
+    topColor: hexToRgba(0x4b5b6c),
+    leftColor: hexToRgba(0x344352),
+    rightColor: hexToRgba(0x25323f),
+  });
+  buf.setPixel(cx + 9, topY - 8, hexToRgba(0x4ade80));
+
+  // Forward-facing lit monitor with telemetry lines
+  const mx = cx - 12;
+  const my = topY - 17;
+  buf.fillRect(mx + 6, my + 12, 3, 6, legDark);
+  buf.fillRect(mx + 3, my + 17, 9, 2, bezel);
+  buf.fillRect(mx, my, 17, 13, bezel);
+  buf.fillRect(mx + 1, my + 1, 15, 10, screen);
+  buf.drawHLine(mx + 2, mx + 12, my + 3, hexToRgba(0x38bdf8));
+  buf.drawHLine(mx + 2, mx + 9, my + 5, hexToRgba(0x4ade80));
+  buf.drawHLine(mx + 2, mx + 14, my + 7, hexToRgba(0x93c5fd));
+  buf.drawHLine(mx + 2, mx + 7, my + 9, hexToRgba(0xfbbf24));
+
+  // Keyboard & mouse
+  buf.fillIsoDiamond(cx - 5, topY + 2, 6, 3, hexToRgba(0x2f3b48));
+  buf.drawLine(cx - 8, topY + 2, cx - 2, topY + 4, hexToRgba(0x8899aa));
+  buf.fillRect(cx + 4, topY + 3, 3, 2, hexToRgba(0x3a4959));
+
+  // Ergonomic swivel chair tucked neatly in front-left facing monitor
+  const chX = cx - 10;
+  const chY = cy + 6;
+  buf.drawLine(chX, chY + 2, chX - 5, chY + 4, legDark);
+  buf.drawLine(chX, chY + 2, chX + 5, chY + 4, legDark);
+  buf.drawVLine(chX, chY - 4, chY + 2, legDark);
+  buf.fillIsoPrism({
+    cx: chX,
+    cy: chY - 3,
+    halfW: 5,
+    halfH: 3,
+    height: 3,
+    topColor: chairBlue,
+    leftColor: chairDark,
+    rightColor: hexToRgba(0x183c59),
+  });
+  buf.fillIsoPrism({
+    cx: chX - 1,
+    cy: chY - 6,
+    halfW: 4,
+    halfH: 2,
+    height: 9,
+    topColor: hexToRgba(0x3f84b5),
+    leftColor: chairBlue,
+    rightColor: chairDark,
+  });
 
   buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
   return buf;
@@ -526,6 +616,7 @@ export function getOfficeAtlasSpriteIds(): readonly string[] {
     'office:chair_back',
     'office:coffee_station',
     'office:whiteboard',
+    'office:secondary_desk',
     'office:vending_machine',
     'office:parts_shelf',
     'office:trash_bin',
@@ -544,6 +635,7 @@ export function bakeOfficeAtlas(atlas: PixelAtlas): void {
   atlas.pack('office:chair_back', buildOfficeChairBackBuffer());
   atlas.pack('office:coffee_station', buildCoffeeStationBuffer());
   atlas.pack('office:whiteboard', buildWhiteboardBuffer());
+  atlas.pack('office:secondary_desk', buildSecondaryDeskBuffer());
   atlas.pack('office:vending_machine', buildVendingMachineBuffer());
   atlas.pack('office:parts_shelf', buildPartsShelfBuffer());
   atlas.pack('office:trash_bin', buildTrashBinBuffer());
