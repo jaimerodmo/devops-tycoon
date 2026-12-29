@@ -37,7 +37,6 @@ import {
 import {
   getLedColors,
   PALETTE,
-  STROKE_CHUNKY,
 } from './palette.ts';
 
 export type IncidentVisualKind =
@@ -224,63 +223,59 @@ export function createPillBadge(params: {
   return pill;
 }
 
-function createIncidentBadge(kind: IncidentVisualKind): Container {
+function createIncidentBadge(kind: IncidentVisualKind, atlas?: PixelAtlas): Container {
   const badge = new Container();
-  const g = new Graphics();
+  const spriteId =
+    kind === 'disk_full'
+      ? 'bubble:disk'
+      : kind === 'cable_unplugged'
+        ? 'bubble:cable'
+        : kind === 'awaiting_install'
+          ? 'bubble:wrench'
+          : kind === 'hung'
+            ? 'bubble:alert_warn'
+            : 'bubble:alert_danger';
 
+  const tex = atlas?.getTexture(spriteId);
+  if (tex) {
+    const sp = new Sprite(tex);
+    sp.anchor.set(0.5, 0.9);
+    badge.addChild(sp);
+    return badge;
+  }
+
+  // Headless / no-atlas fallback
+  const g = new Graphics();
   const bgColor =
     kind === 'awaiting_install' || kind === 'hung'
       ? PALETTE.power
       : PALETTE.danger;
-
-  g.circle(0, 0, 12)
-    .fill({ color: bgColor })
-    .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
-
-  if (kind === 'disk_full') {
-    g.ellipse(0, -3.5, 5, 2)
-      .fill({ color: 0xf8fafc })
-      .stroke({ color: PALETTE.outline, width: 1.3 });
-    g.rect(-5, -3.5, 10, 7).fill({ color: 0xf8fafc });
-    g.ellipse(0, 3.5, 5, 2)
-      .fill({ color: 0xf8fafc })
-      .stroke({ color: PALETTE.outline, width: 1.3 });
-  } else if (kind === 'psu_burnout') {
-    g.poly([1, -6.5, -4, 0.5, 0, 0.5, -1.5, 6.5, 4, -1, 0.2, -1])
-      .fill({ color: 0xfef08a })
-      .stroke({ color: PALETTE.outline, width: 1.2 });
-  } else if (kind === 'cable_unplugged') {
-    g.moveTo(-4, -4)
-      .lineTo(4, 4)
-      .moveTo(4, -4)
-      .lineTo(-4, 4)
-      .stroke({ color: 0xf8fafc, width: 2.4 });
-  } else if (kind === 'hung') {
-    g.poly([-4, -5, 4, -5, 0, 0, 4, 5, -4, 5, 0, 0]).fill({
-      color: PALETTE.outline,
-    });
-  } else if (kind === 'overheat') {
-    g.circle(0, 3, 3.5).fill({ color: 0xfef08a });
-    g.roundRect(-2, -6, 4, 8, 2).fill({ color: 0xfef08a });
-  } else {
-    g.roundRect(-2, -5.5, 4, 11, 1.5).fill({ color: PALETTE.outline });
-    g.circle(0, -4.5, 3.2).fill({ color: PALETTE.outline });
-  }
-
+  g.rect(-10, -18, 20, 16)
+    .fill({ color: 0xf8fafc })
+    .stroke({ color: PALETTE.outline, width: 1.5 });
+  g.poly([-5, -13, 5, -13, 0, -5]).fill({ color: bgColor });
   badge.addChild(g);
   return badge;
 }
 
-export function createGreenCheckmarkBadge(): Container {
+export function createGreenCheckmarkBadge(atlas?: PixelAtlas): Container {
   const badge = new Container();
+  const tex = atlas?.getTexture('bubble:check');
+  if (tex) {
+    const sp = new Sprite(tex);
+    sp.anchor.set(0.5, 0.9);
+    badge.addChild(sp);
+    badge.visible = false;
+    return badge;
+  }
   const g = new Graphics();
-  g.circle(0, 0, 13.5)
-    .fill({ color: PALETTE.ledGreen })
-    .stroke({ color: PALETTE.outline, width: STROKE_CHUNKY });
-  g.moveTo(-5.5, 0.5)
-    .lineTo(-1.5, 4.8)
-    .lineTo(6, -4.8)
-    .stroke({ color: 0xf8fafc, width: 3.2 });
+  g.rect(-10, -18, 20, 16)
+    .fill({ color: 0xf8fafc })
+    .stroke({ color: PALETTE.outline, width: 1.5 });
+  g.moveTo(-4, -10)
+    .lineTo(-1, -6)
+    .lineTo(5, -14)
+    .stroke({ color: PALETTE.ledGreen, width: 2.4 });
   badge.addChild(g);
   badge.visible = false;
   return badge;
@@ -369,22 +364,21 @@ export function buildDevOpsDeskSprite(params: {
     visualRoot.addChild(deskSp);
   }
 
-  // Debug mode monitor glow overlay (toggled in ticker when DebugTerminalModal is active)
+  // Debug mode monitor glow overlay (aligned flush onto the dual monitors)
   let monitorGlow: Sprite | Graphics | undefined;
   const glowTex = atlas.getTexture('office:desk_debug_glow');
   if (glowTex) {
     const glowSp = new Sprite(glowTex);
     glowSp.anchor.set(0.5, 0.5);
-    glowSp.position.set(-1, -46);
+    glowSp.position.set(0, -31);
     glowSp.visible = false;
     visualRoot.addChild(glowSp);
     monitorGlow = glowSp;
   }
 
-  // Subtle pixel coffee steam rising from mug on right edge of desk
+  // Animated pixel coffee steam is emitted by ServerRoomScene's pooled FX system
   const coffeeSteam = new Graphics();
-  coffeeSteam.rect(13, -31, 2, 3).fill({ color: 0xf8fafc, alpha: 0.6 });
-  coffeeSteam.rect(15, -35, 2, 3).fill({ color: 0xe2e8f0, alpha: 0.45 });
+  coffeeSteam.visible = false;
   visualRoot.addChild(coffeeSteam);
 
   // Depth-split ergonomic chair positioned in front of the desk (+gy side facing the monitors)
@@ -400,7 +394,7 @@ export function buildDevOpsDeskSprite(params: {
   }
 
   const chairBackContainer = new Container();
-  chairBackContainer.position.set(Math.round(chairPos.x), Math.round(chairPos.y));
+  chairBackContainer.position.set(Math.round(chairPos.x - 1), Math.round(chairPos.y + 1));
   chairBackContainer.zIndex = gx + gy + 0.62;
   const chairBackTex = atlas.getTexture('office:chair_back');
   if (chairBackTex) {
@@ -555,7 +549,7 @@ export function buildIsoTowerSprite(params: {
   let alertBadge: Container | undefined;
   let danglingCable: Container | undefined;
   if (incidentKind !== null) {
-    alertBadge = createIncidentBadge(incidentKind);
+    alertBadge = createIncidentBadge(incidentKind, atlas);
     alertBadge.position.set(14, -height - 14);
     visualRoot.addChild(alertBadge);
     if (incidentKind === 'cable_unplugged') {
@@ -678,7 +672,7 @@ export function buildIsoRackServerSprite(params: {
 
   let alertBadge: Container | undefined;
   if (incidentKind !== null) {
-    alertBadge = createIncidentBadge(incidentKind);
+    alertBadge = createIncidentBadge(incidentKind, atlas);
     alertBadge.position.set(14, -height - 16);
     visualRoot.addChild(alertBadge);
   }
@@ -809,7 +803,7 @@ export function buildIsoNetworkFirewallSprite(params: {
 
   let alertBadge: Container | undefined;
   if (incidentKind !== null) {
-    alertBadge = createIncidentBadge(incidentKind);
+    alertBadge = createIncidentBadge(incidentKind, atlas);
     alertBadge.position.set(16, -height - 22);
     visualRoot.addChild(alertBadge);
   }
@@ -946,7 +940,7 @@ export function buildIsoWallAcSprite(params: {
 
   let alertBadge: Container | undefined;
   if (incidentKind !== null) {
-    alertBadge = createIncidentBadge(incidentKind);
+    alertBadge = createIncidentBadge(incidentKind, atlas);
     alertBadge.position.set(18, -32);
     visualRoot.addChild(alertBadge);
   }
@@ -1070,7 +1064,7 @@ export function buildIsoUpsSprite(params: {
 
   let alertBadge: Container | undefined;
   if (incidentKind !== null) {
-    alertBadge = createIncidentBadge(incidentKind);
+    alertBadge = createIncidentBadge(incidentKind, atlas);
     alertBadge.position.set(18, -height - 16);
     visualRoot.addChild(alertBadge);
   }
@@ -1143,34 +1137,20 @@ export function getShortDeliveryLabel(hardwareId: PendingDelivery['hardwareId'])
   }
 }
 
-export function createWrenchInstallBadge(): Container {
+export function createWrenchInstallBadge(atlas?: PixelAtlas): Container {
   const badge = new Container();
+  const tex = atlas?.getTexture('bubble:wrench');
+  if (tex) {
+    const sp = new Sprite(tex);
+    sp.anchor.set(0.5, 0.9);
+    badge.addChild(sp);
+    return badge;
+  }
   const g = new Graphics();
-
-  g.circle(0, 0, 17.5).fill({ color: PALETTE.powerBright, alpha: 0.28 });
-  g.circle(0, 0, 14)
-    .fill({ color: PALETTE.powerBright })
-    .stroke({ color: PALETTE.outline, width: 2.8 });
-  g.circle(0, 0, 11.2).stroke({ color: 0xfef9c3, width: 1.5, alpha: 0.92 });
-
-  g.poly([
-    -6.5, 5.2,
-    -4.2, 7.5,
-    2.6, 0.7,
-    5.8, 1.4,
-    8.2, -1.0,
-    7.6, -3.4,
-    5.2, -1.6,
-    3.6, -3.2,
-    5.4, -5.6,
-    3.0, -6.2,
-    0.6, -3.8,
-    1.3, -0.6,
-  ]).fill({ color: PALETTE.outline });
-  g.moveTo(-4.4, 5.1)
-    .lineTo(1.2, -0.5)
-    .stroke({ color: 0xf8fafc, width: 1.3, alpha: 0.85 });
-
+  g.rect(-10, -18, 20, 16)
+    .fill({ color: 0xf8fafc })
+    .stroke({ color: PALETTE.outline, width: 1.5 });
+  g.rect(-5, -13, 10, 6).fill({ color: 0x64748b });
   badge.addChild(g);
   return badge;
 }
@@ -1181,9 +1161,10 @@ export function buildIsoDoorCrateSprite(params: {
   readonly gy: number;
   readonly elevation?: number;
   readonly layer?: number;
+  readonly atlas?: PixelAtlas;
   readonly styles: SpriteTextStyles;
 }): IsoMachineHandle {
-  const { delivery, gx, gy, elevation = 0, layer = 0, styles } = params;
+  const { delivery, gx, gy, elevation = 0, layer = 0, atlas, styles } = params;
   const pos = isoToScreen(gx, gy, elevation);
   const height = 18;
 
@@ -1221,8 +1202,8 @@ export function buildIsoDoorCrateSprite(params: {
   pill.position.set(0, 14);
   visualRoot.addChild(pill);
 
-  const alertBadge = createWrenchInstallBadge();
-  alertBadge.position.set(0, -40);
+  const alertBadge = createWrenchInstallBadge(atlas);
+  alertBadge.position.set(0, -34);
   visualRoot.addChild(alertBadge);
 
   return {
@@ -1540,7 +1521,7 @@ export function buildIsoRackCabinet5uSprite(params: {
   let alertBadge: Container | undefined;
   let danglingCable: Container | undefined;
   if (incidentKind !== null) {
-    alertBadge = createIncidentBadge(incidentKind);
+    alertBadge = createIncidentBadge(incidentKind, atlas);
     alertBadge.position.set(halfW - 4, -height - 32);
     visualRoot.addChild(alertBadge);
 

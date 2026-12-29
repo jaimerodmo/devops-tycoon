@@ -8,10 +8,16 @@ import type {
   RackCabinetInstance,
 } from '../engine/index.ts';
 
-export type VisualShowcaseMode = 'era2' | 'era3';
+export type VisualShowcaseMode =
+  | 'era2'
+  | 'era3'
+  | 'phase3_crew'
+  | 'phase3_debug'
+  | 'phase3_blackout'
+  | 'phase3_thermal';
 
 /**
- * Resolves the dev-only visual showcase mode from `?visualShowcase=era2|era3`.
+ * Resolves the dev-only visual showcase mode from `?visualShowcase=...`.
  * Strictly returns `null` outside Vite dev builds or non-browser environments.
  */
 export function resolveVisualShowcaseMode(): VisualShowcaseMode | null {
@@ -20,7 +26,14 @@ export function resolveVisualShowcaseMode(): VisualShowcaseMode | null {
   }
   try {
     const raw = new URLSearchParams(window.location.search).get('visualShowcase');
-    if (raw === 'era2' || raw === 'era3') {
+    if (
+      raw === 'era2' ||
+      raw === 'era3' ||
+      raw === 'phase3_crew' ||
+      raw === 'phase3_debug' ||
+      raw === 'phase3_blackout' ||
+      raw === 'phase3_thermal'
+    ) {
       return raw;
     }
   } catch {
@@ -418,10 +431,122 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
     );
   }
 
+  const isPhase3Crew = mode === 'phase3_crew';
+  const isPhase3Blackout = mode === 'phase3_blackout';
+  const isPhase3Thermal = mode === 'phase3_thermal';
+
+  const hiredCrewMembers =
+    isPhase3Crew || isPhase3Blackout || isPhase3Thermal
+      ? [
+          {
+            id: 'qa_crew_1',
+            roleId: 'junior_ops' as const,
+            name: 'Alex',
+            hiredAtTick: 20,
+            shiftMode: 'active' as const,
+            fatigue: 12,
+            onBreakTicks: 0,
+            activeTaskKind: 'clean_filter' as const,
+            activeTaskLabel: 'Limpiando filtro',
+            targetHardwareId: 'qa_r1_u1',
+            targetDeliveryId: null,
+            taskRemainingTicks: 2,
+          },
+          {
+            id: 'qa_crew_2',
+            roleId: 'sre_oncall' as const,
+            name: 'Nadia',
+            hiredAtTick: 30,
+            shiftMode: 'active' as const,
+            fatigue: 18,
+            onBreakTicks: 0,
+            activeTaskKind: 'fix_incident' as const,
+            activeTaskLabel: 'Revisando incidente',
+            targetHardwareId: 'qa_r2_u1',
+            targetDeliveryId: null,
+            taskRemainingTicks: 3,
+          },
+          {
+            id: 'qa_crew_3',
+            roleId: 'thermal_hw_eng' as const,
+            name: 'Rafa',
+            hiredAtTick: 40,
+            shiftMode: 'active' as const,
+            fatigue: 15,
+            onBreakTicks: 0,
+            activeTaskKind: 'fix_incident' as const,
+            activeTaskLabel: 'Reparando PSU',
+            targetHardwareId: 'qa_r5_u1',
+            targetDeliveryId: null,
+            taskRemainingTicks: 4,
+          },
+          {
+            id: 'qa_crew_4',
+            roleId: 'cloud_architect' as const,
+            name: 'Sofía',
+            hiredAtTick: 50,
+            shiftMode: 'rest' as const,
+            fatigue: 8,
+            onBreakTicks: 5,
+            activeTaskKind: null,
+            activeTaskLabel: null,
+            targetHardwareId: null,
+            targetDeliveryId: null,
+            taskRemainingTicks: 0,
+          },
+        ]
+      : base.crew.members;
+
+  const showcaseIncidents =
+    isPhase3Crew || isPhase3Blackout
+      ? [
+          {
+            id: 'qa_inc_psu',
+            incidentId: 'inc_psu_burnout' as const,
+            targetHardwareId: 'qa_r5_u1',
+            startedAtTick: 410,
+            remainingTicks: null,
+            trafficMultiplier: null,
+            availabilitySum: 0,
+            availabilitySamples: 0,
+            watchdogTriggered: false,
+            rootCause: 'HARDWARE_FAULT' as const,
+            isPowerOff: false,
+            discoveredClues: [],
+            symptomText: 'PSU dañada',
+          },
+        ]
+      : [];
+
+  const showcaseDeliveries = isPhase3Crew
+    ? [
+        {
+          id: 'qa_del_1',
+          hardwareId: 'hw_rack_1u' as const,
+          targetRackId: 'qa_r4',
+          status: 'DELIVERED_AT_DOOR' as const,
+          orderedAtTick: 405,
+          totalDeliveryTicks: 4,
+          remainingTicks: 0,
+          remainingInstallTicks: 3,
+          totalInstallTicks: 3,
+          deliveredAtTick: 409,
+        },
+      ]
+    : [];
+
+  const finalRoomTemp = isPhase3Thermal
+    ? 31.8
+    : isPhase3Blackout
+      ? 28.4
+      : isEra3
+        ? 22.8
+        : 23.4;
+
   return {
     ...base,
     tick: isEra3 ? 1280 : 420,
-    currentEra: isEra3 ? 3 : 2,
+    currentEra: isEra3 || isPhase3Thermal ? 3 : 2,
     status: 'paused',
     speed: 0,
     money: isEra3 ? 612400 : 248550,
@@ -429,18 +554,24 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
     maxPowerWatts: isEra3 ? 18000 : 9000,
     racks,
     hardware,
-    pendingDeliveries: [],
-    activeIncidents: [],
+    crew: {
+      ...base.crew,
+      members: hiredCrewMembers,
+    },
+    pendingDeliveries: showcaseDeliveries,
+    activeIncidents: showcaseIncidents,
     hasColdAisleContainment: true,
     room: {
       ...base.room,
-      roomTier: isEra3 ? 3 : 2,
-      temperatureC: isEra3 ? 22.8 : 23.4,
+      roomTier: isEra3 || isPhase3Thermal ? 3 : 2,
+      temperatureC: finalRoomTemp,
       totalPowerWatts: isEra3 ? 5420 : 2840,
       contractedGridWatts: isEra3 ? 18000 : 9000,
       powerZoneUnlocked: true,
       hasColdAisleContainment: true,
-      isBreakerTripped: false,
+      isBreakerTripped: isPhase3Blackout,
+      upsBatteryPercent: isPhase3Blackout ? 82 : base.room.upsBatteryPercent,
+      upsDischargingWatts: isPhase3Blackout ? 1850 : 0,
     },
     financialCrisis: {
       ...base.financialCrisis,

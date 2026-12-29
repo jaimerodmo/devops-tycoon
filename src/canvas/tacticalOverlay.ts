@@ -160,6 +160,18 @@ export function mapTempToHeatmapColor(localTempC: number): {
 }
 
 /**
+ * Maps local temperature (°C) to a baked Bayer 2x2 dithered pixel-art thermal overlay tile ID.
+ */
+export function resolveThermalTileSpriteId(
+  localTempC: number,
+): 'tactical:heat_cool' | 'tactical:heat_mild' | 'tactical:heat_warn' | 'tactical:heat_hot' {
+  if (localTempC >= 36) return 'tactical:heat_hot';
+  if (localTempC >= 30) return 'tactical:heat_warn';
+  if (localTempC >= 25) return 'tactical:heat_mild';
+  return 'tactical:heat_cool';
+}
+
+/**
  * Maps circuit load ratio to canonical electrical bus color:
  * < 75% emerald (#22c55e), 75–95% amber (#f59e0b), > 95% / overload red (#ef4444).
  */
