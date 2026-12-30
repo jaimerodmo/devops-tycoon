@@ -103,7 +103,7 @@ export const WALL_HEIGHT = 96;
  * Canonical 10U Rack Cabinet vertical height in isometric world pixels.
  * Calibrated to 1.43x standing DevOps Engineer height (matches reference proportions).
  */
-export const RACK_CABINET_HEIGHT = 44;
+export const RACK_CABINET_HEIGHT = 56;
 
 function buildGrateRects(
   rects: readonly {
@@ -589,14 +589,73 @@ export const COLD_AISLE_BOUNDS: ColdAisleBounds = {
  * - Organic cable waterfalls peel from the tray underside into a recessed dark roof grommet
  *   at the rear-center of each rack (`rowGyOffset = -0.25`, `dropTargetElevation = 104`).
  */
+export const FIREWALL_ROOF_ELEVATION = 55;
+
 export const OVERHEAD_TRAY_CONFIG = {
   wallElevation: 74,
-  rackTrayElevation: 62,
+  rackTrayElevation: 74,
   dropTargetElevation: RACK_CABINET_HEIGHT,
   rowGxOffset: -0.22,
   rowGyOffset: 0,
   spineGx: 2.0,
 } as const;
+
+export interface RoofGrommetSpriteMetrics {
+  readonly spriteHeight: number;
+  readonly anchorY: number;
+  readonly roofCenterPxFromTop: number;
+  readonly roofOffsetX?: number;
+}
+
+export interface RoofGrommetNode {
+  readonly kind: 'rack10u' | 'firewall_edge';
+  readonly gx: number;
+  readonly gy: number;
+  readonly spriteMetrics?: RoofGrommetSpriteMetrics;
+}
+
+export interface RoofGrommetAnchor {
+  readonly gx: number;
+  readonly gy: number;
+  readonly roofPoint: Point2D;
+  readonly trayAttachPoint: Point2D;
+  readonly verticalSpanPx: number;
+  readonly roofElevation: number;
+}
+
+/**
+ * Single source of truth for dynamic overhead cable drop / riser roof grommet coordinates.
+ * Guarantees 0px gap between the cable drop endpoint and the physically rendered roof grommet
+ * for both 10U Rack Cabinets and Edge Firewalls.
+ */
+export function getRoofGrommetAnchor(node: RoofGrommetNode): RoofGrommetAnchor {
+  const dropGx =
+    node.kind === 'rack10u' ? node.gx + OVERHEAD_TRAY_CONFIG.rowGxOffset : node.gx;
+  const dropGy = node.gy;
+  const defaultElev =
+    node.kind === 'rack10u' ? RACK_CABINET_HEIGHT : FIREWALL_ROOF_ELEVATION;
+  const roofElevation = node.spriteMetrics
+    ? node.spriteMetrics.anchorY - node.spriteMetrics.roofCenterPxFromTop
+    : defaultElev;
+  const roofOffsetX = node.spriteMetrics?.roofOffsetX ?? 0;
+
+  const baseRoof = isoToScreen(dropGx, dropGy, roofElevation);
+  const baseTray = isoToScreen(dropGx, dropGy, OVERHEAD_TRAY_CONFIG.rackTrayElevation);
+  const roofPoint: Point2D = { x: baseRoof.x + roofOffsetX, y: baseRoof.y };
+  const trayAttachPoint: Point2D =
+    node.kind === 'firewall_edge' && roofOffsetX !== 0
+      ? { x: baseTray.x + roofOffsetX, y: baseTray.y }
+      : baseTray;
+
+  return {
+    gx: dropGx,
+    gy: dropGy,
+    roofPoint,
+    trayAttachPoint,
+    verticalSpanPx: Math.max(1, roofPoint.y - trayAttachPoint.y),
+    roofElevation,
+  };
+}
 
 export interface RackDropAnchor {
   readonly gx: number;
@@ -609,19 +668,47 @@ export interface RackDropAnchor {
 
 /**
  * Computes the exact overhead tray attachment point and rack-roof landing point for a rack slot.
- * Guarantees the drop-chute lands on the rear-center of the rack top diamond (`roofY`) and
- * never crosses or invades the front SE rack door face (`+gx`).
+ * Delegates to `getRoofGrommetAnchor` so drop-chutes always land on the rear-center roof grommet
+ * and never cross or invade the front SE rack door face (`+gx`).
  */
 export function computeRackRoofDropPoint(gx: number, gy: number): RackDropAnchor {
-  const dropGx = gx + OVERHEAD_TRAY_CONFIG.rowGxOffset;
+  const anchor = getRoofGrommetAnchor({ kind: 'rack10u', gx, gy });
   return {
-    gx: dropGx,
-    gy,
-    trayTop: isoToScreen(dropGx, gy, OVERHEAD_TRAY_CONFIG.rackTrayElevation),
-    roofLanding: isoToScreen(dropGx, gy, OVERHEAD_TRAY_CONFIG.dropTargetElevation),
+    gx: anchor.gx,
+    gy: anchor.gy,
+    trayTop: anchor.trayAttachPoint,
+    roofLanding: anchor.roofPoint,
     topElevation: OVERHEAD_TRAY_CONFIG.rackTrayElevation,
-    landingElevation: OVERHEAD_TRAY_CONFIG.dropTargetElevation,
+    landingElevation: anchor.roofElevation,
   };
+}
+
+/**
+ * Computes the exact 2D screen distance (in world px) between the adjacent lateral flanks
+ * of two neighboring racks placed along a `gy` row (`slotB.gy = slotA.gy + 1`, same `gx`).
+ * With flush 1-tile footprints (`rackHalfW = HALF_TILE_W`, `rackHalfH = HALF_TILE_H`), returns `0`.
+ */
+export function computeAdjacentRackFlankGapPx(
+  slotA: GridPoint,
+  slotB: GridPoint,
+  rackHalfW = HALF_TILE_W,
+  rackHalfH = HALF_TILE_H,
+): number {
+  const cA = isoToScreen(slotA.gx, slotA.gy);
+  const cB = isoToScreen(slotB.gx, slotB.gy);
+  // Ensure A is the upper-right rack (smaller gy) and B is lower-left (larger gy)
+  const upper = slotA.gy <= slotB.gy ? cA : cB;
+  const lower = slotA.gy <= slotB.gy ? cB : cA;
+  // Upper rack SW edge midpoint (between W and S vertices) vs Lower rack NE edge midpoint (between N and E vertices)
+  const upperSwMidX = upper.x - rackHalfW * 0.5;
+  const upperSwMidY = upper.y + rackHalfH * 0.5;
+  const lowerNeMidX = lower.x + rackHalfW * 0.5;
+  const lowerNeMidY = lower.y - rackHalfH * 0.5;
+  const dx = upperSwMidX - lowerNeMidX;
+  const dy = upperSwMidY - lowerNeMidY;
+  // Signed separation projected along the normal; clamp to 0 if flush or touching
+  const dist = Math.hypot(dx, dy);
+  return dist < 1e-6 ? 0 : dist;
 }
 
 export const DESK_TILE: GridPoint = { gx: 11, gy: 11 };

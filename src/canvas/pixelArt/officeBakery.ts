@@ -341,21 +341,25 @@ export function buildWhiteboardBuffer(): PixelBuffer {
   fillIsoLeftQuad(buf, 10, 9, 26, 18, board);
   fillIsoLeftQuad(buf, 10, 24, 26, 3, boardShade);
 
-  // Architecture diagram boxes + connector lines (following 2:1 slope)
-  buf.fillRect(13, 14, 5, 4, hexToRgba(0x38bdf8));
-  buf.fillRect(22, 16, 5, 4, hexToRgba(0x4ade80));
-  buf.fillRect(22, 23, 5, 4, hexToRgba(0xfbbf24));
-  buf.drawLine(18, 16, 22, 18, hexToRgba(0x475569));
-  buf.drawLine(18, 18, 22, 25, hexToRgba(0x475569));
+  // Crisp architecture diagram boxes + dark ink connector lines (following 2:1 slope)
+  buf.fillRect(12, 13, 6, 5, hexToRgba(0x0284c7));
+  buf.fillRect(13, 14, 4, 3, hexToRgba(0x38bdf8));
+  buf.fillRect(21, 15, 6, 5, hexToRgba(0x16a34a));
+  buf.fillRect(22, 16, 4, 3, hexToRgba(0x4ade80));
+  buf.fillRect(21, 22, 6, 5, hexToRgba(0xd97706));
+  buf.fillRect(22, 23, 4, 3, hexToRgba(0xfbbf24));
+  buf.drawLine(18, 16, 21, 18, hexToRgba(0x334155));
+  buf.drawLine(18, 18, 21, 24, hexToRgba(0x334155));
 
   // Sticky notes
   buf.fillRect(30, 22, 3, 3, hexToRgba(0xfef08a));
   buf.fillRect(30, 27, 3, 3, hexToRgba(0xfda4af));
 
-  // Marker tray along bottom-right edge
-  buf.drawIsoLine2to1(11, 29, 12, 1, 1, hexToRgba(0x475569));
-  buf.setPixel(18, 32, hexToRgba(0xef4444));
-  buf.setPixel(21, 33, hexToRgba(0x0284c7));
+  // Crisp marker tray along bottom-right edge
+  buf.drawIsoLine2to1(11, 29, 12, 1, 1, hexToRgba(0x334155));
+  buf.drawIsoLine2to1(11, 30, 12, 1, 1, hexToRgba(0x1e293b));
+  buf.fillRect(17, 31, 2, 2, hexToRgba(0xef4444));
+  buf.fillRect(21, 33, 2, 2, hexToRgba(0x0284c7));
 
   buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
   return buf;
@@ -513,10 +517,11 @@ export function buildPartsShelfBuffer(): PixelBuffer {
   const steel = hexToRgba(0x6c7d8f);
   const steelDark = hexToRgba(0x475569);
 
-  // Corner uprights
-  buf.drawVLine(cx - 14, cy - 34, cy - 4, steel);
-  buf.drawVLine(cx - 1, cy - 28, cy + 4, steelDark);
-  buf.drawVLine(cx + 14, cy - 34, cy - 4, steelDark);
+  // Solid 2px corner uprights (prevents 1px mobile shimmer)
+  buf.fillRect(cx - 14, cy - 34, 2, 31, steel);
+  buf.drawVLine(cx - 14, cy - 34, cy - 4, hexToRgba(0x8899aa));
+  buf.fillRect(cx - 1, cy - 28, 2, 33, steelDark);
+  buf.fillRect(cx + 13, cy - 34, 2, 31, steelDark);
 
   // 3 metallic shelf levels
   for (let s = 0; s < 3; s++) {

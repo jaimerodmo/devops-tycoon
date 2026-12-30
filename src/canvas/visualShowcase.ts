@@ -30,7 +30,8 @@ export type VisualShowcaseMode =
   | 'nb_scale_check'
   | 'nb_sprites_gallery'
   | 'nb_rack_10u_modal'
-  | 'nb_wings_expansion';
+  | 'nb_wings_expansion'
+  | 'precision_qa';
 
 /**
  * Resolves the dev-only visual showcase mode from `?visualShowcase=...`.
@@ -64,7 +65,8 @@ export function resolveVisualShowcaseMode(): VisualShowcaseMode | null {
       raw === 'nb_scale_check' ||
       raw === 'nb_sprites_gallery' ||
       raw === 'nb_rack_10u_modal' ||
-      raw === 'nb_wings_expansion'
+      raw === 'nb_wings_expansion' ||
+      raw === 'precision_qa'
     ) {
       return raw;
     }
@@ -176,6 +178,168 @@ function makeRackCabinet(
  * generators, perforated floor plenum, and the DevOps Office — without touching saves.
  */
 export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
+  if (mode === 'precision_qa') {
+    const base = createInitialState({ seed: 202650, difficulty: 'standard' });
+    const hw: HardwareInstance[] = [
+      makeHardwareUnit({
+        id: 'pq_fw_1',
+        hardwareId: 'hw_firewall_edge',
+        rackId: null,
+        hostname: 'edge-fw-01',
+        servedRps: 980,
+        cpuLoadRatio: 0.46,
+      }),
+      makeHardwareUnit({
+        id: 'pq_fw_2',
+        hardwareId: 'hw_firewall_edge',
+        rackId: null,
+        hostname: 'edge-fw-02',
+        servedRps: 860,
+        cpuLoadRatio: 0.41,
+      }),
+      makeHardwareUnit({
+        id: 'pq_ac_1',
+        hardwareId: 'hw_cooling_ac_basic',
+        rackId: null,
+        hostname: 'ac-01',
+      }),
+      makeHardwareUnit({
+        id: 'pq_ac_2',
+        hardwareId: 'hw_cooling_crac',
+        rackId: null,
+        hostname: 'crac-01',
+      }),
+      makeHardwareUnit({
+        id: 'pq_ups_1',
+        hardwareId: 'hw_ups_floor',
+        rackId: null,
+        hostname: 'gen-01',
+      }),
+      makeHardwareUnit({
+        id: 'pq_ups_2',
+        hardwareId: 'hw_ups_floor',
+        rackId: null,
+        hostname: 'gen-02',
+      }),
+      makeHardwareUnit({
+        id: 'pq_tw_1',
+        hardwareId: 'hw_tower_recycled',
+        rackId: null,
+        hostname: 'tower-01',
+        servedRps: 45,
+      }),
+      makeHardwareUnit({
+        id: 'pq_tw_2',
+        hardwareId: 'hw_tower_recycled',
+        rackId: null,
+        hostname: 'tower-02',
+        servedRps: 42,
+      }),
+    ];
+
+    const rks: RackCabinetInstance[] = [];
+
+    // Rack 1 (gx=3, gy=2): EMPTY (0/10U)
+    rks.push(makeRackCabinet('pq_r1', 'R1 (0/10U)', null, [], 0));
+
+    // Rack 2 (gx=3, gy=3): Two 1U servers (2/10U)
+    hw.push(
+      makeHardwareUnit({ id: 'pq_r2_u1', hardwareId: 'hw_rack_1u', rackId: 'pq_r2', hostname: 'r2-web1', servedRps: 90 }),
+      makeHardwareUnit({ id: 'pq_r2_u2', hardwareId: 'hw_rack_1u', rackId: 'pq_r2', hostname: 'r2-web2', servedRps: 92 }),
+    );
+    rks.push(makeRackCabinet('pq_r2', 'R2 (2/10U)', null, ['pq_r2_u1', 'pq_r2_u2'], 2));
+
+    // Rack 3 (gx=3, gy=4): Two 2U + One 1U (5/10U)
+    hw.push(
+      makeHardwareUnit({ id: 'pq_r3_u1', hardwareId: 'hw_rack_2u_ent', rackId: 'pq_r3', hostname: 'r3-db1', servedRps: 240 }),
+      makeHardwareUnit({ id: 'pq_r3_u2', hardwareId: 'hw_rack_2u_ent', rackId: 'pq_r3', hostname: 'r3-db2', servedRps: 240 }),
+      makeHardwareUnit({ id: 'pq_r3_u3', hardwareId: 'hw_rack_1u', rackId: 'pq_r3', hostname: 'r3-api1', servedRps: 95 }),
+    );
+    rks.push(makeRackCabinet('pq_r3', 'R3 (5/10U)', null, ['pq_r3_u1', 'pq_r3_u2', 'pq_r3_u3'], 5));
+
+    // Rack 4 (gx=3, gy=5): FULL 10/10U with ON / OC1 / OC2 / OFF / FAULT
+    hw.push(
+      makeHardwareUnit({ id: 'pq_r4_tor', hardwareId: 'hw_switch_gigabit', rackId: 'pq_r4', hostname: 'r4-tor', servedRps: 900 }),
+      makeHardwareUnit({ id: 'pq_r4_u1', hardwareId: 'hw_rack_2u_ent', rackId: 'pq_r4', hostname: 'r4-db1', status: 'ONLINE', servedRps: 260 }),
+      makeHardwareUnit({ id: 'pq_r4_u2', hardwareId: 'hw_blade_hypervisor', rackId: 'pq_r4', hostname: 'r4-blade1', status: 'ONLINE', overclockTier: 1, servedRps: 310 }),
+      makeHardwareUnit({ id: 'pq_r4_u3', hardwareId: 'hw_k8s_worker_node', rackId: 'pq_r4', hostname: 'r4-k8s1', status: 'ONLINE', overclockTier: 2, servedRps: 420 }),
+      makeHardwareUnit({ id: 'pq_r4_u4', hardwareId: 'hw_rack_1u', rackId: 'pq_r4', hostname: 'r4-off', status: 'OFFLINE_MANUAL', isPoweredOn: false, servedRps: 0, cpuLoadRatio: 0 }),
+      makeHardwareUnit({ id: 'pq_r4_u5', hardwareId: 'hw_rack_1u', rackId: 'pq_r4', hostname: 'r4-err', status: 'DISK_FULL', servedRps: 20 }),
+      makeHardwareUnit({ id: 'pq_r4_u6', hardwareId: 'hw_rack_1u', rackId: 'pq_r4', hostname: 'r4-edge', status: 'ONLINE', servedRps: 95 }),
+    );
+    rks.push(
+      makeRackCabinet(
+        'pq_r4',
+        'R4 (10/10U)',
+        'pq_r4_tor',
+        ['pq_r4_tor', 'pq_r4_u1', 'pq_r4_u2', 'pq_r4_u3', 'pq_r4_u4', 'pq_r4_u5', 'pq_r4_u6'],
+        9,
+      ),
+    );
+
+    // Row 2 (gx=6, gy=2..5): Varied mix for realistic full CPD mobile shot
+    rks.push(makeRackCabinet('pq_r5', 'R5 (0/10U)', null, [], 0));
+
+    hw.push(
+      makeHardwareUnit({ id: 'pq_r6_tor', hardwareId: 'hw_switch_basic', rackId: 'pq_r6', hostname: 'r6-tor', servedRps: 450 }),
+      makeHardwareUnit({ id: 'pq_r6_u1', hardwareId: 'hw_rack_2u_ent', rackId: 'pq_r6', hostname: 'r6-db1', servedRps: 250 }),
+      makeHardwareUnit({ id: 'pq_r6_u2', hardwareId: 'hw_rack_1u', rackId: 'pq_r6', hostname: 'r6-app1', servedRps: 95 }),
+    );
+    rks.push(makeRackCabinet('pq_r6', 'R6 (4/10U)', 'pq_r6_tor', ['pq_r6_tor', 'pq_r6_u1', 'pq_r6_u2'], 3));
+
+    hw.push(
+      makeHardwareUnit({ id: 'pq_r7_tor', hardwareId: 'hw_switch_gigabit', rackId: 'pq_r7', hostname: 'r7-tor', servedRps: 800 }),
+      makeHardwareUnit({ id: 'pq_r7_u1', hardwareId: 'hw_gpu_ai_cluster', rackId: 'pq_r7', hostname: 'r7-gpu1', overclockTier: 1, servedRps: 500 }),
+      makeHardwareUnit({ id: 'pq_r7_u2', hardwareId: 'hw_rack_2u_ent', rackId: 'pq_r7', hostname: 'r7-db1', servedRps: 240 }),
+      makeHardwareUnit({ id: 'pq_r7_u3', hardwareId: 'hw_rack_1u', rackId: 'pq_r7', hostname: 'r7-app1', servedRps: 90 }),
+    );
+    rks.push(makeRackCabinet('pq_r7', 'R7 (6/10U)', 'pq_r7_tor', ['pq_r7_tor', 'pq_r7_u1', 'pq_r7_u2', 'pq_r7_u3'], 5));
+
+    hw.push(
+      makeHardwareUnit({ id: 'pq_r8_tor', hardwareId: 'hw_switch_gigabit', rackId: 'pq_r8', hostname: 'r8-tor', servedRps: 850 }),
+      makeHardwareUnit({ id: 'pq_r8_u1', hardwareId: 'hw_k8s_worker_node', rackId: 'pq_r8', hostname: 'r8-k8s1', servedRps: 380 }),
+      makeHardwareUnit({ id: 'pq_r8_u2', hardwareId: 'hw_blade_hypervisor', rackId: 'pq_r8', hostname: 'r8-bl1', servedRps: 310 }),
+      makeHardwareUnit({ id: 'pq_r8_u3', hardwareId: 'hw_ups_basic', rackId: 'pq_r8', hostname: 'r8-ups1', servedRps: 0 }),
+    );
+    rks.push(makeRackCabinet('pq_r8', 'R8 (7/10U)', 'pq_r8_tor', ['pq_r8_tor', 'pq_r8_u1', 'pq_r8_u2', 'pq_r8_u3'], 6));
+
+    return {
+      ...base,
+      tick: 380,
+      currentEra: 3,
+      status: 'paused',
+      speed: 0,
+      money: 48200,
+      totalPowerWatts: 4100,
+      maxPowerWatts: 18000,
+      racks: rks,
+      hardware: hw,
+      activeIncidents: [],
+      pendingDeliveries: [],
+      hasColdAisleContainment: true,
+      room: {
+        ...base.room,
+        roomTier: 2,
+        roomExpansionLevel: 0,
+        unlockedWings: ['wing_core'],
+        temperatureC: 22.0,
+        totalPowerWatts: 4100,
+        contractedGridWatts: 18000,
+        powerZoneUnlocked: true,
+        hasColdAisleContainment: true,
+      },
+      onboarding: {
+        completed: true,
+        skipped: false,
+        currentStepId: null,
+        completedStepIds: base.onboarding.completedStepIds,
+      },
+      offlineHandover: { ...base.offlineHandover, pendingReport: null },
+      postmortems: { ...base.postmortems, pending: null },
+      financialCrisis: { ...base.financialCrisis, active: false },
+    };
+  }
+
   if (
     mode === 'nb_full_cpd' ||
     mode === 'nb_scale_check' ||

@@ -133,6 +133,7 @@ export class PixelAtlas {
     if (this.destroyed) return;
     if (texture.source) {
       texture.source.scaleMode = 'nearest';
+      texture.source.autoGenerateMipmaps = false;
     }
     const previous = this.textures.get(id);
     if (previous && previous !== texture && this.externalOverrides.has(id)) {
@@ -308,6 +309,7 @@ export class PixelAtlas {
       ? new CanvasSource({
           resource: canvas,
           scaleMode: 'nearest',
+          autoGenerateMipmaps: false,
           resolution: 1,
         })
       : null;

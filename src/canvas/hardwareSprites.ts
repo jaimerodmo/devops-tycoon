@@ -20,17 +20,25 @@ import {
   DESK_BASE_CY,
   DESK_SPRITE_H,
   DESK_SPRITE_W,
+  RACK_BAY_LOCAL_X,
+  RACK_BAY_TOP_LOCAL_Y,
+  RACK_BAY_WIDTH,
+  RACK_MODULE_ISO_RISE,
   RACK_SHELL_BASE_CX,
   RACK_SHELL_BASE_CY,
   RACK_SHELL_HALF_H,
   RACK_SHELL_HALF_W,
   RACK_SHELL_SPRITE_H,
   RACK_SHELL_SPRITE_W,
+  RACK_SLOT_PITCH_PX,
   resolveCoolingVisualKind,
   resolveCoolingVisualState,
   resolveHardwareVisualState,
+  resolveRackModuleKind,
   resolveUpsVisualState,
+  type HardwareVisualState,
   type PixelAtlas,
+  type RackModuleVisualKind,
   type RackShellVariant,
 } from './pixelArt/index.ts';
 import {
@@ -1322,11 +1330,109 @@ export function buildIsoDeliveryCrateSprite(params: {
   return buildIsoReservedSlotSprite(params);
 }
 
+export interface RackSlotOccupancyEntry {
+  readonly slotIndex: number;
+  readonly spanU: number;
+  readonly unit: HardwareInstance;
+  readonly kind: RackModuleVisualKind;
+  readonly state: HardwareVisualState;
+  readonly ocTier: OverclockTier;
+  readonly hasIncident: boolean;
+}
+
+export interface RackSlotOccupancy {
+  readonly occupiedSlots: readonly RackSlotOccupancyEntry[];
+  readonly emptySlotIndices: readonly number[];
+  readonly totalSlots: number;
+  readonly occupiedU: number;
+}
+
 /**
- * 8. Pixel-Art HD 5U Rack Cabinet (`hw_rack_cabinet_5u`) with modular per-bay faceplates:
- * - Top 1U reserved for Switch ToR (`hw_switch_basic` / `hw_switch_gigabit`)
- * - Lower 4U payload bays for `hw_rack_1u`, `hw_rack_2u_ent`, `hw_ups_basic`,
- *   `hw_blade_hypervisor` ('blade2u'), `hw_k8s_worker_node`, and `hw_gpu_ai_cluster`.
+ * Pure helper mapping a RackCabinetInstance's mounted units to exact physical U slots (`0..9`):
+ * - Slot 0: ToR Switch (`mountType === 'rack_tor'`)
+ * - Slots 1..9: Payload units respecting exact `rackUnits` (`1U` vs `2U` contiguous spans;
+ *   `hw_blade_hypervisor` maps to `'blade2u'`).
+ */
+export function computeRackSlotOccupancy(
+  rack: RackCabinetInstance,
+  mountedUnits: readonly HardwareInstance[],
+  ecoModeActive = false,
+  isBreakerTripped = false,
+): RackSlotOccupancy {
+  const totalSlots = Math.max(10, rack.totalU);
+  const payloadCapU = Math.max(9, rack.payloadCapacityU);
+  const occupiedSlots: RackSlotOccupancyEntry[] = [];
+  const occupiedSet = new Set<number>();
+
+  const torUnits = mountedUnits.filter(
+    (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'rack_tor',
+  );
+  const payloadUnits = mountedUnits.filter(
+    (u) => HARDWARE_BY_ID[u.hardwareId].mountType !== 'rack_tor',
+  );
+
+  const pushEntry = (
+    slotIndex: number,
+    spanU: number,
+    unit: HardwareInstance,
+  ): void => {
+    const running = isUnitRunning(unit);
+    const ocTier: OverclockTier = running
+      ? getEffectiveOverclockTier(unit, ecoModeActive)
+      : 0;
+    const unitHasIncident = resolveIncidentVisualKind(unit) !== null;
+    const state: HardwareVisualState = isBreakerTripped
+      ? 'off'
+      : resolveHardwareVisualState(unit, unitHasIncident, ecoModeActive);
+    const kind = resolveRackModuleKind(unit.hardwareId);
+    occupiedSlots.push({
+      slotIndex,
+      spanU,
+      unit,
+      kind,
+      state,
+      ocTier,
+      hasIncident: unitHasIncident,
+    });
+    for (let s = slotIndex; s < slotIndex + spanU; s++) {
+      occupiedSet.add(s);
+    }
+  };
+
+  if (torUnits.length > 0) {
+    pushEntry(0, 1, torUnits[0]);
+  }
+
+  let usedU = 0;
+  for (const unit of payloadUnits) {
+    const uSize = Math.max(1, HARDWARE_BY_ID[unit.hardwareId].rackUnits || 1);
+    if (usedU >= payloadCapU) break;
+    const clampedSpan = Math.min(uSize, payloadCapU - usedU);
+    pushEntry(1 + usedU, clampedSpan, unit);
+    usedU += clampedSpan;
+  }
+
+  const emptySlotIndices: number[] = [];
+  for (let s = 0; s < totalSlots; s++) {
+    if (!occupiedSet.has(s)) {
+      emptySlotIndices.push(s);
+    }
+  }
+
+  return {
+    occupiedSlots,
+    emptySlotIndices,
+    totalSlots,
+    occupiedU: usedU + (torUnits.length > 0 ? 1 : 0),
+  };
+}
+
+/**
+ * 8. Pixel-Art HD 10U Rack Cabinet (`hw_rack_cabinet_5u`) with exact per-slot faceplates:
+ * - Unoccupied cabinets render visibly hollow with mounting rails and ZERO LEDs
+ * - Slot 0: Switch ToR (`hw_switch_basic` / `hw_switch_gigabit`)
+ * - Slots 1..9: Exact `1U` and `2U` faceplates (`hw_rack_1u`, `hw_rack_2u_ent`, `hw_ups_basic`,
+ *   `hw_blade_hypervisor` -> `'blade2u'`, `hw_k8s_worker_node`, `hw_gpu_ai_cluster`).
  */
 export function buildIsoRackCabinet5uSprite(params: {
   readonly rack: RackCabinetInstance;
@@ -1373,7 +1479,7 @@ export function buildIsoRackCabinet5uSprite(params: {
   container.addChild(visualRoot);
 
   const shadow = new Graphics();
-  drawProjectedIsoShadow(shadow, halfW, halfH, 8);
+  drawProjectedIsoShadow(shadow, halfW - 1, halfH - 1, 5);
   visualRoot.addChild(shadow);
 
   let selectionHalo: Graphics | undefined;
@@ -1391,7 +1497,6 @@ export function buildIsoRackCabinet5uSprite(params: {
         : 'normal';
 
   const shellTexId = `hw:rack5u:shell:${shellVariant}`;
-  const isShellExternal = atlas.isExternal(shellTexId);
   const shellTex = atlas.getTexture(shellTexId);
   if (shellTex) {
     const shellSp = new Sprite(shellTex);
@@ -1412,58 +1517,25 @@ export function buildIsoRackCabinet5uSprite(params: {
   let totalServedRps = 0;
   let maxOcTier: OverclockTier = 0;
 
-  const torUnits = mountedUnits.filter(
-    (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'rack_tor',
-  );
-  const payloadUnits = mountedUnits.filter(
-    (u) => HARDWARE_BY_ID[u.hardwareId].mountType !== 'rack_tor',
-  );
-  const computeUnits = payloadUnits.filter((u) => u.category === 'compute');
+  const computeUnits = mountedUnits.filter((u) => u.category === 'compute');
   const allComputeOff =
     computeUnits.length > 0 &&
     computeUnits.every((u) => !u.isPoweredOn || u.status === 'OFFLINE_MANUAL');
 
-  // Lightweight pixel-perfect 10U live overlays aligned to the SE (+gx) front face of rack_10u.png
-  // Each slot runs along isometric slope dy = -dx * 0.5 strictly inside the recessed 10U bezel.
-  const overlayG = new Graphics();
-  visualRoot.addChild(overlayG);
-  const totalSlots = Math.max(10, rack.totalU);
-  const payloadCapU = Math.max(9, rack.payloadCapacityU);
-  const slotStepY = 3.45;
-  const slotTopY0 = -height + 7.5;
-  const faceX0 = 3;
-  const faceX1 = 18;
-  const isoRise = (faceX1 - faceX0) * 0.5;
+  const occupancy = computeRackSlotOccupancy(
+    rack,
+    mountedUnits,
+    ecoModeActive,
+    isBreakerTripped,
+  );
+  const totalSlots = occupancy.totalSlots;
+  const totalOccupiedU = occupancy.occupiedU;
 
-  const drawSlotOverlay = (
-    slotIdx: number,
-    spanU: number,
-    unit: HardwareInstance | null,
-  ): void => {
-    const yTop = Math.round(slotTopY0 + slotIdx * slotStepY);
-    const yBot = Math.round(yTop + Math.max(2, spanU * slotStepY - 1.2));
-    const poly = [
-      faceX0,
-      yTop,
-      faceX1,
-      Math.round(yTop - isoRise),
-      faceX1,
-      Math.round(yBot - isoRise),
-      faceX0,
-      yBot,
-    ];
-
-    if (!unit) {
-      // Subtle dim tint over unoccupied bay slots
-      overlayG.poly(poly).fill({ color: 0x0b1220, alpha: 0.42 });
-      return;
-    }
-
+  // Render ONLY occupied slots; empty slots leave the hollow shell & rails completely unobstructed.
+  for (const entry of occupancy.occupiedSlots) {
+    const { slotIndex, spanU, unit, kind, state, ocTier, hasIncident: unitHasIncident } = entry;
     const running = isUnitRunning(unit);
     if (running) anyOperational = true;
-    const ocTier: OverclockTier = running
-      ? getEffectiveOverclockTier(unit, ecoModeActive)
-      : 0;
     if (ocTier > maxOcTier) maxOcTier = ocTier;
     if (unit.category === 'compute') {
       loadSum += unit.cpuLoadRatio;
@@ -1471,77 +1543,58 @@ export function buildIsoRackCabinet5uSprite(params: {
       totalServedRps += unit.servedRps;
     }
 
-    const unitHasIncident = resolveIncidentVisualKind(unit) !== null;
-    const state = isBreakerTripped
-      ? 'off'
-      : resolveHardwareVisualState(unit, unitHasIncident, ecoModeActive);
-
-    if (state === 'off') {
-      overlayG.poly(poly).fill({ color: 0x090e1a, alpha: 0.72 });
-      return;
+    const modLocalY =
+      RACK_BAY_TOP_LOCAL_Y + slotIndex * RACK_SLOT_PITCH_PX - RACK_MODULE_ISO_RISE;
+    const modTex = atlas.getTexture(`hw:bay:${kind}:${state}`);
+    if (modTex) {
+      const modSp = new Sprite(modTex);
+      modSp.anchor.set(0, 0);
+      modSp.position.set(RACK_BAY_LOCAL_X, modLocalY);
+      visualRoot.addChild(modSp);
     }
 
-    if (state === 'fault') {
-      overlayG.poly(poly).fill({ color: PALETTE.danger, alpha: 0.58 });
-    } else if (state === 'oc2') {
-      overlayG.poly(poly).fill({ color: PALETTE.ocTier2, alpha: 0.34 });
-    } else if (state === 'oc1') {
-      overlayG.poly(poly).fill({ color: PALETTE.ocTier1, alpha: 0.28 });
-    } else if (!isShellExternal) {
-      overlayG.poly(poly).fill({ color: 0x334155, alpha: 0.55 });
-    }
+    // Dynamic animated status LED ONLY on powered/non-OFF modules (OFF modules stay dead dark!)
+    if (state !== 'off') {
+      const leds = getLedColors(unit, unitHasIncident, ocTier);
+      const ledColor =
+        state === 'fault'
+          ? PALETTE.ledRed
+          : ocTier === 2
+            ? PALETTE.ocTier2Glow
+            : ocTier === 1
+              ? PALETTE.ocTier1Glow
+              : unit.category === 'network'
+                ? PALETTE.cableCyan
+                : leds[0];
+      const ledX = RACK_BAY_LOCAL_X + RACK_BAY_WIDTH - 4;
+      const ledY =
+        RACK_BAY_TOP_LOCAL_Y +
+        slotIndex * RACK_SLOT_PITCH_PX -
+        Math.floor((RACK_BAY_WIDTH - 3) / 2) +
+        (spanU === 2 ? 3 : 1);
+      const dot = createPixelLedDot(ledX, ledY, ledColor, 2);
+      visualRoot.addChild(dot);
+      blinkLeds.push(dot);
 
-    // Crisp live status LED dot on SE front bezel edge
-    const leds = getLedColors(unit, unitHasIncident, ocTier);
-    const ledColor =
-      state === 'fault'
-        ? PALETTE.ledRed
-        : ocTier === 2
-          ? PALETTE.ocTier2Glow
-          : ocTier === 1
-            ? PALETTE.ocTier1Glow
-            : unit.category === 'network'
-              ? PALETTE.cableCyan
-              : leds[0];
-    const dot = createPixelLedDot(faceX0 + 11, yTop - 3, ledColor, 2);
-    visualRoot.addChild(dot);
-    blinkLeds.push(dot);
-
-    if (ocTier === 1 || ocTier === 2) {
-      ocPulseLeds.push({
-        graphic: dot,
-        tier: ocTier,
-        phaseOffset: slotIdx * 0.25 + rackNumber * 0.5,
-      });
-      if (ocTier === 2) {
-        ocHeatOrigins.push({
-          x: pos.x + 10,
-          y: pos.y + yTop - 4,
+      if (ocTier === 1 || ocTier === 2) {
+        ocPulseLeds.push({
+          graphic: dot,
+          tier: ocTier,
+          phaseOffset: slotIndex * 0.25 + rackNumber * 0.5,
         });
+        if (ocTier === 2) {
+          ocHeatOrigins.push({
+            x: pos.x + ledX - 6,
+            y: pos.y + ledY - 1,
+          });
+        }
       }
     }
-  };
-
-  // Top 1U slot (slot 0): ToR Switch
-  drawSlotOverlay(0, 1, torUnits.length > 0 ? torUnits[0] : null);
-
-  // Lower 9U payload slots (slots 1..9)
-  let usedU = 0;
-  for (const unit of payloadUnits) {
-    const uSize = Math.max(1, HARDWARE_BY_ID[unit.hardwareId].rackUnits || 1);
-    if (usedU >= payloadCapU) break;
-    const clampedSpan = Math.min(uSize, payloadCapU - usedU);
-    drawSlotOverlay(1 + usedU, clampedSpan, unit);
-    usedU += clampedSpan;
-  }
-  for (let emptySlot = 1 + usedU; emptySlot < totalSlots; emptySlot++) {
-    drawSlotOverlay(emptySlot, 1, null);
   }
 
   const resolvedMaxOc = maxOcTier as OverclockTier;
   const avgLoad = loadCount > 0 ? loadSum / loadCount : 0;
   const missingOperationalTor = !rack.hasOperationalTor;
-  const totalOccupiedU = usedU + (torUnits.length > 0 ? 1 : 0);
 
   const rackBadge = createPillBadge({
     text: `R${rackNumber} · ${totalOccupiedU}/${totalSlots}U`,
@@ -1590,7 +1643,7 @@ export function buildIsoRackCabinet5uSprite(params: {
   let danglingCable: Container | undefined;
   if (incidentKind !== null) {
     alertBadge = createIncidentBadge(incidentKind, atlas);
-    alertBadge.position.set(halfW - 4, -height - 32);
+    alertBadge.position.set(0, -height - 20);
     visualRoot.addChild(alertBadge);
 
     if (incidentKind === 'cable_unplugged') {
