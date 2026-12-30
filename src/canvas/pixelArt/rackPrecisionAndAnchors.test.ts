@@ -275,40 +275,132 @@ describe('Visual v3 Precision — Flush Racks, Empty/1U/2U Slots, Roof Anchors &
   });
 
   it('enforces binary alpha (0 semi-transparent pixels) and crisp quantized palette on all external PNG sprites', async () => {
-    const cpMod = (await import(/* @vite-ignore */ 'node:' + 'child_process')) as {
-      readonly execFileSync: (
-        file: string,
-        args: readonly string[],
-        options: { readonly encoding: 'utf8' },
-      ) => string;
+    const fsMod = (await import(/* @vite-ignore */ 'node:' + 'fs')) as {
+      readonly readdirSync: (dir: string) => readonly string[];
+      readonly readFileSync: (file: string) => Uint8Array;
     };
-    const out = cpMod.execFileSync(
-      'python3',
-      [
-        '-c',
-        `
-import os, json
-from PIL import Image
-d = 'public/assets/sprites'
-report = []
-for f in sorted(os.listdir(d)):
-    if not f.endswith('.png'):
-        continue
-    im = Image.open(os.path.join(d, f)).convert('RGBA')
-    px = list(im.getdata())
-    semi = sum(1 for r,g,b,a in px if 0 < a < 255)
-    colors = len(set((r,g,b) for r,g,b,a in px if a > 0))
-    report.append({'file': f, 'semi': semi, 'colors': colors})
-print(json.dumps(report))
-`,
-      ],
-      { encoding: 'utf8' },
-    );
-    const report = JSON.parse(out) as readonly { file: string; semi: number; colors: number }[];
-    expect(report.length).toBeGreaterThanOrEqual(10);
-    for (const entry of report) {
-      expect(entry.semi, `Semi-alpha pixels found in ${entry.file}`).toBe(0);
-      expect(entry.colors, `Too many colors in ${entry.file}`).toBeLessThanOrEqual(32);
+    const zlibMod = (await import(/* @vite-ignore */ 'node:' + 'zlib')) as {
+      readonly inflateSync: (data: Uint8Array) => Uint8Array;
+    };
+
+    const paethPredictor = (a: number, b: number, c: number): number => {
+      const p = a + b - c;
+      const pa = Math.abs(p - a);
+      const pb = Math.abs(p - b);
+      const pc = Math.abs(p - c);
+      if (pa <= pb && pa <= pc) return a;
+      if (pb <= pc) return b;
+      return c;
+    };
+
+    const readU32BE = (buf: Uint8Array, offset: number): number =>
+      ((buf[offset] << 24) |
+        (buf[offset + 1] << 16) |
+        (buf[offset + 2] << 8) |
+        buf[offset + 3]) >>>
+      0;
+
+    const decodeRgbaPng = (
+      bytes: Uint8Array,
+      fileName: string,
+    ): { readonly width: number; readonly height: number; readonly rgba: Uint8Array } => {
+      let width = 0;
+      let height = 0;
+      let bitDepth = 0;
+      let colorType = 0;
+      const idatParts: Uint8Array[] = [];
+      let totalIdat = 0;
+
+      let offset = 8; // skip 8-byte PNG signature
+      while (offset + 8 <= bytes.length) {
+        const len = readU32BE(bytes, offset);
+        const type = String.fromCharCode(
+          bytes[offset + 4],
+          bytes[offset + 5],
+          bytes[offset + 6],
+          bytes[offset + 7],
+        );
+        const dataStart = offset + 8;
+        const dataEnd = dataStart + len;
+        if (type === 'IHDR') {
+          width = readU32BE(bytes, dataStart);
+          height = readU32BE(bytes, dataStart + 4);
+          bitDepth = bytes[dataStart + 8];
+          colorType = bytes[dataStart + 9];
+        } else if (type === 'IDAT') {
+          const part = bytes.subarray(dataStart, dataEnd);
+          idatParts.push(part);
+          totalIdat += part.length;
+        } else if (type === 'IEND') {
+          break;
+        }
+        offset = dataEnd + 4; // skip CRC
+      }
+
+      if (bitDepth !== 8 || colorType !== 6) {
+        throw new Error(
+          `Expected 8-bit RGBA PNG for ${fileName}, got bitDepth=${bitDepth}, colorType=${colorType}`,
+        );
+      }
+
+      const combined = new Uint8Array(totalIdat);
+      let pos = 0;
+      for (const part of idatParts) {
+        combined.set(part, pos);
+        pos += part.length;
+      }
+
+      const raw = zlibMod.inflateSync(combined);
+      const bpp = 4;
+      const stride = width * bpp;
+      const rgba = new Uint8Array(height * stride);
+
+      for (let y = 0; y < height; y++) {
+        const rowStart = y * (stride + 1);
+        const filter = raw[rowStart];
+        const dstStart = y * stride;
+        const prevStart = (y - 1) * stride;
+
+        for (let i = 0; i < stride; i++) {
+          const x = raw[rowStart + 1 + i];
+          const a = i >= bpp ? rgba[dstStart + i - bpp] : 0;
+          const b = y > 0 ? rgba[prevStart + i] : 0;
+          const c = y > 0 && i >= bpp ? rgba[prevStart + i - bpp] : 0;
+          let recon = x;
+          if (filter === 1) recon = (x + a) & 0xff;
+          else if (filter === 2) recon = (x + b) & 0xff;
+          else if (filter === 3) recon = (x + ((a + b) >> 1)) & 0xff;
+          else if (filter === 4) recon = (x + paethPredictor(a, b, c)) & 0xff;
+          else if (filter !== 0) {
+            throw new Error(`Unsupported PNG filter ${filter} in ${fileName}`);
+          }
+          rgba[dstStart + i] = recon;
+        }
+      }
+
+      return { width, height, rgba };
+    };
+
+    const spritesDir = 'public/assets/sprites';
+    const files = fsMod
+      .readdirSync(spritesDir)
+      .filter((f) => f.endsWith('.png'))
+      .sort();
+
+    expect(files.length).toBeGreaterThanOrEqual(10);
+    for (const file of files) {
+      const { rgba } = decodeRgbaPng(fsMod.readFileSync(`${spritesDir}/${file}`), file);
+      let semi = 0;
+      const colors = new Set<number>();
+      for (let i = 0; i < rgba.length; i += 4) {
+        const a = rgba[i + 3];
+        if (a > 0 && a < 255) semi += 1;
+        if (a > 0) {
+          colors.add((rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2]);
+        }
+      }
+      expect(semi, `Semi-alpha pixels found in ${file}`).toBe(0);
+      expect(colors.size, `Too many colors in ${file}`).toBeLessThanOrEqual(32);
     }
   });
 });
