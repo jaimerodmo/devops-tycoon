@@ -192,6 +192,7 @@ export function computeThermalField(
   state: GameState,
   sources: readonly TacticalMachineSource[],
   gridSize: number = GRID_SIZE,
+  isTileValid?: (gx: number, gy: number) => boolean,
 ): ThermalFieldResult {
   const ambientRoomC = state.room.temperatureC;
   const rackEcoById = new Map(
@@ -269,6 +270,7 @@ export function computeThermalField(
   const tiles: ThermalTileSample[] = [];
   for (let gx = 0; gx < gridSize; gx++) {
     for (let gy = 0; gy < gridSize; gy++) {
+      if (isTileValid && !isTileValid(gx, gy)) continue;
       const localTempC = evalTempAt(gx, gy);
       const mapped = mapTempToHeatmapColor(localTempC);
       tiles.push({

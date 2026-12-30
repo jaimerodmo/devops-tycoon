@@ -506,3 +506,37 @@
 
 - **Tests añadidos:** `src/engine/roomExpansionAndCollision.test.ts` (`BUY_ROOM_EXPANSION` `0→3`, migración legacy sin `roomExpansionLevel`, BFS de tabiques de oficina en niveles `0..3`, persistencia de `showServerTelemetryLabels`).
 - **Tests actualizados:** `canvasPhase3.test.tsx`, `phase1Regressions.test.ts`, `Phase2Ui.test.tsx`, `hardwareOfficeCatalog.test.ts`, `pixelArtFoundation.test.ts`.
+
+---
+
+## ORDEN DEL CEO · Rediseño Anatómico de Personajes + Alas Adyacentes 2×2 (Zero-Shift) + Pasillos Fríos Dinámicos
+
+- **Fecha:** 2026-12-30
+- **Rama:** `feat/adjacent-wings-and-character-polish` (desde `main`)
+- **Referencia Oficial Archivada:** `docs/studio/official-reference-cpd.jpg`
+- **Agentes Participantes:** `01-game-director`, `02-systems-economy`, `03-gameplay-level`, `05-ux-ui-designer`, `06-engine-architect`, `07-art-director-pixi`, `09-qa-playtest-lead`
+- **Atlas VRAM Verificado:** `1` página (`1024×1024`, `433` sprites, `4,194,304` bytes `<= 4 MB` VRAM)
+- **Auditoría de Layout Móvil (`390×844`):** `overflowX: false` · `topHudH: 103px` · `bottomDockH: 70px` · `freeCanvasPct: 79.5%` · `okrOverlapsCam: false` · `okrOverlapsTop: false` · `camOverlapsTop: false` · `minDockBtn: 56px` · `minHudBtn: 44px` · `0` errores de consola/runtime
+
+### Registro del Bucle Autónomo de Auto-Verificación Visual (3 Rondas)
+
+| Ronda | Hallazgos Detectados | Correcciones Aplicadas | Estado |
+| :-: | :--- | :--- | :-: |
+| **Ronda 1** | (1) `wing-character-closeup.png` solo mostraba al DevOps porque `crewSprites` se ocultaban en tick cuando `state.crew.members` estaba vacío; (2) en `wing-core-with-buyable-plots.png` las puntas exteriores de las parcelas discontinuas tocaban el borde de `390px`. | Se poblaron los 4 roles de Crew en `wing_chars` (`visualShowcase.ts`); se amplió el encuadre `onlyCore` en `resetCamera()` (`spanGx/spanGy = 23.2`, `center = 9.6`); se reagruparon los 5 personajes en los 4 cuadrantes (`se`, `sw`, `ne`, `nw`). | 4/5 PASS |
+| **Ronda 2** | Parcelas discontinuas estilo *Cities: Skylines* (`+ ALA ESTE · $4,500`, `+ ALA SUR · $6,500`) 100% encuadradas, expansión L sin desplazamiento, múltiples pasillos fríos con contención acristalada y bandejas aéreas verificados; en `wing-character-closeup.png` `cloud_architect` pisaba el generador `SAI-2` (`4.4, 9.2`). | Se desplazó `cloud_architect` a `(6.0, 8.5)` en baldosa despejada y se re-capturó. | 4/5 PASS |
+| **Ronda 3** | Las 5 capturas (`wing-character-closeup.png`, `wing-core-with-buyable-plots.png`, `wing-expanded-zero-shift.png`, `wing-multi-aisle-containment.png`, `wing-zoom-new-aisle.png`) muestran anatomía estilizada con brazos anclados a los hombros en las 4 direcciones, parcelas nítidas, invariante Zero-Shift, espaciado exacto de 2 baldosas y contención acristalada en todos los clústeres activos. | Ninguna corrección adicional requerida. | **5/5 PASS** |
+
+### Rúbrica Binaria Final (`07-art-director-pixi` + `09-qa-playtest-lead`)
+
+- [x] **PASS** — Personajes con proporciones estilizadas (`8×8` cabeza redondeada, cuello claro, torso esbelto `8×10`) y **brazos unidos a los hombros** en las 4 direcciones (`SE`, `SW`, `NE`, `NW`) sin aspecto bloque ni brazos sobre la espalda.
+- [x] **PASS** — Alas bloqueadas renderizadas como parcelas adyacentes discontinuas comprables estilo *Cities: Skylines*; al desbloquearlas **ningún objeto existente se desplaza de coordenada** (invariante Zero-Shift certificada en ambos órdenes `E→S→SE` y `S→E→SE`).
+- [x] **PASS** — Todos los `AisleCluster` respetan exactamente `2` baldosas de pasillo frío (`frontRowGy - backRowGy === 3`) y `>= 2` baldosas libres de separación entre bloques y respecto a la Oficina DevOps.
+- [x] **PASS** — La contención acristalada en dos capas (*depth sorting* por clúster) y las bandejas metálicas aéreas se generan automáticamente en **todos** los pasillos nuevos conforme se pueblan.
+- [x] **PASS** — El BFS inter-alas atraviesa sin bloqueos las aperturas entre alas (incluyendo forma en L con Sureste bloqueado) manteniendo intactas las colisiones de los tabiques de la Oficina DevOps.
+
+### Evidencia Automatizada de Calidad
+
+- **Tests nuevos / ampliados:** `src/engine/roomExpansionAndCollision.test.ts` (invariante Zero-Shift en `E→S→SE` y `S→E→SE`, geometría y contención dinámica de los 4 `AisleCluster`, migración Supabase `v12 → v13` `roomExpansionLevel → unlockedWings` sin pérdida de hardware, BFS inter-alas y colisiones de Oficina).
+- **Tests actualizados:** `achievements.test.ts`, `phase4Endgame.test.ts`, `pixelArtFoundation.test.ts`, `officeBakery.ts` (compatibilidad de snapshots legacy).
+- **Validación Pre-PR:** `npm run typecheck`, `npm run lint`, `npm test` (273/273 en verde) y `npm run build` — **0 errores, 0 warnings**.
+

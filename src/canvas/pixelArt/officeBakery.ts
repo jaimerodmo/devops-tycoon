@@ -1,5 +1,11 @@
 import type { EraId } from '../../data/index.ts';
-import { getRoomLayout, type RoomLayout } from '../isoMath.ts';
+import {
+  DESK_STAND_TILE,
+  DESK_TILE,
+  OFFICE_BOUNDS,
+  getRoomLayout,
+  type RoomLayout,
+} from '../isoMath.ts';
 import type { PixelAtlas } from './pixelAtlas.ts';
 import {
   DEFAULT_PIXEL_INK_RGBA,
@@ -74,7 +80,13 @@ export function getOfficePropPlacements(
  * Progressive Era 1–4 office & breakroom layout for default Level 2 (14x14) layout.
  */
 export const OFFICE_PROP_PLACEMENTS: readonly OfficePropPlacement[] =
-  getOfficePropPlacements(getRoomLayout(2));
+  getOfficePropPlacements({
+    ...getRoomLayout(0),
+    officeBounds: OFFICE_BOUNDS,
+    officeDoorGx: 9,
+    deskTile: DESK_TILE,
+    deskStandTile: DESK_STAND_TILE,
+  });
 
 export const DESK_SPRITE_W = 68;
 export const DESK_SPRITE_H = 74;

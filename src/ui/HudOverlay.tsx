@@ -12,14 +12,17 @@ import {
   POWER_CONFIG,
   POWER_ZONE_CONFIG,
   RACK_CABINETS_BY_ID,
-  ROOM_EXPANSIONS_BY_LEVEL,
   ROOM_TIERS_BY_TIER,
   SIMULATION_CONFIG,
   TECH_BY_ID,
   THERMAL_CONFIG,
 } from '../data/index.ts';
 import type { OnboardingStepId } from '../data/index.ts';
-import { getEffectiveHardwarePrice } from '../engine/index.ts';
+import {
+  computeCampusCapacity,
+  getEffectiveHardwarePrice,
+  getNextPurchasableWings,
+} from '../engine/index.ts';
 import type {
   GameAction,
   GameState,
@@ -641,14 +644,9 @@ export function HudOverlay({
   };
 
   const roomTierConfig = ROOM_TIERS_BY_TIER[gameState.room.roomTier];
-  const roomExpansionCfg =
-    ROOM_EXPANSIONS_BY_LEVEL[gameState.room.roomExpansionLevel];
-  const nextExpansion =
-    gameState.room.roomExpansionLevel < 3
-      ? ROOM_EXPANSIONS_BY_LEVEL[
-          (gameState.room.roomExpansionLevel + 1) as 1 | 2 | 3
-        ]
-      : null;
+  const unlockedWings = gameState.room.unlockedWings ?? ['wing_core'];
+  const roomExpansionCfg = computeCampusCapacity(unlockedWings);
+  const purchasableWings = getNextPurchasableWings(unlockedWings);
   const activeCommercialContracts = gameState.contracts.activeContracts.filter(
     (c) => !c.isStarterBaseline,
   );
@@ -2198,12 +2196,11 @@ export function HudOverlay({
                   >
                     <div className="hud-card-meta">
                       <span className="hud-card-title">
-                        {roomExpansionCfg.name} · Nivel{' '}
-                        {roomExpansionCfg.level}/3
+                        Campus Modular · {unlockedWings.length}/4 Alas
                       </span>
                       <div className="hud-badge-row">
                         <span className="hud-badge hud-badge-u">
-                          {roomExpansionCfg.gridSize}×{roomExpansionCfg.gridSize}
+                          {unlockedWings.length === 4 ? '24×24' : unlockedWings.length > 1 ? 'L / 24×24' : '12×12'}
                         </span>
                         <span className="hud-badge">
                           {roomExpansionCfg.maxCabinets} racks
@@ -2222,26 +2219,45 @@ export function HudOverlay({
                         </span>
                       </div>
                       <span className="hud-card-sub">
-                        {nextExpansion
-                          ? `Siguiente: ${nextExpansion.name} (${nextExpansion.gridSize}×${nextExpansion.gridSize}) → ${nextExpansion.maxCabinets} racks, ${nextExpansion.maxCoolingSlots} A/C, ${nextExpansion.maxFloorUps} SAIs, ${nextExpansion.maxFirewalls} FW, ${nextExpansion.maxFloorTowers} torres.`
-                          : roomExpansionCfg.description}
+                        {purchasableWings.length > 0
+                          ? 'Desbloquea alas adyacentes tocando las parcelas en el mapa o aquí. Ningún objeto existente cambia de sitio.'
+                          : 'Megacentro Tier-IV completado (todas las alas operativas).'}
                       </span>
                     </div>
-                    {nextExpansion ? (
-                      <button
-                        type="button"
-                        data-testid="buy-room-expansion-btn"
-                        className="hud-btn hud-btn-active"
-                        disabled={gameState.money < nextExpansion.purchaseCost}
-                        onClick={() =>
-                          onDispatch({ type: 'BUY_ROOM_EXPANSION' })
-                        }
+                    {purchasableWings.length > 0 ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          minWidth: 132,
+                        }}
                       >
-                        Ampliar (${nextExpansion.purchaseCost})
-                      </button>
+                        {purchasableWings.map((wing, idx) => (
+                          <button
+                            key={wing.id}
+                            type="button"
+                            data-testid={
+                              idx === 0
+                                ? 'buy-room-expansion-btn'
+                                : `buy-wing-${wing.id}-btn`
+                            }
+                            className="hud-btn hud-btn-active"
+                            disabled={gameState.money < wing.purchaseCost}
+                            onClick={() =>
+                              onDispatch({
+                                type: 'BUY_ROOM_WING',
+                                wingId: wing.id,
+                              })
+                            }
+                          >
+                            + {wing.shortName} (${wing.purchaseCost.toLocaleString('en-US')})
+                          </button>
+                        ))}
+                      </div>
                     ) : (
                       <span className="hud-badge hud-badge-eff">
-                        CPD al Máximo (Nivel 3)
+                        Campus Completo (4/4)
                       </span>
                     )}
                   </div>

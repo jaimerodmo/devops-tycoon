@@ -1049,6 +1049,9 @@ export function App({
         onSmartMaintain={handleSmartMaintain}
         onStartInstallDelivery={handleStartInstallDelivery}
         onOpenPowerPanel={handleOpenPowerPanel}
+        onBuyRoomWing={(wingId) =>
+          handleDispatch({ type: 'BUY_ROOM_WING', wingId })
+        }
       />
       <HudOverlay
         gameState={gameState}

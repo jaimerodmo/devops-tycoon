@@ -16,6 +16,9 @@ import {
   ROOM_EXPANSIONS,
   ROOM_EXPANSIONS_BY_LEVEL,
   ROOM_TIERS_BY_TIER,
+  ROOM_WINGS,
+  ROOM_WINGS_BY_ID,
+  CANONICAL_WING_UNLOCK_ORDER,
   SIMULATION_CONFIG,
   SLA_CONFIG,
   TECH_BY_ID,
@@ -33,6 +36,8 @@ import type {
   RoomExpansionLevel,
   RoomTier,
   RoomTierConfig,
+  RoomWingDefinition,
+  RoomWingId,
   SlaBand,
   TechId,
   TechModifier,
@@ -93,6 +98,90 @@ export function getRoomExpansionConfig(
 }
 
 /**
+ * Normalizes unlockedWings so 'wing_core' is always first, duplicates are removed,
+ * chronological unlock order is preserved (ZERO SHIFT invariant), and 'wing_southeast'
+ * always implies 'wing_east' and 'wing_south'.
+ */
+export function normalizeUnlockedWings(
+  wings: readonly RoomWingId[] | undefined | null,
+): readonly RoomWingId[] {
+  const ordered: RoomWingId[] = ['wing_core'];
+  const seen = new Set<RoomWingId>(ordered);
+  if (wings && Array.isArray(wings)) {
+    for (const w of wings) {
+      if (w in ROOM_WINGS_BY_ID && !seen.has(w)) {
+        if (w === 'wing_southeast') {
+          if (!seen.has('wing_east')) {
+            ordered.push('wing_east');
+            seen.add('wing_east');
+          }
+          if (!seen.has('wing_south')) {
+            ordered.push('wing_south');
+            seen.add('wing_south');
+          }
+        }
+        ordered.push(w);
+        seen.add(w);
+      }
+    }
+  }
+  return ordered;
+}
+
+export interface CampusCapacity {
+  readonly maxCabinets: number;
+  readonly maxCoolingSlots: number;
+  readonly maxFloorUps: number;
+  readonly maxFirewalls: number;
+  readonly maxFloorTowers: number;
+  readonly wingCount: number;
+}
+
+/**
+ * Computes cumulative physical hardware slot capacities across all unlocked wings.
+ */
+export function computeCampusCapacity(
+  unlockedWings: readonly RoomWingId[],
+): CampusCapacity {
+  const normalized = normalizeUnlockedWings(unlockedWings);
+  let maxCabinets = 0;
+  let maxCoolingSlots = 0;
+  let maxFloorUps = 0;
+  let maxFirewalls = 0;
+  let maxFloorTowers = 0;
+  for (const wingId of normalized) {
+    const def = ROOM_WINGS_BY_ID[wingId];
+    maxCabinets += def.bonusCabinets;
+    maxCoolingSlots += def.bonusCoolingSlots;
+    maxFloorUps += def.bonusFloorUps;
+    maxFirewalls += def.bonusFirewalls;
+    maxFloorTowers += def.bonusFloorTowers;
+  }
+  return {
+    maxCabinets,
+    maxCoolingSlots,
+    maxFloorUps,
+    maxFirewalls,
+    maxFloorTowers,
+    wingCount: normalized.length,
+  };
+}
+
+/**
+ * Returns every locked wing whose prerequisites are already satisfied (available to buy).
+ */
+export function getNextPurchasableWings(
+  unlockedWings: readonly RoomWingId[],
+): readonly RoomWingDefinition[] {
+  const unlockedSet = new Set<RoomWingId>(normalizeUnlockedWings(unlockedWings));
+  return ROOM_WINGS.filter(
+    (wing) =>
+      !unlockedSet.has(wing.id) &&
+      wing.prerequisites.every((prereq) => unlockedSet.has(prereq)),
+  );
+}
+
+/**
  * Computes the minimum roomExpansionLevel (0..3) required to fit 100% of owned/pending hardware
  * so legacy saves without roomExpansionLevel never lose or overflow equipment.
  */
@@ -115,6 +204,45 @@ export function computeMinimumRoomExpansionLevel(counts: {
     }
   }
   return 3;
+}
+
+/**
+ * Computes the minimal unlockedWings array required to hold 100% of owned/pending hardware.
+ * Preserves existing chronological order and appends only the additional wings required.
+ */
+export function computeMinimumUnlockedWings(
+  counts: {
+    readonly racksCount: number;
+    readonly floorTowersCount: number;
+    readonly coolingCount: number;
+    readonly floorUpsCount: number;
+    readonly firewallsCount: number;
+  },
+  existingWings?: readonly RoomWingId[] | null,
+): readonly RoomWingId[] {
+  const current = [...normalizeUnlockedWings(existingWings)];
+  const fits = (wings: readonly RoomWingId[]): boolean => {
+    const cap = computeCampusCapacity(wings);
+    return (
+      counts.racksCount <= cap.maxCabinets &&
+      counts.floorTowersCount <= cap.maxFloorTowers &&
+      counts.coolingCount <= cap.maxCoolingSlots &&
+      counts.floorUpsCount <= cap.maxFloorUps &&
+      counts.firewallsCount <= cap.maxFirewalls
+    );
+  };
+  if (fits(current)) {
+    return current;
+  }
+  for (const candidate of CANONICAL_WING_UNLOCK_ORDER) {
+    if (!current.includes(candidate)) {
+      current.push(candidate);
+      if (fits(current)) {
+        return normalizeUnlockedWings(current);
+      }
+    }
+  }
+  return normalizeUnlockedWings(CANONICAL_WING_UNLOCK_ORDER);
 }
 
 /**

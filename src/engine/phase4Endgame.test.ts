@@ -247,7 +247,7 @@ describe('Phase 4 v2.0 Gold Master — Eras 3-4, IaC Blueprints, Prestige, Offli
   });
 
   it('migrates legacy v0, v6, v8, v9, v10, and v11 Supabase-style payloads losslessly to v12', () => {
-    expect(CURRENT_SAVE_VERSION).toBe(12);
+    expect(CURRENT_SAVE_VERSION).toBe(13);
     const live = stepTick(
       createInitialState({ seed: 906, initialBudget: 9500 }),
       QUIET_RNG,
@@ -277,7 +277,7 @@ describe('Phase 4 v2.0 Gold Master — Eras 3-4, IaC Blueprints, Prestige, Offli
       }
 
       const migrated = deserializeGameState(payload);
-      expect(migrated.saveVersion).toBe(12);
+      expect(migrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
       expect(migrated.money).toBe(live.money);
       expect(migrated.tick).toBe(live.tick);
       expect(migrated.okrs.activeOkr).not.toBeNull();

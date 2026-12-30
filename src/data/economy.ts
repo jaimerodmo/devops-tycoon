@@ -19,6 +19,8 @@ import type {
   RoomExpansionLevel,
   RoomTier,
   RoomTierConfig,
+  RoomWingDefinition,
+  RoomWingId,
   SimulationConfig,
   SlaConfig,
   TelemetryConfig,
@@ -95,18 +97,108 @@ export const ROOM_TIERS_BY_TIER: Readonly<Record<RoomTier, RoomTierConfig>> = {
 } as const;
 
 /**
- * Purchasable physical CPD room expansions (grid size + physical hardware slot caps).
- * Level 0 starts compact (10x10) and expands up to Level 3 (16x16 Mega CPD).
+ * Modular 2x2 isometric campus wing dimensions (each wing occupies a fixed 12x12 tile plot).
+ * World coordinates are strictly immutable: unlocking a new wing NEVER shifts existing hardware.
+ */
+export const WING_SIZE = 12;
+
+export const CANONICAL_WING_UNLOCK_ORDER: readonly RoomWingId[] = [
+  'wing_core',
+  'wing_east',
+  'wing_south',
+  'wing_southeast',
+] as const;
+
+export const ROOM_WINGS: readonly RoomWingDefinition[] = [
+  {
+    id: 'wing_core',
+    name: 'Ala Core',
+    shortName: 'ALA CORE',
+    description:
+      'Pabellón inicial con Oficina DevOps, puerta principal, Firewalls, 1er bloque de racks, energía y climatización base.',
+    originGx: 0,
+    originGy: 0,
+    size: WING_SIZE,
+    purchaseCost: 0,
+    prerequisites: [],
+    bonusCabinets: 8,
+    bonusCoolingSlots: 2,
+    bonusFloorUps: 2,
+    bonusFirewalls: 2,
+    bonusFloorTowers: 4,
+  },
+  {
+    id: 'wing_east',
+    name: 'Ala Este',
+    shortName: 'ALA ESTE',
+    description:
+      'Nuevo pabellón de cómputo y climatización (+8 racks en pasillo frío, +4 A/C y +2 torres).',
+    originGx: WING_SIZE,
+    originGy: 0,
+    size: WING_SIZE,
+    purchaseCost: 4500,
+    prerequisites: ['wing_core'],
+    bonusCabinets: 8,
+    bonusCoolingSlots: 4,
+    bonusFloorUps: 0,
+    bonusFirewalls: 0,
+    bonusFloorTowers: 2,
+  },
+  {
+    id: 'wing_south',
+    name: 'Ala Sur',
+    shortName: 'ALA SUR',
+    description:
+      'Pabellón de energía, red y cómputo (+8 racks, +4 SAIs industriales, +2 Firewalls y +2 torres).',
+    originGx: 0,
+    originGy: WING_SIZE,
+    size: WING_SIZE,
+    purchaseCost: 6500,
+    prerequisites: ['wing_core'],
+    bonusCabinets: 8,
+    bonusCoolingSlots: 0,
+    bonusFloorUps: 4,
+    bonusFirewalls: 2,
+    bonusFloorTowers: 2,
+  },
+  {
+    id: 'wing_southeast',
+    name: 'Ala Sureste',
+    shortName: 'ALA SURESTE',
+    description:
+      'Expansión final de alta densidad que completa el campus Tier-IV (+8 racks, +2 SAIs y +2 torres).',
+    originGx: WING_SIZE,
+    originGy: WING_SIZE,
+    size: WING_SIZE,
+    purchaseCost: 14000,
+    prerequisites: ['wing_east', 'wing_south'],
+    bonusCabinets: 8,
+    bonusCoolingSlots: 0,
+    bonusFloorUps: 2,
+    bonusFirewalls: 0,
+    bonusFloorTowers: 2,
+  },
+] as const;
+
+export const ROOM_WINGS_BY_ID: Readonly<Record<RoomWingId, RoomWingDefinition>> = {
+  wing_core: ROOM_WINGS[0],
+  wing_east: ROOM_WINGS[1],
+  wing_south: ROOM_WINGS[2],
+  wing_southeast: ROOM_WINGS[3],
+} as const;
+
+/**
+ * Legacy room expansion summary aligned with canonical wing unlock order (0..3).
+ * Used for backwards compatibility with older saves and UI summaries.
  */
 export const ROOM_EXPANSIONS: readonly RoomExpansionDefinition[] = [
   {
     level: 0,
-    name: 'Sala Compacta (10×10)',
-    description:
-      'Sala inicial acogedora y proporcionada para tus primeras Torres, armarios 5U, A/C y SAIs.',
-    gridSize: 10,
+    name: 'Ala Core (12×12)',
+    description: ROOM_WINGS[0].description,
+    gridSize: 12,
     purchaseCost: 0,
-    maxCabinets: 4,
+    maxCabinets: 8,
     maxCoolingSlots: 2,
     maxFloorUps: 2,
     maxFirewalls: 2,
@@ -114,42 +206,39 @@ export const ROOM_EXPANSIONS: readonly RoomExpansionDefinition[] = [
   },
   {
     level: 1,
-    name: 'Ampliación Nave I (12×12)',
-    description:
-      'Amplía físicamente el CPD a 12×12 con doble pasillo de racks, 3 A/C, 3 SAIs y 3 Firewalls Edge.',
-    gridSize: 12,
-    purchaseCost: 3500,
-    maxCabinets: 8,
-    maxCoolingSlots: 3,
-    maxFloorUps: 3,
-    maxFirewalls: 3,
-    maxFloorTowers: 5,
-  },
-  {
-    level: 2,
-    name: 'Ampliación Nave II (14×14)',
-    description:
-      'Gran sala técnica 14×14 con 3 filas de racks (12 armarios), 4 A/C, 4 SAIs y 4 Firewalls Edge.',
-    gridSize: 14,
-    purchaseCost: 9500,
-    maxCabinets: 12,
-    maxCoolingSlots: 4,
-    maxFloorUps: 4,
-    maxFirewalls: 4,
+    name: 'Ala Core + Este',
+    description: ROOM_WINGS[1].description,
+    gridSize: 24,
+    purchaseCost: ROOM_WINGS[1].purchaseCost,
+    maxCabinets: 16,
+    maxCoolingSlots: 6,
+    maxFloorUps: 2,
+    maxFirewalls: 2,
     maxFloorTowers: 6,
   },
   {
-    level: 3,
-    name: 'Mega CPD Tier-IV (16×16)',
-    description:
-      'Centro de datos masivo 16×16 con 4 filas de racks (16 armarios), 6 A/C, 6 SAIs y 8 torres.',
-    gridSize: 16,
-    purchaseCost: 22000,
-    maxCabinets: 16,
+    level: 2,
+    name: 'Campus L (Core + E + S)',
+    description: ROOM_WINGS[2].description,
+    gridSize: 24,
+    purchaseCost: ROOM_WINGS[2].purchaseCost,
+    maxCabinets: 24,
     maxCoolingSlots: 6,
     maxFloorUps: 6,
     maxFirewalls: 4,
     maxFloorTowers: 8,
+  },
+  {
+    level: 3,
+    name: 'Megacentro Tier-IV (2×2)',
+    description: ROOM_WINGS[3].description,
+    gridSize: 24,
+    purchaseCost: ROOM_WINGS[3].purchaseCost,
+    maxCabinets: 32,
+    maxCoolingSlots: 6,
+    maxFloorUps: 8,
+    maxFirewalls: 4,
+    maxFloorTowers: 10,
   },
 ] as const;
 

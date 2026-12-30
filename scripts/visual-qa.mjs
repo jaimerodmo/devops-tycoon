@@ -265,45 +265,42 @@ async function main() {
       mobile: true,
     });
 
-    // 1. Level 0 initial compact room (default labels OFF)
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=fix_tier0` });
+    // 1. Character close-up (2x-3x zoom) showing Engineer + 4 Crew roles in ALL 4 directions (se, sw, ne, nw)
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_chars` });
     await waitForShowcaseReady(cdp);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('chars')`);
     await sleep(500);
     const atlasStats = await cdp.eval('window.__DEVOPS_VISUAL_QA__.getAtlasStats()');
     console.log('[visual-qa] atlas stats:', JSON.stringify(atlasStats));
-    const m0 = await runLayoutAudit(cdp, 'tier0-390x844');
-    await saveScreenshot(cdp, 'fix-tier0-compact.png');
+    await saveScreenshot(cdp, 'wing-character-closeup.png');
 
-    // 2. Level 3 expanded CPD, clean default view (labels OFF, no clipped ERA banner)
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=fix_tier3` });
+    // 2. Ala Core surrounded by Cities: Skylines dashed buyable adjacent plots
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_core_plots` });
     await waitForShowcaseReady(cdp);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('core_plots')`);
+    await sleep(550);
+    const m0 = await runLayoutAudit(cdp, 'wing-core-390x844');
+    await saveScreenshot(cdp, 'wing-core-with-buyable-plots.png');
+
+    // 3. L-shaped expanded campus (Core + East + South) proving zero shift + diaphanous openings
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_expanded_l` });
+    await waitForShowcaseReady(cdp);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('expanded_l')`);
+    await sleep(550);
+    const m3 = await runLayoutAudit(cdp, 'wing-expanded-l-390x844');
+    await saveScreenshot(cdp, 'wing-expanded-zero-shift.png');
+
+    // 4. Full 2x2 Tier-IV campus with multiple populated AisleClusters, extended overhead trays & glass containment on ALL aisles
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_multi_aisle` });
+    await waitForShowcaseReady(cdp);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('multi_aisle')`);
     await sleep(600);
-    const m3 = await runLayoutAudit(cdp, 'tier3-390x844');
-    await saveScreenshot(cdp, 'fix-tier3-expanded-clean.png');
+    await saveScreenshot(cdp, 'wing-multi-aisle-containment.png');
 
-    // 3. Same Level 3 CPD with telemetry labels toggle turned ON
-    await cdp.eval(`(() => {
-      const btn = document.querySelector('[data-testid="pixi-labels-toggle-btn"]');
-      if (btn) btn.click();
-    })()`);
-    await sleep(450);
-    await saveScreenshot(cdp, 'fix-tier3-labels-on.png');
-
-    // 4. Close zoom on walls, Edge Firewalls with risers, electrical breaker box & overhead ladder trays
-    await cdp.eval(`(() => {
-      const btn = document.querySelector('[data-testid="pixi-labels-toggle-btn"]');
-      if (btn) btn.click();
-      window.__DEVOPS_VISUAL_QA__.focusWorldPoint(1.6, 1.3, 1.1, 36);
-    })()`);
-    await sleep(450);
-    await saveScreenshot(cdp, 'fix-zoom-wall-fw-breaker.png');
-
-    // 5. Close zoom on elongated yellow generators & DevOps Office
-    await cdp.eval(`(() => {
-      window.__DEVOPS_VISUAL_QA__.focusWorldPoint(6.2, 11.2, 0.72, 24);
-    })()`);
-    await sleep(450);
-    await saveScreenshot(cdp, 'fix-zoom-office-generators.png');
+    // 5. Close zoom onto the new Ala Este cold aisle containment to certify depth sorting
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.focusWorldPoint(16.5, 3.6, 1.15, 42)`);
+    await sleep(500);
+    await saveScreenshot(cdp, 'wing-zoom-new-aisle.png');
 
     const auditFailed =
       m0.overflowX ||

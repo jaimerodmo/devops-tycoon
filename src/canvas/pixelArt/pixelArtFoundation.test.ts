@@ -19,6 +19,7 @@ import {
   TILE_W,
   WALL_HEIGHT,
   findIsoPath,
+  getRoomLayout,
   isColdAisleGrateTile,
   isOfficeTile,
   isoToScreen,
@@ -337,7 +338,17 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
       for (let gx = 5; gx <= 8; gx++) {
         expect(blockedAllCompute.has(tileKey(gx, frontGy))).toBe(false);
       }
-      const frontPath = findIsoPath({ gx: 4, gy: frontGy }, { gx: 9, gy: frontGy }, blockedAllCompute);
+      const legacy14Layout = {
+        ...getRoomLayout(0),
+        officeBounds: OFFICE_BOUNDS,
+        officeDoorGx: 9,
+      };
+      const frontPath = findIsoPath(
+        { gx: 4, gy: frontGy },
+        { gx: 9, gy: frontGy },
+        blockedAllCompute,
+        legacy14Layout,
+      );
       expect(frontPath[frontPath.length - 1]).toEqual({ gx: 9, gy: frontGy });
       expect(frontPath.every((p) => p.gy === frontGy)).toBe(true);
     }
@@ -411,9 +422,10 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     expect(sceneSrc).toContain('bakeRoomAtlas(this.pixelAtlas)');
     expect(sceneSrc).toContain('this.overheadTrayLayer');
     expect(sceneSrc).toContain('this.wallTrayLayer');
-    expect(sceneSrc).toContain('this.containmentBackLayer');
+    expect(sceneSrc).toContain('this.containmentBackContainers');
     expect(sceneSrc).toContain('this.machineBadgeLayer');
-    expect(sceneSrc).toContain('this.containmentBackLayer.zIndex =');
+    expect(sceneSrc).toContain('backLayer.zIndex = backZIndex');
+    expect(sceneSrc).toContain('getActiveContainmentClusters(');
     expect(sceneSrc).toContain('getRoomLayout(');
     expect(sceneSrc).toContain('tray:riser:');
     expect(sceneSrc).toContain('computeRackRoofDropPoint(');
