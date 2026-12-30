@@ -1158,6 +1158,16 @@ export function RackFrontView({
   };
 
   const rackShortLabel = `R${rackIndex + 1} · ${rack.totalU}U`;
+  const totalRackRps = Math.round(
+    rackUnits.reduce(
+      (sum, u) => sum + (u.category === 'compute' ? u.servedRps : 0),
+      0,
+    ),
+  );
+  const railUnitLabels = Array.from(
+    { length: rack.payloadCapacityU },
+    (_, i) => `${rack.payloadCapacityU - i}U`,
+  );
   const hasMultipleRacks = gameState.racks.length > 1;
   const ecoEffective = rack.ecoModeActive || gameState.room.ecoModeActive;
 
@@ -1166,12 +1176,24 @@ export function RackFrontView({
       className="rfv-sheet"
       aria-label={`Vista frontal del Armario ${rackShortLabel}`}
     >
-      {/* Fixed compact header: Name (R1 · 5U), Total Power (⚡ 473W), Eco Rack, Switcher, Close (✕) */}
+      {/* Fixed compact header: Name (R1 · 10U), Occupancy (X/10U), Power (⚡ W), RPS, Eco Rack, Switcher, Close (✕) */}
       <header className="rfv-header">
         <div className="rfv-header-left">
           <span className="rfv-rack-badge">{rackShortLabel}</span>
+          <span
+            className="rfv-power-pill"
+            aria-label={`Ocupación ${rack.usedU} de ${rack.totalU}U`}
+          >
+            {rack.usedU}/{rack.totalU}U
+          </span>
           <span className="rfv-power-pill" aria-label={`Consumo total ${totalRackWatts} vatios`}>
             ⚡ {totalRackWatts}W
+          </span>
+          <span
+            className="rfv-power-pill"
+            aria-label={`Capacidad servida ${totalRackRps} peticiones por segundo`}
+          >
+            {totalRackRps} RPS
           </span>
           <button
             type="button"
@@ -1224,19 +1246,20 @@ export function RackFrontView({
         </button>
       </header>
 
-      {/* Scrollable 5U Rack Chassis Front Elevation */}
+      {/* Scrollable 10U Rack Chassis Front Elevation */}
       <div className="rfv-chassis-scroll">
         <div className="rfv-chassis">
-          {/* Left vertical mounting rail with screw holes */}
+          {/* Left vertical mounting rail with dynamic 10U labels */}
           <div className="rfv-rail rfv-rail-left" aria-hidden="true">
             <span className="rfv-rail-label">ToR</span>
-            <span className="rfv-rail-label">4U</span>
-            <span className="rfv-rail-label">3U</span>
-            <span className="rfv-rail-label">2U</span>
-            <span className="rfv-rail-label">1U</span>
+            {railUnitLabels.map((lbl) => (
+              <span key={lbl} className="rfv-rail-label">
+                {lbl}
+              </span>
+            ))}
           </div>
 
-          {/* 5U Stacked Bays (1U ToR Top + 4U Payload Below) */}
+          {/* 10U Stacked Bays (1U ToR Top + 9U Payload Below) */}
           <div className="rfv-stack">
             <div className="rfv-zone-tor">{renderTorBay()}</div>
 
@@ -1256,10 +1279,9 @@ export function RackFrontView({
           {/* Right vertical mounting rail */}
           <div className="rfv-rail rfv-rail-right" aria-hidden="true">
             <span className="rfv-rail-hole" />
-            <span className="rfv-rail-hole" />
-            <span className="rfv-rail-hole" />
-            <span className="rfv-rail-hole" />
-            <span className="rfv-rail-hole" />
+            {railUnitLabels.map((lbl) => (
+              <span key={lbl} className="rfv-rail-hole" />
+            ))}
           </div>
         </div>
       </div>

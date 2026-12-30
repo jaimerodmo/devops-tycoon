@@ -20,6 +20,12 @@ export {
   type PixelAtlasOptions,
 } from './pixelAtlas.ts';
 export {
+  EXTERNAL_SPRITE_MANIFEST,
+  loadNanoBananaSpritesIntoAtlas,
+  type ExternalSpriteLoadResult,
+  type ExternalSpriteManifestEntry,
+} from './externalSpriteLoader.ts';
+export {
   TRAY_WIRE_COLORS,
   TRAY_WIRE_ROWS,
   bakeRoomAtlas,

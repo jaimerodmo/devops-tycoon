@@ -82,14 +82,15 @@ export const COOLING_VISUAL_KINDS: readonly CoolingVisualKind[] = [
 ];
 
 /**
- * Canonical 5U Rack Cabinet sprite geometry (exact alignment with RACK_CABINET_HEIGHT = 104).
+ * Canonical 10U Rack Cabinet sprite geometry (exact alignment with RACK_CABINET_HEIGHT = 44
+ * and normalized Nano Banana `rack_10u.png` 58x72 sprite).
  */
-export const RACK_SHELL_SPRITE_W = 64;
-export const RACK_SHELL_SPRITE_H = 138;
-export const RACK_SHELL_BASE_CX = 32;
-export const RACK_SHELL_BASE_CY = 121;
-export const RACK_SHELL_HALF_W = 30;
-export const RACK_SHELL_HALF_H = 15;
+export const RACK_SHELL_SPRITE_W = 58;
+export const RACK_SHELL_SPRITE_H = 72;
+export const RACK_SHELL_BASE_CX = 29;
+export const RACK_SHELL_BASE_CY = 57;
+export const RACK_SHELL_HALF_W = 26;
+export const RACK_SHELL_HALF_H = 13;
 
 export function resolveHardwareVisualState(
   unit: HardwareInstance,
@@ -358,61 +359,49 @@ export function buildRackCabinet5uShellBuffer(variant: RackShellVariant): PixelB
     buf.drawIsoLine2to1(cx - hw + 6, topCy + 3, 10, 1, 1, hexToRgba(PALETTE.ledAmber));
   }
 
-  // Front-left (+gy) recessed interior bay opening where 1U ToR + 4U servers mount
-  // Spans x = cx - hw + 3 .. cx - 3 (width = 24px), yTop = topCy + 7 .. bottom = cy - 3
-  const bayX = cx - hw + 4;
-  const bayW = hw - 7; // 23px
-  const bayTopAtLeft = topCy + 7;
-
-  // Inner dark cabinet cavity
-  fillIsoLeftQuad(buf, bayX, bayTopAtLeft, bayW, h - 11, darkRecess);
-
-  // Left & right vertical metallic mounting rails with screw notches
-  for (let y = 0; y < h - 12; y++) {
-    const py = bayTopAtLeft + y;
-    const isHole = y % 5 === 2;
-    buf.setPixel(bayX, py, isHole ? hexToRgba(0x1f2833) : railColor);
-    buf.setPixel(bayX + bayW - 1, py + Math.floor(bayW / 2), isHole ? hexToRgba(0x1f2833) : railColor);
-  }
-
-  // Legible horizontal U-slot dividers (Top 1U ToR + Divider + 4 payload U bays)
-  const bayOffsetsY = [0, 16, 22, 39, 56, 73, 90];
-  for (let i = 0; i < bayOffsetsY.length; i++) {
-    const yOff = bayOffsetsY[i];
-    const lineColor = i === 1 ? hexToRgba(0x6c7d8f) : slotLine;
-    fillIsoLeftQuad(buf, bayX + 1, bayTopAtLeft + yOff, bayW - 2, i === 1 ? 2 : 1, lineColor);
-  }
-
-  // Empty U bay subtle diagonal louvers inside payload cavity
-  for (let row = 0; row < 4; row++) {
-    const yStart = bayTopAtLeft + 25 + row * 17;
+  // Left (+gy) vented side panel
+  const sideX = cx - hw + 3;
+  const sideTopY = topCy + 7;
+  const sideW = hw - 6;
+  fillIsoLeftQuad(buf, sideX, sideTopY, sideW, h - 11, hexToRgba(0x212c38));
+  for (let row = 0; row < 2; row++) {
+    const ventY = sideTopY + 5 + row * 19;
     for (let k = 0; k < 3; k++) {
-      fillIsoLeftQuad(buf, bayX + 4, yStart + k * 4, bayW - 8, 1, hexToRgba(0x25303d));
+      fillIsoLeftQuad(buf, sideX + 3, ventY + k * 3, sideW - 6, 1, hexToRgba(0x161f2a));
     }
   }
 
-  // Top 1U ToR label notch
-  fillIsoLeftQuad(buf, bayX + 3, bayTopAtLeft + 3, 4, 2, hexToRgba(0x4b5c6e));
+  // Right (+gx) SE front face: recessed 10U server bay cavity
+  const bayX = cx + 2;
+  const bayW = hw - 5;
+  const bayTopY = topCy + hh + 3;
+  const bayH = h - 7;
+  fillIsoRightQuad(buf, bayX, bayTopY, bayW, bayH, darkRecess);
 
-  // Right (+gx) side panel: perforated ventilation mesh + vertical multicolored rear cable harness
-  const sideX = cx + 3;
-  const sideTopY = topCy + hh - 3;
-  fillIsoRightQuad(buf, sideX, sideTopY + 5, hw - 7, h - 18, hexToRgba(0x1c2530));
-  for (let gy = 0; gy < h - 24; gy += 4) {
-    for (let u = 2; u < hw - 10; u += 4) {
-      const py = sideTopY + 7 + gy - Math.floor(u / 2);
-      buf.setPixel(sideX + u, py, hexToRgba(0x2d3a48));
-      buf.setPixel(sideX + u + 1, py, hexToRgba(0x2d3a48));
+  // Metallic vertical mounting rails inside SE bay cavity
+  for (let y = 0; y < bayH; y++) {
+    const py = bayTopY + y;
+    const isHole = y % 4 === 1;
+    buf.setPixel(bayX, py, isHole ? hexToRgba(0x18212c) : railColor);
+    buf.setPixel(bayX + bayW - 1, py - Math.floor(bayW / 2), isHole ? hexToRgba(0x18212c) : railColor);
+  }
+
+  // 10 horizontal U-slot dividers (Top 1U ToR + 9U payload slots)
+  for (let u = 0; u < 10; u++) {
+    const yOff = Math.round(u * 3.5);
+    const lineColor = u === 1 ? hexToRgba(0x6c7d8f) : slotLine;
+    fillIsoRightQuad(buf, bayX + 1, bayTopY + yOff, bayW - 2, 1, lineColor);
+    if (u === 0) {
+      fillIsoRightQuad(buf, bayX + 2, bayTopY + yOff + 1, bayW - 4, 2, hexToRgba(0x284356));
     }
   }
 
-  // Vertical patch cable bundle along far-right rear edge (matches reference image)
+  // Subtle rear cable bundle on top-left corner edge
   const cableColors = [PALETTE.cableCyan, PALETTE.cableOrange, PALETTE.cableYellow, PALETTE.cableGreen];
   for (let c = 0; c < cableColors.length; c++) {
-    const cxOff = cx + hw - 5 - c;
-    const topEdge = topCy + 2 + c;
+    const cxOff = cx - 9 + c * 2;
     const col = hexToRgba(isTripped ? hueShiftShade(cableColors[c], -0.45) : cableColors[c], 210);
-    buf.drawVLine(cxOff, topEdge, cy - 8 + c, col);
+    buf.drawVLine(cxOff, Math.max(1, topCy - 7), topCy - 2, col);
   }
 
   // Solid base plinth feet

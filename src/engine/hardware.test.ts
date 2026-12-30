@@ -19,16 +19,16 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.money).toBe(ECONOMY_CONFIG.initialBudget);
     expect(state.room.powerZoneUnlocked).toBe(false);
     expect(state.racks.length).toBe(1);
-    expect(state.racks[0].totalU).toBe(5);
+    expect(state.racks[0].totalU).toBe(10);
     expect(state.racks[0].torCapacityU).toBe(1);
     expect(state.racks[0].torUsedU).toBe(1);
     expect(state.racks[0].torFreeU).toBe(0);
     expect(state.racks[0].hasOperationalTor).toBe(true);
-    expect(state.racks[0].payloadCapacityU).toBe(4);
+    expect(state.racks[0].payloadCapacityU).toBe(9);
     expect(state.racks[0].payloadUsedU).toBe(1);
-    expect(state.racks[0].payloadFreeU).toBe(3);
+    expect(state.racks[0].payloadFreeU).toBe(8);
     expect(state.racks[0].usedU).toBe(2);
-    expect(state.racks[0].freeU).toBe(3);
+    expect(state.racks[0].freeU).toBe(8);
     expect(state.racks[0].installedHardwareIds.length).toBe(2);
 
     expect(state.hardware.length).toBe(3);
@@ -50,8 +50,8 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.racks[0].torSwitchId).toBe(starterSwitch!.id);
 
     expect(state.room.usedRackUnits).toBe(2);
-    expect(state.room.maxRackUnits).toBe(5);
-    // At t=0 cpuLoadRatio=0 -> (idle 1U + ToR + Perimeter FW + 5U cabinet) * PUE (1.15)
+    expect(state.room.maxRackUnits).toBe(10);
+    // At t=0 cpuLoadRatio=0 -> (idle 1U + ToR + Perimeter FW + 10U cabinet) * PUE (1.15)
     const expectedBaseWatts =
       HARDWARE_BY_ID.hw_rack_1u.idlePowerDrawWatts +
       HARDWARE_BY_ID.hw_switch_basic.powerDrawWatts +
@@ -74,7 +74,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     );
   });
 
-  it('orders hardware into a 5U cabinet, counts down deliveryTicks, waits as DELIVERED_AT_DOOR, and installs online via START_INSTALL_DELIVERY', () => {
+  it('orders hardware into a 10U cabinet, counts down deliveryTicks, waits as DELIVERED_AT_DOOR, and installs online via START_INSTALL_DELIVERY', () => {
     let state = createInitialState({ initialBudget: 2000 });
     const rack1u = HARDWARE_BY_ID.hw_rack_1u;
 
@@ -90,9 +90,9 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.pendingDeliveries[0].remainingTicks).toBe(rack1u.deliveryTicks);
     expect(state.pendingDeliveries[0].targetRackId).toBe(state.racks[0].id);
     expect(state.racks[0].payloadUsedU).toBe(2);
-    expect(state.racks[0].payloadFreeU).toBe(2);
+    expect(state.racks[0].payloadFreeU).toBe(7);
     expect(state.racks[0].usedU).toBe(3);
-    expect(state.racks[0].freeU).toBe(2);
+    expect(state.racks[0].freeU).toBe(7);
 
     // Step until 1 tick before arrival
     for (let i = 0; i < rack1u.deliveryTicks - 1; i++) {
@@ -181,23 +181,23 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.lastActionResult?.accepted).toBe(false);
     expect(state.lastActionResult?.reason).toContain('Cooling');
 
-    // Rack lower 4U space cap: starter 5U rack has 3U payload free -> 3x 1U fill all 4U; 4th fails
-    let rackState = createInitialState({ initialBudget: 10000 });
-    for (let i = 0; i < 3; i++) {
+    // Rack lower 9U space cap: starter 10U rack has 8U payload free -> 8x 1U fill all 9U; 9th fails
+    let rackState = createInitialState({ initialBudget: 20000 });
+    for (let i = 0; i < 8; i++) {
       rackState = applyAction(rackState, {
         type: 'BUY_HARDWARE',
         hardwareId: 'hw_rack_1u',
       });
       expect(rackState.lastActionResult?.accepted).toBe(true);
     }
-    expect(rackState.racks[0].payloadUsedU).toBe(4);
-    expect(rackState.racks[0].usedU).toBe(5);
+    expect(rackState.racks[0].payloadUsedU).toBe(9);
+    expect(rackState.racks[0].usedU).toBe(10);
     rackState = applyAction(rackState, {
       type: 'BUY_HARDWARE',
       hardwareId: 'hw_rack_1u',
     });
     expect(rackState.lastActionResult?.accepted).toBe(false);
-    expect(rackState.lastActionResult?.reason).toContain('Armario 5U');
+    expect(rackState.lastActionResult?.reason).toContain('Armario 10U');
     const lastWarn = rackState.logs[rackState.logs.length - 1];
     expect(lastWarn.level).toBe('WARN');
     expect(lastWarn.message).toContain('Sin espacio en racks');
@@ -216,9 +216,9 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(gridState.lastActionResult?.reason).toContain('not higher');
   });
 
-  it('enforces 5U structured packing: 1U ToR top slot + valid lower 4U combinations (incl. 2U Rack UPS + servers); overflow fails', () => {
+  it('enforces 10U structured packing: 1U ToR top slot + valid lower 9U combinations (incl. 2U Rack UPS + servers); overflow fails', () => {
     const createEmptySingleRackState = (): GameState => {
-      const base = createInitialState({ initialBudget: 50000 });
+      const base = createInitialState({ initialBudget: 80000 });
       const fw = base.hardware.find((h) => h.hardwareId === 'hw_firewall_edge')!;
       return {
         ...base,
@@ -234,17 +234,17 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
         racks: [
           {
             ...base.racks[0],
-            totalU: 5,
+            totalU: 10,
             usedU: 0,
-            freeU: 5,
+            freeU: 10,
             torCapacityU: 1,
             torUsedU: 0,
             torFreeU: 1,
             torSwitchId: null,
             hasOperationalTor: false,
-            payloadCapacityU: 4,
+            payloadCapacityU: 9,
             payloadUsedU: 0,
-            payloadFreeU: 4,
+            payloadFreeU: 9,
             installedHardwareIds: [],
           },
         ],
@@ -252,7 +252,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
       };
     };
 
-    // Case A: 1x ToR (1U) + 1x SAI Rack (2U) + 2x Servers 1U (2U) = 5U; adding another 1U or 2nd ToR fails!
+    // Case A: 1x ToR (1U) + 1x SAI Rack (2U) + 7x Servers 1U (7U) = 10U; adding another 1U or 2nd ToR fails!
     let stateUpsAnd1u = createEmptySingleRackState();
     stateUpsAnd1u = applyAction(stateUpsAnd1u, {
       type: 'BUY_HARDWARE',
@@ -260,7 +260,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
       rackId: stateUpsAnd1u.racks[0].id,
     });
     expect(stateUpsAnd1u.lastActionResult?.accepted).toBe(true);
-    // Attempting a 2nd ToR switch in the same rack MUST fail even with 4U payload free
+    // Attempting a 2nd ToR switch in the same rack MUST fail even with 9U payload free
     stateUpsAnd1u = applyAction(stateUpsAnd1u, {
       type: 'BUY_HARDWARE',
       hardwareId: 'hw_switch_gigabit',
@@ -268,7 +268,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     });
     expect(stateUpsAnd1u.lastActionResult?.accepted).toBe(false);
 
-    // Mount 1x SAI Rack (2U) + 2x 1U Servers in lower 4U
+    // Mount 1x SAI Rack (2U) + 7x 1U Servers in lower 9U
     stateUpsAnd1u = applyAction(stateUpsAnd1u, {
       type: 'BUY_HARDWARE',
       hardwareId: 'hw_ups_basic',
@@ -276,21 +276,17 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     });
     expect(stateUpsAnd1u.lastActionResult?.accepted).toBe(true);
     expect(stateUpsAnd1u.racks[0].payloadUsedU).toBe(2);
-    expect(stateUpsAnd1u.racks[0].payloadFreeU).toBe(2);
+    expect(stateUpsAnd1u.racks[0].payloadFreeU).toBe(7);
 
-    stateUpsAnd1u = applyAction(stateUpsAnd1u, {
-      type: 'BUY_SERVER',
-      hardwareId: 'hw_rack_1u',
-      rackId: stateUpsAnd1u.racks[0].id,
-    });
-    expect(stateUpsAnd1u.lastActionResult?.accepted).toBe(true);
-    stateUpsAnd1u = applyAction(stateUpsAnd1u, {
-      type: 'BUY_SERVER',
-      hardwareId: 'hw_rack_1u',
-      rackId: stateUpsAnd1u.racks[0].id,
-    });
-    expect(stateUpsAnd1u.lastActionResult?.accepted).toBe(true);
-    expect(stateUpsAnd1u.racks[0].usedU).toBe(5);
+    for (let i = 0; i < 7; i++) {
+      stateUpsAnd1u = applyAction(stateUpsAnd1u, {
+        type: 'BUY_SERVER',
+        hardwareId: 'hw_rack_1u',
+        rackId: stateUpsAnd1u.racks[0].id,
+      });
+      expect(stateUpsAnd1u.lastActionResult?.accepted).toBe(true);
+    }
+    expect(stateUpsAnd1u.racks[0].usedU).toBe(10);
     expect(stateUpsAnd1u.racks[0].freeU).toBe(0);
 
     // Overflow (+1U server) fails cleanly
@@ -301,7 +297,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     });
     expect(stateUpsAnd1u.lastActionResult?.accepted).toBe(false);
 
-    // Case B: 1x ToR (1U) + 1x SAI Rack (2U) + 1x Server 2U (2U) = 5U; +1U fails!
+    // Case B: 1x ToR (1U) + 1x SAI Rack (2U) + 3x Server 2U (6U) + 1x Server 1U (1U) = 10U; +1U fails!
     let stateUpsAnd2u = createEmptySingleRackState();
     stateUpsAnd2u = applyAction(stateUpsAnd2u, {
       type: 'BUY_HARDWARE',
@@ -315,15 +311,23 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
       rackId: stateUpsAnd2u.racks[0].id,
     });
     expect(stateUpsAnd2u.lastActionResult?.accepted).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      stateUpsAnd2u = applyAction(stateUpsAnd2u, {
+        type: 'BUY_SERVER',
+        hardwareId: 'hw_rack_2u_ent',
+        rackId: stateUpsAnd2u.racks[0].id,
+      });
+      expect(stateUpsAnd2u.lastActionResult?.accepted).toBe(true);
+    }
     stateUpsAnd2u = applyAction(stateUpsAnd2u, {
       type: 'BUY_SERVER',
-      hardwareId: 'hw_rack_2u_ent',
+      hardwareId: 'hw_rack_1u',
       rackId: stateUpsAnd2u.racks[0].id,
     });
     expect(stateUpsAnd2u.lastActionResult?.accepted).toBe(true);
     expect(stateUpsAnd2u.racks[0].torUsedU).toBe(1);
-    expect(stateUpsAnd2u.racks[0].payloadUsedU).toBe(4);
-    expect(stateUpsAnd2u.racks[0].usedU).toBe(5);
+    expect(stateUpsAnd2u.racks[0].payloadUsedU).toBe(9);
+    expect(stateUpsAnd2u.racks[0].usedU).toBe(10);
     expect(stateUpsAnd2u.racks[0].freeU).toBe(0);
 
     stateUpsAnd2u = applyAction(stateUpsAnd2u, {
@@ -335,7 +339,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
 
     // Case C: Servers CANNOT invade the reserved 1U ToR slot even when ToR slot is empty!
     let stateNoTor = createEmptySingleRackState();
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 9; i++) {
       stateNoTor = applyAction(stateNoTor, {
         type: 'BUY_SERVER',
         hardwareId: 'hw_rack_1u',
@@ -345,7 +349,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     }
     expect(stateNoTor.racks[0].torFreeU).toBe(1);
     expect(stateNoTor.racks[0].payloadFreeU).toBe(0);
-    // 5th 1U server MUST be rejected despite 1U ToR slot being empty
+    // 10th 1U server MUST be rejected despite 1U ToR slot being empty
     stateNoTor = applyAction(stateNoTor, {
       type: 'BUY_SERVER',
       hardwareId: 'hw_rack_1u',
@@ -359,29 +363,29 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
       rackId: stateNoTor.racks[0].id,
     });
     expect(stateNoTor.lastActionResult?.accepted).toBe(true);
-    expect(stateNoTor.racks[0].usedU).toBe(5);
+    expect(stateNoTor.racks[0].usedU).toBe(10);
 
-    // Buying a 2nd 5U cabinet adds 5U total (1U ToR + 4U payload)
+    // Buying a 2nd 10U cabinet adds 10U total (1U ToR + 9U payload)
     stateNoTor = applyAction(stateNoTor, { type: 'BUY_RACK_CABINET' });
     expect(stateNoTor.lastActionResult?.accepted).toBe(true);
     expect(stateNoTor.racks.length).toBe(2);
-    expect(stateNoTor.room.maxRackUnits).toBe(10);
+    expect(stateNoTor.room.maxRackUnits).toBe(20);
     expect(stateNoTor.racks[1].torFreeU).toBe(1);
-    expect(stateNoTor.racks[1].payloadFreeU).toBe(4);
+    expect(stateNoTor.racks[1].payloadFreeU).toBe(9);
   });
 
   it('blocks Floor UPS before unlocking Power Zone upgrade, and installs Floor UPS outside racks (0U) after unlocking', () => {
-    let state = createInitialState({ initialBudget: 15000 });
+    let state = createInitialState({ initialBudget: 25000 });
 
-    // Fill starter 5U rack completely: 1U ToR + 1U starter + 3x 1U = 5/5U (0U free anywhere in racks)
-    for (let i = 0; i < 3; i++) {
+    // Fill starter 10U rack completely: 1U ToR + 1U starter + 8x 1U = 10/10U (0U free anywhere in racks)
+    for (let i = 0; i < 8; i++) {
       state = applyAction(state, {
         type: 'BUY_SERVER',
         hardwareId: 'hw_rack_1u',
       });
       expect(state.lastActionResult?.accepted).toBe(true);
     }
-    expect(state.racks[0].usedU).toBe(5);
+    expect(state.racks[0].usedU).toBe(10);
     expect(state.racks[0].freeU).toBe(0);
     expect(state.room.powerZoneUnlocked).toBe(false);
 
@@ -422,7 +426,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(floorUpsDelivery!.targetRackId).toBeNull();
     expect(state.room.usedRackUnits).toBe(usedRackUBefore);
     expect(state.room.pendingRackUnits).toBe(pendingRackUBefore);
-    expect(state.racks[0].usedU).toBe(5);
+    expect(state.racks[0].usedU).toBe(10);
 
     // Deliver and install Floor UPS and verify it stays outside all racks (rackId === null, 0U)
     for (let i = 0; i < HARDWARE_BY_ID.hw_ups_floor.deliveryTicks; i++) {
@@ -451,9 +455,9 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.racks[0].installedHardwareIds).not.toContain(
       onlineFloorUps!.id,
     );
-    // Total rack U usage (installed + pending) across all racks is still exactly 5U (0U consumed by Floor UPS!)
-    expect(state.room.usedRackUnits + state.room.pendingRackUnits).toBe(5);
-    expect(state.racks[0].usedU).toBe(5);
+    // Total rack U usage (installed + pending) across all racks is still exactly 10U (0U consumed by Floor UPS!)
+    expect(state.room.usedRackUnits + state.room.pendingRackUnits).toBe(10);
+    expect(state.racks[0].usedU).toBe(10);
   });
 
   it('proves 2U servers consume less power, cost less energy per tick, and generate less heat than 1U at equal RPS', () => {
@@ -615,12 +619,12 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     );
     expect(state.racks[0].torUsedU).toBe(1);
     expect(state.racks[0].payloadUsedU).toBe(0);
-    expect(state.racks[0].payloadFreeU).toBe(4);
+    expect(state.racks[0].payloadFreeU).toBe(9);
     expect(state.racks[0].usedU).toBe(1);
-    expect(state.racks[0].freeU).toBe(4);
+    expect(state.racks[0].freeU).toBe(9);
   });
 
-  it('completes full flow: buy empty 5U cabinet -> install ToR -> buy 1U server -> buy 2U server and increases power & energy cost', () => {
+  it('completes full flow: buy empty 10U cabinet -> install ToR -> buy 1U server -> buy 2U server and increases power & energy cost', () => {
     let state = createInitialState({ initialBudget: 15000 });
     state = {
       ...state,
@@ -638,7 +642,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     const initialPowerW = state.totalPowerWatts;
     const initialEnergyCost = state.energyCostPerTick;
 
-    // 1. Buy an empty 5U Rack Cabinet
+    // 1. Buy an empty 10U Rack Cabinet
     state = applyAction(state, {
       type: 'BUY_RACK_CABINET',
       cabinetId: 'hw_rack_cabinet_5u',
@@ -646,16 +650,16 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.racks.length).toBe(2);
     const newRack = state.racks[1];
-    expect(newRack.totalU).toBe(5);
+    expect(newRack.totalU).toBe(10);
     expect(newRack.torFreeU).toBe(1);
-    expect(newRack.payloadFreeU).toBe(4);
+    expect(newRack.payloadFreeU).toBe(9);
     expect(state.totalPowerWatts).toBeGreaterThan(initialPowerW);
     expect(state.energyCostPerTick).toBeGreaterThan(initialEnergyCost);
 
     const powerAfterCabinetW = state.totalPowerWatts;
     const energyAfterCabinet = state.energyCostPerTick;
 
-    // 2. Buy a 1U server directly into the new 5U rack, deliver & install it
+    // 2. Buy a 1U server directly into the new 10U rack, deliver & install it
     state = applyAction(state, {
       type: 'BUY_SERVER',
       hardwareId: 'hw_rack_1u',
@@ -663,7 +667,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.racks.find((r) => r.id === newRack.id)?.payloadUsedU).toBe(1);
-    expect(state.racks.find((r) => r.id === newRack.id)?.payloadFreeU).toBe(3);
+    expect(state.racks.find((r) => r.id === newRack.id)?.payloadFreeU).toBe(8);
 
     for (let i = 0; i < HARDWARE_BY_ID.hw_rack_1u.deliveryTicks; i++) {
       state = stepTick(state, QUIET_RNG);
@@ -695,7 +699,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     const baseVarEnergyAfter1u =
       state.economy.lastTickVariableElectricity / state.room.tariffMultiplier;
 
-    // 3. Buy a 2U Enterprise server directly into the same 5U rack (1U + 2U = 3U / 4U payload)
+    // 3. Buy a 2U Enterprise server directly into the same 10U rack (1U + 2U = 3U / 9U payload)
     state = applyAction(state, {
       type: 'BUY_SERVER',
       hardwareId: 'hw_rack_2u_ent',
@@ -703,7 +707,7 @@ describe('Hardware purchase, 5U structured rack cabinets, ToR/Perimeter network 
     });
     expect(state.lastActionResult?.accepted).toBe(true);
     expect(state.racks.find((r) => r.id === newRack.id)?.payloadUsedU).toBe(3);
-    expect(state.racks.find((r) => r.id === newRack.id)?.payloadFreeU).toBe(1);
+    expect(state.racks.find((r) => r.id === newRack.id)?.payloadFreeU).toBe(6);
 
     for (let i = 0; i < HARDWARE_BY_ID.hw_rack_2u_ent.deliveryTicks; i++) {
       state = stepTick(state, QUIET_RNG);

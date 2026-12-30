@@ -248,16 +248,20 @@ export function App({
     () =>
       showcaseMode === 'phase4_rack'
         ? 'qa_r2_u1'
-        : showcaseMode !== null
-          ? null
-          : (gameState.hardware[0]?.id ?? null),
+        : showcaseMode === 'nb_rack_10u_modal'
+          ? 'nb_r1_u1'
+          : showcaseMode !== null
+            ? null
+            : (gameState.hardware[0]?.id ?? null),
   );
   const [selectedRackId, setSelectedRackId] = useState<string | null>(() =>
     showcaseMode === 'phase4_rack'
       ? 'qa_r2'
-      : showcaseMode !== null
-        ? null
-        : (gameState.racks[0]?.id ?? null),
+      : showcaseMode === 'nb_rack_10u_modal'
+        ? 'nb_r1'
+        : showcaseMode !== null
+          ? null
+          : (gameState.racks[0]?.id ?? null),
   );
   const [nodeInspectNonce, setNodeInspectNonce] = useState(0);
   const [powerPanelNonce, setPowerPanelNonce] = useState(0);
@@ -1086,7 +1090,10 @@ export function App({
         onSignOut={handleSignOut}
         onManualSave={handleManualSave}
         initialOpenTab={
-          import.meta.env.DEV && showcaseMode === 'phase4_rack' ? 'node' : null
+          import.meta.env.DEV &&
+          (showcaseMode === 'phase4_rack' || showcaseMode === 'nb_rack_10u_modal')
+            ? 'node'
+            : null
         }
         initialOpenNews={
           import.meta.env.DEV && showcaseMode === 'phase4_news'

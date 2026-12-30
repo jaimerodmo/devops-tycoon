@@ -279,10 +279,14 @@ export function PixiCanvas({
                 readonly stageWingShowcase: (
                   preset: 'chars' | 'core_plots' | 'expanded_l' | 'multi_aisle',
                 ) => void;
+                readonly stageNanoBananaShowcase: (
+                  preset: 'full_cpd' | 'scale_check' | 'sprites_gallery' | 'wings_expansion',
+                ) => void;
                 readonly getAtlasStats: () => {
                   readonly pages: number;
                   readonly vramBytes: number;
                   readonly spriteCount: number;
+                  readonly externalCount: number;
                 };
                 readonly getCameraState: () => {
                   readonly x: number;
@@ -295,7 +299,10 @@ export function PixiCanvas({
               };
             }
           ).__DEVOPS_VISUAL_QA__ = {
-            isReady: () => sceneRef.current !== null && !cancelled,
+            isReady: () =>
+              sceneRef.current !== null &&
+              !cancelled &&
+              sceneRef.current.areExternalSpritesReady(),
             focusWorldPoint: (gx, gy, zoom, elevation) => {
               sceneRef.current?.focusWorldPoint(gx, gy, zoom, elevation);
             },
@@ -317,11 +324,15 @@ export function PixiCanvas({
             stageWingShowcase: (preset) => {
               sceneRef.current?.stageWingShowcase(preset);
             },
+            stageNanoBananaShowcase: (preset) => {
+              sceneRef.current?.stageNanoBananaShowcase(preset);
+            },
             getAtlasStats: () =>
               sceneRef.current?.getAtlasStats() ?? {
                 pages: 0,
                 vramBytes: 0,
                 spriteCount: 0,
+                externalCount: 0,
               },
             getCameraState: () =>
               sceneRef.current?.getCameraState() ?? {

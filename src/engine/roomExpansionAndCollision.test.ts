@@ -186,31 +186,31 @@ describe('Modular 2x2 Adjacent Wings, Zero-Shift Invariant, AisleClusters & Inte
     expect(fullLayout.aisleClusters).toHaveLength(4);
 
     for (const cluster of fullLayout.aisleClusters) {
-      // Facing rows separated by exact 2 free cold-aisle tiles (frontRowGy = backRowGy + 3)
-      expect(cluster.frontRowGy - cluster.backRowGy).toBe(3);
+      // Facing rows separated by exact 2 free cold-aisle tiles (frontRowGx = backRowGx + 3)
+      expect(cluster.frontRowGx - cluster.backRowGx).toBe(3);
 
-      // Grates strictly cover all tiles between backRow and frontRow
-      const expectedGrates = (cluster.gxEnd - cluster.gxStart + 1) * 2;
+      // Grates strictly cover all tiles between backRowGx and frontRowGx
+      const expectedGrates = (cluster.gyEnd - cluster.gyStart + 1) * 2;
       expect(cluster.grateTiles).toHaveLength(expectedGrates);
       for (const g of cluster.grateTiles) {
-        expect(g.gy === cluster.backRowGy + 1 || g.gy === cluster.backRowGy + 2).toBe(true);
-        expect(g.gx).toBeGreaterThanOrEqual(cluster.gxStart);
-        expect(g.gx).toBeLessThanOrEqual(cluster.gxEnd);
+        expect(g.gx === cluster.backRowGx + 1 || g.gx === cluster.backRowGx + 2).toBe(true);
+        expect(g.gy).toBeGreaterThanOrEqual(cluster.gyStart);
+        expect(g.gy).toBeLessThanOrEqual(cluster.gyEnd);
       }
 
       // Minimum 2-tile separation from Office bounds
       const ob = fullLayout.officeBounds;
       const dxOffice =
-        cluster.gxEnd < ob.minGx
-          ? ob.minGx - cluster.gxEnd - 1
-          : cluster.gxStart > ob.maxGx
-            ? cluster.gxStart - ob.maxGx - 1
+        cluster.frontRowGx < ob.minGx
+          ? ob.minGx - cluster.frontRowGx - 1
+          : cluster.backRowGx > ob.maxGx
+            ? cluster.backRowGx - ob.maxGx - 1
             : 0;
       const dyOffice =
-        cluster.frontRowGy < ob.minGy
-          ? ob.minGy - cluster.frontRowGy - 1
-          : cluster.backRowGy > ob.maxGy
-            ? cluster.backRowGy - ob.maxGy - 1
+        cluster.gyEnd < ob.minGy
+          ? ob.minGy - cluster.gyEnd - 1
+          : cluster.gyStart > ob.maxGy
+            ? cluster.gyStart - ob.maxGy - 1
             : 0;
       expect(Math.max(dxOffice, dyOffice)).toBeGreaterThanOrEqual(2);
     }
@@ -221,16 +221,16 @@ describe('Modular 2x2 Adjacent Wings, Zero-Shift Invariant, AisleClusters & Inte
         const a = fullLayout.aisleClusters[i];
         const b = fullLayout.aisleClusters[j];
         const dx =
-          a.gxEnd < b.gxStart
-            ? b.gxStart - a.gxEnd - 1
-            : b.gxEnd < a.gxStart
-              ? a.gxStart - b.gxEnd - 1
+          a.frontRowGx < b.backRowGx
+            ? b.backRowGx - a.frontRowGx - 1
+            : b.frontRowGx < a.backRowGx
+              ? a.backRowGx - b.frontRowGx - 1
               : 0;
         const dy =
-          a.frontRowGy < b.backRowGy
-            ? b.backRowGy - a.frontRowGy - 1
-            : b.frontRowGy < a.backRowGy
-              ? a.backRowGy - b.frontRowGy - 1
+          a.gyEnd < b.gyStart
+            ? b.gyStart - a.gyEnd - 1
+            : b.gyEnd < a.gyStart
+              ? a.gyStart - b.gyEnd - 1
               : 0;
         expect(Math.max(dx, dy)).toBeGreaterThanOrEqual(2);
       }

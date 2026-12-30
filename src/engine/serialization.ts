@@ -434,20 +434,28 @@ function deserializeRacks(
     if (!isRackCabinetId(entry.cabinetId)) continue;
     const spec = RACK_CABINETS_BY_ID[entry.cabinetId];
     const id = readString(entry.id, `rack_${i + 1}`);
-    const totalU = readPositiveInt(entry.totalU, spec.capacityU);
-    const torCapacityU = readNonNegInt(entry.torCapacityU, spec.torSlotU);
-    const payloadCapacityU = readNonNegInt(
-      entry.payloadCapacityU,
+    const torCapacityU = Math.max(
+      spec.torSlotU,
+      readNonNegInt(entry.torCapacityU, spec.torSlotU),
+    );
+    const payloadCapacityU = Math.max(
       spec.payloadCapacityU,
+      readNonNegInt(entry.payloadCapacityU, spec.payloadCapacityU),
+    );
+    const totalU = Math.max(
+      spec.capacityU,
+      torCapacityU + payloadCapacityU,
+      readPositiveInt(entry.totalU, spec.capacityU),
+    );
+    const rawName = readString(
+      entry.name,
+      `Rack-${String(i + 1).padStart(2, '0')} (${spec.capacityU}U)`,
     );
 
     sanitized.push({
       id,
       cabinetId: entry.cabinetId,
-      name: readString(
-        entry.name,
-        `Rack-${String(i + 1).padStart(2, '0')} (${spec.capacityU}U)`,
-      ),
+      name: rawName.replace('(5U)', '(10U)'),
       totalU,
       usedU: readNonNegInt(entry.usedU, 0),
       freeU: readNonNegInt(entry.freeU, totalU),
@@ -2324,6 +2332,29 @@ function migrateRawSaveToCurrent(
       ...migrated,
       room: rawRoom,
       saveVersion: 13,
+    };
+  }
+
+  // v13 -> v14: upgrade all legacy 5U rack cabinets to 10U (1U ToR + 9U payload), preserving all installed servers.
+  if (version < 14) {
+    const rawRacks = Array.isArray(migrated.racks)
+      ? migrated.racks.map((r) => {
+          if (!isRecord(r)) return r;
+          const nextName =
+            typeof r.name === 'string' ? r.name.replace('(5U)', '(10U)') : r.name;
+          return {
+            ...r,
+            name: nextName,
+            totalU: Math.max(10, readPositiveInt(r.totalU, 10)),
+            torCapacityU: Math.max(1, readNonNegInt(r.torCapacityU, 1)),
+            payloadCapacityU: Math.max(9, readNonNegInt(r.payloadCapacityU, 9)),
+          };
+        })
+      : migrated.racks;
+    migrated = {
+      ...migrated,
+      racks: rawRacks,
+      saveVersion: 14,
     };
   }
 

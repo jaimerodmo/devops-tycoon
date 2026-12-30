@@ -458,7 +458,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         return rejectAction(
           state,
           action,
-          'No puedes desmantelar el último armario 5U del CPD',
+          'No puedes desmantelar el último armario 10U del CPD',
         );
       }
       const hasInstalled = state.hardware.some((u) => u.rackId === targetRack.id);
@@ -836,7 +836,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         );
         if (!assignedRack) {
           const warnMsg =
-            'Sin bahía ToR libre (1U): compra un Armario 5U o retira un Switch ToR existente';
+            'Sin bahía ToR libre (1U): compra un Armario 10U o retira un Switch ToR existente';
           const logRes = appendLog(
             state.logs,
             state.nextLogId,
@@ -861,7 +861,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         );
         if (!assignedRack) {
           const warnMsg =
-            'Sin espacio en racks (4U inferiores): compra un Armario 5U o libera Us';
+            'Sin espacio en racks (9U inferiores): compra un Armario 10U o libera Us';
           const logRes = appendLog(
             state.logs,
             state.nextLogId,

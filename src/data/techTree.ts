@@ -253,9 +253,9 @@ export const ERA1_TECH_TREE: readonly TechNode[] = [
     era: 1,
     tier: 3,
     branch: 'sre',
-    name: 'Cerramiento Hermético de Pasillo Frío',
+    name: 'Flujo Térmico Subsuelo (Suelo Perforado Pro)',
     description:
-      'Instala cubierta física acristalada sobre el pasillo frío (hasColdAisleContainment): +35% eficiencia adicional de refrigeración en todos los A/C.',
+      'Instala rejillas de suelo técnico perforado con plenum presurizado en los pasillos fríos: +35% eficiencia adicional de refrigeración en todos los A/C.',
     prerequisites: ['tech_crac_precision_cooling'],
     moneyCost: 4400,
     researchTicks: 50,

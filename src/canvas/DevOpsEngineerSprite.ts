@@ -259,39 +259,63 @@ export class DevOpsEngineerSprite {
     this.setPathTo(standTile, blockedTiles);
   }
 
+  /**
+   * Forces the active sprite texture to re-resolve (called once external Nano Banana sprites load).
+   */
+  public refreshTexture(): void {
+    this.lastTexId = '';
+    this.applyFrame(this.dir, this.showcaseOverride?.pose ?? 'idle');
+  }
+
   private resolveTextureWithFallback(
     dir: CharacterDirection,
     pose: CharacterPose,
-  ): Texture | null {
-    if (!this.atlas) return null;
-    const direct = this.atlas.getTexture(
-      getCharacterSpriteId(this.personaId, dir, pose),
-    );
+  ): { readonly tex: Texture | null; readonly isExternal: boolean } {
+    if (!this.atlas) return { tex: null, isExternal: false };
+    const tryId = (id: string): { readonly tex: Texture | null; readonly isExternal: boolean } | null => {
+      const tex = this.atlas?.getTexture(id);
+      if (tex) {
+        return { tex, isExternal: this.atlas?.isExternal(id) ?? false };
+      }
+      return null;
+    };
+
+    const direct = tryId(getCharacterSpriteId(this.personaId, dir, pose));
     if (direct) return direct;
     // Fallback for poses baked selectively (e.g. coffee ne/nw, carry on non-junior roles, sit_debug)
     if (pose === 'coffee_0' || pose === 'coffee_1') {
       const frontDir: CharacterDirection =
         dir === 'sw' || dir === 'nw' ? 'sw' : 'se';
       return (
-        this.atlas.getTexture(
-          getCharacterSpriteId(this.personaId, frontDir, pose),
-        ) ??
-        this.atlas.getTexture(getCharacterSpriteId(this.personaId, dir, 'idle'))
+        tryId(getCharacterSpriteId(this.personaId, frontDir, pose)) ??
+        tryId(getCharacterSpriteId(this.personaId, dir, 'idle')) ?? {
+          tex: null,
+          isExternal: false,
+        }
       );
     }
     if (pose === 'carry_0' || pose === 'carry_1') {
       return (
-        this.atlas.getTexture(getCharacterSpriteId('engineer', dir, pose)) ??
-        this.atlas.getTexture(getCharacterSpriteId(this.personaId, dir, 'idle'))
+        tryId(getCharacterSpriteId('engineer', dir, pose)) ??
+        tryId(getCharacterSpriteId(this.personaId, dir, 'idle')) ?? {
+          tex: null,
+          isExternal: false,
+        }
       );
     }
     if (pose === 'sit_debug_0' || pose === 'sit_debug_1') {
-      return this.atlas.getTexture(
-        getCharacterSpriteId('engineer', 'ne', pose),
+      return (
+        tryId(getCharacterSpriteId('engineer', 'ne', pose)) ?? {
+          tex: null,
+          isExternal: false,
+        }
       );
     }
-    return this.atlas.getTexture(
-      getCharacterSpriteId(this.personaId, dir, 'idle'),
+    return (
+      tryId(getCharacterSpriteId(this.personaId, dir, 'idle')) ?? {
+        tex: null,
+        isExternal: false,
+      }
     );
   }
 
@@ -300,9 +324,18 @@ export class DevOpsEngineerSprite {
     const nextId = `${dir}:${pose}`;
     if (nextId === this.lastTexId) return;
     this.lastTexId = nextId;
-    const tex = this.resolveTextureWithFallback(dir, pose);
-    if (tex) {
-      this.bodySprite.texture = tex;
+    const resolved = this.resolveTextureWithFallback(dir, pose);
+    if (resolved.tex) {
+      this.bodySprite.texture = resolved.tex;
+      if (resolved.isExternal) {
+        // Normalized Nano Banana character sprite: 38x50px, visible standing height 46px (feet at y=48)
+        this.bodySprite.anchor.set(0.5, 48 / 50);
+        this.bodySprite.scale.set(1, 1);
+      } else {
+        // Procedural fallback sprite: 30x44px, scaled lightly to match the exact 46px standing height
+        this.bodySprite.anchor.set(CHARACTER_ANCHOR_X, CHARACTER_ANCHOR_Y);
+        this.bodySprite.scale.set(1.15, 1.15);
+      }
     }
   }
 

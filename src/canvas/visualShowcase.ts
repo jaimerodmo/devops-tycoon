@@ -25,7 +25,12 @@ export type VisualShowcaseMode =
   | 'wing_chars'
   | 'wing_core_plots'
   | 'wing_expanded_l'
-  | 'wing_multi_aisle';
+  | 'wing_multi_aisle'
+  | 'nb_full_cpd'
+  | 'nb_scale_check'
+  | 'nb_sprites_gallery'
+  | 'nb_rack_10u_modal'
+  | 'nb_wings_expansion';
 
 /**
  * Resolves the dev-only visual showcase mode from `?visualShowcase=...`.
@@ -54,7 +59,12 @@ export function resolveVisualShowcaseMode(): VisualShowcaseMode | null {
       raw === 'wing_chars' ||
       raw === 'wing_core_plots' ||
       raw === 'wing_expanded_l' ||
-      raw === 'wing_multi_aisle'
+      raw === 'wing_multi_aisle' ||
+      raw === 'nb_full_cpd' ||
+      raw === 'nb_scale_check' ||
+      raw === 'nb_sprites_gallery' ||
+      raw === 'nb_rack_10u_modal' ||
+      raw === 'nb_wings_expansion'
     ) {
       return raw;
     }
@@ -143,17 +153,17 @@ function makeRackCabinet(
     id,
     cabinetId: 'hw_rack_cabinet_5u',
     name,
-    totalU: 5,
+    totalU: 10,
     usedU,
-    freeU: Math.max(0, 5 - usedU),
+    freeU: Math.max(0, 10 - usedU),
     torCapacityU: 1,
     torUsedU,
     torFreeU: 1 - torUsedU,
     torSwitchId,
     hasOperationalTor: torSwitchId !== null,
-    payloadCapacityU: 4,
+    payloadCapacityU: 9,
     payloadUsedU,
-    payloadFreeU: Math.max(0, 4 - payloadUsedU),
+    payloadFreeU: Math.max(0, 9 - payloadUsedU),
     installedHardwareIds,
     purchasedAtTick: 10,
     ecoModeActive,
@@ -163,9 +173,201 @@ function makeRackCabinet(
 /**
  * Builds a complete, deterministic GameState showcasing Phase 2 pixel-art hardware,
  * state variants (ON / OFF / OC1 / OC2 / FAULT / BATTERY), cooling, yellow industrial
- * generators, cold aisle containment, and the DevOps Office — without touching saves.
+ * generators, perforated floor plenum, and the DevOps Office — without touching saves.
  */
 export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
+  if (
+    mode === 'nb_full_cpd' ||
+    mode === 'nb_scale_check' ||
+    mode === 'nb_sprites_gallery' ||
+    mode === 'nb_rack_10u_modal' ||
+    mode === 'nb_wings_expansion'
+  ) {
+    const base = createInitialState({ seed: 202640, difficulty: 'standard' });
+    const isWings = mode === 'nb_wings_expansion';
+    const unlockedWings: readonly ('wing_core' | 'wing_east' | 'wing_south' | 'wing_southeast')[] =
+      isWings
+        ? ['wing_core', 'wing_east', 'wing_south', 'wing_southeast']
+        : ['wing_core'];
+    const rackCount = isWings ? 32 : 8;
+    const fwCount = isWings ? 4 : 2;
+    const acCount = isWings ? 6 : 2;
+    const upsCount = isWings ? 6 : 2;
+    const towerCount = isWings ? 6 : 4;
+
+    const hw: HardwareInstance[] = [];
+    for (let i = 1; i <= fwCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `nb_fw_${i}`,
+          hardwareId: 'hw_firewall_edge',
+          rackId: null,
+          hostname: `edge-fw-0${i}`,
+          servedRps: 900,
+          cpuLoadRatio: 0.45,
+        }),
+      );
+    }
+    for (let i = 1; i <= acCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `nb_ac_${i}`,
+          hardwareId: i % 2 === 0 ? 'hw_cooling_crac' : 'hw_cooling_ac_basic',
+          rackId: null,
+          hostname: `crac-0${i}`,
+          status: 'ONLINE',
+        }),
+      );
+    }
+    for (let i = 1; i <= upsCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `nb_ups_${i}`,
+          hardwareId: 'hw_ups_floor',
+          rackId: null,
+          hostname: `gen-0${i}`,
+          status: 'ONLINE',
+        }),
+      );
+    }
+    for (let i = 1; i <= towerCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `nb_tw_${i}`,
+          hardwareId: 'hw_tower_recycled',
+          rackId: null,
+          hostname: `tower-0${i}`,
+          servedRps: 45,
+          cpuLoadRatio: 0.42,
+        }),
+      );
+    }
+
+    const rks: RackCabinetInstance[] = [];
+    for (let i = 1; i <= rackCount; i++) {
+      const rackId = `nb_r${i}`;
+      const torId = `${rackId}_tor`;
+      const u1 = `${rackId}_u1`;
+      const u2 = `${rackId}_u2`;
+      const u3 = `${rackId}_u3`;
+      const u4 = `${rackId}_u4`;
+      const u5 = `${rackId}_u5`;
+      const u6 = `${rackId}_u6`;
+      const isModalTarget = i === 1;
+      hw.push(
+        makeHardwareUnit({
+          id: torId,
+          hardwareId: 'hw_switch_gigabit',
+          rackId,
+          hostname: `r${i}-tor`,
+          servedRps: 650,
+        }),
+        makeHardwareUnit({
+          id: u1,
+          hardwareId: 'hw_rack_2u_ent',
+          rackId,
+          hostname: `r${i}-db1`,
+          status: 'ONLINE',
+          overclockTier: isModalTarget || i === 5 ? 1 : 0,
+          servedRps: 260,
+          cpuLoadRatio: 0.72,
+        }),
+        makeHardwareUnit({
+          id: u2,
+          hardwareId: 'hw_rack_1u',
+          rackId,
+          hostname: `r${i}-api1`,
+          status: 'ONLINE',
+          overclockTier: isModalTarget || i === 6 ? 2 : 0,
+          servedRps: 145,
+          cpuLoadRatio: 0.88,
+        }),
+        makeHardwareUnit({
+          id: u3,
+          hardwareId: 'hw_rack_1u',
+          rackId,
+          hostname: `r${i}-web1`,
+          status: 'ONLINE',
+          servedRps: 90,
+          cpuLoadRatio: 0.54,
+        }),
+        makeHardwareUnit({
+          id: u4,
+          hardwareId: 'hw_rack_1u',
+          rackId,
+          hostname: `r${i}-stby`,
+          status: isModalTarget || i === 4 ? 'OFFLINE_MANUAL' : 'ONLINE',
+          isPoweredOn: !(isModalTarget || i === 4),
+          servedRps: isModalTarget || i === 4 ? 0 : 88,
+          cpuLoadRatio: isModalTarget || i === 4 ? 0 : 0.48,
+        }),
+        makeHardwareUnit({
+          id: u5,
+          hardwareId: 'hw_rack_1u',
+          rackId,
+          hostname: `r${i}-wrkr`,
+          status: isModalTarget || i === 7 ? 'DISK_FULL' : 'ONLINE',
+          servedRps: isModalTarget || i === 7 ? 35 : 85,
+          cpuLoadRatio: 0.65,
+        }),
+        makeHardwareUnit({
+          id: u6,
+          hardwareId: 'hw_rack_1u',
+          rackId,
+          hostname: `r${i}-edge`,
+          status: 'ONLINE',
+          servedRps: 92,
+          cpuLoadRatio: 0.58,
+        }),
+      );
+      rks.push(
+        makeRackCabinet(
+          rackId,
+          `R${i} (10U)`,
+          torId,
+          [torId, u1, u2, u3, u4, u5, u6],
+          7,
+        ),
+      );
+    }
+
+    return {
+      ...base,
+      tick: 320,
+      currentEra: 2,
+      status: 'paused',
+      speed: 0,
+      money: isWings ? 95000 : 28450,
+      totalPowerWatts: isWings ? 12400 : 3200,
+      maxPowerWatts: 18000,
+      racks: rks,
+      hardware: hw,
+      activeIncidents: [],
+      pendingDeliveries: [],
+      hasColdAisleContainment: true,
+      room: {
+        ...base.room,
+        roomTier: isWings ? 3 : 2,
+        roomExpansionLevel: (unlockedWings.length - 1) as 0 | 1 | 2 | 3,
+        unlockedWings,
+        temperatureC: 22.1,
+        totalPowerWatts: isWings ? 12400 : 3200,
+        contractedGridWatts: 18000,
+        powerZoneUnlocked: true,
+        hasColdAisleContainment: true,
+      },
+      onboarding: {
+        completed: true,
+        skipped: false,
+        currentStepId: null,
+        completedStepIds: base.onboarding.completedStepIds,
+      },
+      offlineHandover: { ...base.offlineHandover, pendingReport: null },
+      postmortems: { ...base.postmortems, pending: null },
+      financialCrisis: { ...base.financialCrisis, active: false },
+    };
+  }
+
   if (
     mode === 'wing_chars' ||
     mode === 'wing_core_plots' ||

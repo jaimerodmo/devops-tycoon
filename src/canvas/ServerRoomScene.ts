@@ -87,6 +87,7 @@ import {
   bakeRoomAtlas,
   bakeVfxAtlas,
   getOfficePropPlacements,
+  loadNanoBananaSpritesIntoAtlas,
   PixelAtlas,
   TRAY_WIRE_COLORS,
   TRAY_WIRE_ROWS,
@@ -529,6 +530,7 @@ export class ServerRoomScene {
   private ocHeatEmitClock = 0;
   private overloadSparkCursor = 0;
   private fxRngStep = 7;
+  private externalSpritesReady = false;
   private destroyed = false;
 
   constructor(
@@ -557,6 +559,18 @@ export class ServerRoomScene {
     bakeCharacterAtlas(this.pixelAtlas);
     bakeVfxAtlas(this.pixelAtlas);
     this.pixelAtlas.flush();
+    this.externalSpritesReady = this.pixelAtlas.isHeadless();
+    if (!this.externalSpritesReady) {
+      void loadNanoBananaSpritesIntoAtlas(this.pixelAtlas).then(() => {
+        if (this.destroyed) return;
+        this.externalSpritesReady = true;
+        this.engineerSprite.refreshTexture();
+        for (const c of this.crewSprites) {
+          c.sprite.refreshTexture();
+        }
+        this.forceResync();
+      });
+    }
 
     this.engineerSprite = new DevOpsEngineerSprite({
       personaId: 'engineer',
@@ -3466,175 +3480,21 @@ export class ServerRoomScene {
     );
     if (activeClusters.length === 0) return;
 
-    const drawPixelGlassDoor = (
-      target: Graphics,
-      pTL: Point2D,
-      pBL: Point2D,
-      fBL: Point2D,
-      fTL: Point2D,
-      glassAlpha: number,
-    ): void => {
-      const poly = [
-        Math.round(pTL.x),
-        Math.round(pTL.y),
-        Math.round(pBL.x),
-        Math.round(pBL.y),
-        Math.round(fBL.x),
-        Math.round(fBL.y),
-        Math.round(fTL.x),
-        Math.round(fTL.y),
-      ];
-      // Subtle cyan glazing (alpha <= 0.14) + #18222D sel-out + crisp 1px steel frame
-      target
-        .poly(poly)
-        .fill({ color: 0x38bdf8, alpha: glassAlpha })
-        .stroke({ color: PALETTE.pixelInk, width: 2 });
-      target.poly(poly).stroke({
-        color: PALETTE.trayMetalLight,
-        width: 1,
-        alpha: 0.92,
-      });
-      // Center vertical sliding-door mullion (1px steel + sel-out)
-      const midTopX = Math.round((pTL.x + pBL.x) * 0.5);
-      const midTopY = Math.round((pTL.y + pBL.y) * 0.5);
-      const midBotX = Math.round((fTL.x + fBL.x) * 0.5);
-      const midBotY = Math.round((fTL.y + fBL.y) * 0.5);
-      target
-        .moveTo(midTopX, midTopY)
-        .lineTo(midBotX, midBotY)
-        .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.72 });
-      target
-        .moveTo(midTopX, midTopY)
-        .lineTo(midBotX, midBotY)
-        .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.88 });
-    };
-
-    const roofTileTex = this.pixelAtlas.getTexture('hw:containment:roof');
-    const doorTex = this.pixelAtlas.getTexture('hw:containment:door');
-
-    // Generate two-layer depth-sorted containment AUTOMATICALLY for EVERY active AisleCluster
+    // Glass containment walls/doors/roofs removed by CEO mandate.
+    // Represent "Flujo Térmico Subsuelo / Suelo Perforado Pro" strictly via flush perforated floor accent.
     for (const cluster of activeClusters) {
-      const { gxMin, gxMax, gyMin, gyMax, roofElevation, backZIndex, glassAlpha } =
-        cluster.containmentBounds;
-
+      const { gxMin, gxMax, gyMin, gyMax } = cluster.containmentBounds;
       const flTL = isoToScreen(gxMin, gyMin, 0);
       const flTR = isoToScreen(gxMax, gyMin, 0);
       const flBR = isoToScreen(gxMax, gyMax, 0);
       const flBL = isoToScreen(gxMin, gyMax, 0);
 
-      const rfTL = isoToScreen(gxMin, gyMin, roofElevation);
-      const rfTR = isoToScreen(gxMax, gyMin, roofElevation);
-      const rfBR = isoToScreen(gxMax, gyMax, roofElevation);
-      const rfBL = isoToScreen(gxMin, gyMax, roofElevation);
-
-      // 1. Floor-level subtle cool aisle wash strictly beneath all racks and characters
       const floorG = new Graphics();
       floorG
         .poly([flTL.x, flTL.y, flTR.x, flTR.y, flBR.x, flBR.y, flBL.x, flBL.y])
-        .fill({ color: PALETTE.cableCyan, alpha: 0.07 });
+        .fill({ color: PALETTE.cableCyan, alpha: 0.08 })
+        .stroke({ color: PALETTE.cableCyan, width: 1.5, alpha: 0.35 });
       this.containmentFloorLayer.addChild(floorG);
-
-      // 2. Depth-sorted rear/interior structure per cluster (naturally occluded by frontRow racks)
-      const backLayer = new Container();
-      backLayer.zIndex = backZIndex;
-      backLayer.eventMode = 'none';
-      const backG = new Graphics();
-      if (!doorTex) {
-        drawPixelGlassDoor(backG, rfTL, rfBL, flBL, flTL, glassAlpha);
-      } else {
-        const backDoorSp = new Sprite(doorTex);
-        backDoorSp.anchor.set(0.5, 0.5);
-        backDoorSp.position.set(
-          Math.round((rfTL.x + flBL.x) * 0.5),
-          Math.round((rfTL.y + flBL.y) * 0.5),
-        );
-        backLayer.addChild(backDoorSp);
-      }
-      backG
-        .moveTo(Math.round(rfTL.x), Math.round(rfTL.y))
-        .lineTo(Math.round(rfTR.x), Math.round(rfTR.y))
-        .stroke({ color: PALETTE.pixelInk, width: 2, alpha: 0.85 });
-      backG
-        .moveTo(Math.round(rfTL.x), Math.round(rfTL.y))
-        .lineTo(Math.round(rfTR.x), Math.round(rfTR.y))
-        .stroke({ color: PALETTE.trayMetalDark, width: 1, alpha: 0.9 });
-      backLayer.addChild(backG);
-      this.sortableLayer.addChild(backLayer);
-      this.containmentBackContainers.push(backLayer);
-
-      // 3. Exposed right-end sliding glass door depth-sorted at cluster front-right edge
-      const frontDoorLayer = new Container();
-      frontDoorLayer.zIndex = gxMax + gyMax - 0.1;
-      frontDoorLayer.eventMode = 'none';
-      if (!doorTex) {
-        const frontG = new Graphics();
-        drawPixelGlassDoor(frontG, rfTR, rfBR, flBR, flTR, glassAlpha);
-        frontDoorLayer.addChild(frontG);
-      } else {
-        const frontDoorSp = new Sprite(doorTex);
-        frontDoorSp.anchor.set(0.5, 0.5);
-        frontDoorSp.position.set(
-          Math.round((rfTR.x + flBR.x) * 0.5),
-          Math.round((rfTR.y + flBR.y) * 0.5),
-        );
-        frontDoorLayer.addChild(frontDoorSp);
-      }
-      this.sortableLayer.addChild(frontDoorLayer);
-      this.containmentBackContainers.push(frontDoorLayer);
-
-      // 4. Flat glazed skylight roof aligned strictly to rack tops (roofElevation = 104)
-      const topG = new Graphics();
-      if (roofTileTex) {
-        const gxStart = Math.ceil(gxMin);
-        const gxEnd = Math.floor(gxMax);
-        const gyStart = Math.ceil(gyMin);
-        const gyEnd = Math.floor(gyMax);
-        for (let gx = gxStart; gx <= gxEnd; gx++) {
-          for (let gy = gyStart; gy <= gyEnd; gy++) {
-            const tilePt = isoToScreen(gx, gy, roofElevation);
-            const tileSp = new Sprite(roofTileTex);
-            tileSp.anchor.set(0.5, 0.5);
-            tileSp.position.set(Math.round(tilePt.x), Math.round(tilePt.y));
-            this.containmentLayer.addChild(tileSp);
-          }
-        }
-      } else {
-        const roofPoly = [
-          Math.round(rfTL.x),
-          Math.round(rfTL.y),
-          Math.round(rfTR.x),
-          Math.round(rfTR.y),
-          Math.round(rfBR.x),
-          Math.round(rfBR.y),
-          Math.round(rfBL.x),
-          Math.round(rfBL.y),
-        ];
-        topG
-          .poly(roofPoly)
-          .fill({ color: 0x38bdf8, alpha: glassAlpha })
-          .stroke({ color: PALETTE.pixelInk, width: 2 });
-        topG.poly(roofPoly).stroke({
-          color: PALETTE.trayMetalLight,
-          width: 1,
-          alpha: 0.92,
-        });
-      }
-
-      // Discrete perimeter skylight trim rail for crisp alignment with rack tops
-      topG
-        .poly([
-          Math.round(rfTL.x),
-          Math.round(rfTL.y),
-          Math.round(rfTR.x),
-          Math.round(rfTR.y),
-          Math.round(rfBR.x),
-          Math.round(rfBR.y),
-          Math.round(rfBL.x),
-          Math.round(rfBL.y),
-        ])
-        .stroke({ color: PALETTE.trayMetalLight, width: 1, alpha: 0.85 });
-
-      this.containmentLayer.addChild(topG);
     }
   }
 
@@ -4278,7 +4138,6 @@ export class ServerRoomScene {
     const trayGxTex = this.pixelAtlas.getTexture(trayGxSpriteId);
     const trayGyTex = this.pixelAtlas.getTexture(trayGySpriteId);
     const elbowTex = this.pixelAtlas.getTexture('tray:junction:elbow');
-    const endcapGxTex = this.pixelAtlas.getTexture('tray:junction:endcap_gx');
     const endcapGyTex = this.pixelAtlas.getTexture('tray:junction:endcap_gy');
     const riserTex = this.pixelAtlas.getTexture(isBreakerTripped ? 'tray:riser:dim' : 'tray:riser:on');
 
@@ -4423,29 +4282,23 @@ export class ServerRoomScene {
     const routes: OverheadTrayRoute[] = [];
 
     if (activeRackSlots.length > 0) {
-      const westSpineGx = 3;
-      const eastSpineGx = 14;
-      const westSlots = activeRackSlots.filter((s) => s.gx < 12);
-      const eastSlots = activeRackSlots.filter((s) => s.gx >= 12);
+      const northSpineGy = 1;
+      const southSpineGy = 13;
+      const northSlots = activeRackSlots.filter((s) => s.gy < 12);
+      const southSlots = activeRackSlots.filter((s) => s.gy >= 12);
 
-      const allRowGys = Array.from(
-        new Set(activeRackSlots.map((s) => s.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset)),
+      const northRowGxs = Array.from(
+        new Set(northSlots.map((s) => s.gx + OVERHEAD_TRAY_CONFIG.rowGxOffset)),
       ).sort((a, b) => a - b);
-      const westRowGys = Array.from(
-        new Set(westSlots.map((s) => s.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset)),
-      ).sort((a, b) => a - b);
-      const eastRowGys = Array.from(
-        new Set(eastSlots.map((s) => s.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset)),
+      const southRowGxs = Array.from(
+        new Set(southSlots.map((s) => s.gx + OVERHEAD_TRAY_CONFIG.rowGxOffset)),
       ).sort((a, b) => a - b);
 
-      const firstRowGy = allRowGys[0];
-      const lastWestRowGy = westRowGys[westRowGys.length - 1] ?? firstRowGy;
-
-      // 1. Feeder tray directly above Core Edge Firewalls
-      const feederMinGy = Math.min(fwMinGy, firstRowGy);
+      // 1. Feeder tray above Edge Firewalls (gx = 0) connecting North and South spines
+      const feederMinGy = Math.min(fwMinGy, northSpineGy);
       const feederMaxGy = Math.max(
-        ...activeFwSlots.filter((s) => s.gy < 12).map((s) => s.gy),
-        firstRowGy,
+        fwMaxGy,
+        southSlots.length > 0 ? southSpineGy : northSpineGy,
       );
       if (feederMaxGy > feederMinGy) {
         stampLadderRun(
@@ -4459,133 +4312,73 @@ export class ServerRoomScene {
         );
       }
 
-      // 2. Horizontal overhead bridge straight from Core Firewall feeder tray -> West spine (gx = 3)
-      stampLadderRun(
-        this.overheadTrayMeshLayer,
-        'gx',
-        fwGx,
-        firstRowGy,
-        Math.max(1, Math.round(westSpineGx - fwGx)),
-        rackTrayElev,
-        true,
-      );
-      stampJunction(this.overheadTrayMeshLayer, elbowTex, fwGx, firstRowGy, rackTrayElev);
-
-      // 3. West spine connecting ALL active West rows (Core & South)
-      const westSpineMaxGy = Math.max(lastWestRowGy, eastRowGys[0] ?? firstRowGy);
-      if (westSpineMaxGy > firstRowGy) {
-        stampLadderRun(
-          this.overheadTrayMeshLayer,
-          'gy',
-          westSpineGx,
-          firstRowGy,
-          Math.max(1, Math.round(westSpineMaxGy - firstRowGy)),
-          rackTrayElev,
-          true,
-        );
-      }
-
-      // South firewall bridge into West spine if South firewalls are installed
-      const southFws = activeFwSlots.filter((s) => s.gy >= 12);
-      if (southFws.length > 0) {
-        const sFwMinGy = Math.min(...southFws.map((s) => s.gy));
-        const sFwMaxGy = Math.max(...southFws.map((s) => s.gy));
-        if (sFwMaxGy > sFwMinGy) {
-          stampLadderRun(
-            this.overheadTrayMeshLayer,
-            'gy',
-            fwGx,
-            sFwMinGy,
-            Math.max(1, Math.round(sFwMaxGy - sFwMinGy)),
-            rackTrayElev,
-            true,
-          );
-        }
-        const sRowGy =
-          westRowGys.find((gy) => gy >= 12) ?? sFwMinGy;
+      // 2. Horizontal gx spine feeding every active North rack row (Core & East)
+      if (northRowGxs.length > 0) {
+        const lastNorthGx = northRowGxs[northRowGxs.length - 1];
         stampLadderRun(
           this.overheadTrayMeshLayer,
           'gx',
           fwGx,
-          sRowGy,
-          Math.max(1, Math.round(westSpineGx - fwGx)),
+          northSpineGy,
+          Math.max(1, Math.round(lastNorthGx - fwGx)),
           rackTrayElev,
           true,
         );
-        stampJunction(this.overheadTrayMeshLayer, elbowTex, fwGx, sRowGy, rackTrayElev);
-      }
+        stampJunction(this.overheadTrayMeshLayer, elbowTex, fwGx, northSpineGy, rackTrayElev);
 
-      // 4. Horizontal ladder run over every active West rack row
-      for (const rowGy of westRowGys) {
-        const rowSlots = westSlots.filter(
-          (s) => Math.abs(s.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset - rowGy) < 0.05,
-        );
-        const rowEndGx = Math.max(...rowSlots.map((s) => s.gx));
-        const hasSameEastRow = eastRowGys.some((eg) => Math.abs(eg - rowGy) < 0.05);
-        const endGx = hasSameEastRow ? eastSpineGx : rowEndGx;
-        stampLadderRun(
-          this.overheadTrayMeshLayer,
-          'gx',
-          westSpineGx,
-          rowGy,
-          Math.max(1, Math.round(endGx - westSpineGx)),
-          rackTrayElev,
-          true,
-        );
-        stampJunction(this.overheadTrayMeshLayer, elbowTex, westSpineGx, rowGy, rackTrayElev);
-        if (!hasSameEastRow) {
-          stampJunction(this.overheadTrayMeshLayer, endcapGxTex, rowEndGx, rowGy, rackTrayElev);
-        }
-      }
-
-      // 5. East spine & horizontal runs over every active East/SE rack row
-      if (eastRowGys.length > 0) {
-        const eastFirstGy = eastRowGys[0];
-        const eastLastGy = eastRowGys[eastRowGys.length - 1];
-        // If no West row already bridged at eastFirstGy, draw a direct bridge from westSpineGx
-        if (!westRowGys.some((wg) => Math.abs(wg - eastFirstGy) < 0.05)) {
-          stampLadderRun(
-            this.overheadTrayMeshLayer,
-            'gx',
-            westSpineGx,
-            eastFirstGy,
-            Math.max(1, Math.round(eastSpineGx - westSpineGx)),
-            rackTrayElev,
-            true,
+        for (const rowGx of northRowGxs) {
+          const rowSlots = northSlots.filter(
+            (s) => Math.abs(s.gx + OVERHEAD_TRAY_CONFIG.rowGxOffset - rowGx) < 0.05,
           );
-          stampJunction(this.overheadTrayMeshLayer, elbowTex, westSpineGx, eastFirstGy, rackTrayElev);
-        }
-        if (eastLastGy > eastFirstGy) {
+          const rowEndGy = Math.max(...rowSlots.map((s) => s.gy));
           stampLadderRun(
             this.overheadTrayMeshLayer,
             'gy',
-            eastSpineGx,
-            eastFirstGy,
-            Math.max(1, Math.round(eastLastGy - eastFirstGy)),
+            rowGx,
+            northSpineGy,
+            Math.max(1, Math.round(rowEndGy - northSpineGy)),
             rackTrayElev,
             true,
           );
-        }
-        for (const rowGy of eastRowGys) {
-          const rowSlots = eastSlots.filter(
-            (s) => Math.abs(s.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset - rowGy) < 0.05,
-          );
-          const rowEndGx = Math.max(...rowSlots.map((s) => s.gx));
-          stampLadderRun(
-            this.overheadTrayMeshLayer,
-            'gx',
-            eastSpineGx,
-            rowGy,
-            Math.max(1, Math.round(rowEndGx - eastSpineGx)),
-            rackTrayElev,
-            true,
-          );
-          stampJunction(this.overheadTrayMeshLayer, elbowTex, eastSpineGx, rowGy, rackTrayElev);
-          stampJunction(this.overheadTrayMeshLayer, endcapGxTex, rowEndGx, rowGy, rackTrayElev);
+          stampJunction(this.overheadTrayMeshLayer, elbowTex, rowGx, northSpineGy, rackTrayElev);
+          stampJunction(this.overheadTrayMeshLayer, endcapGyTex, rowGx, rowEndGy, rackTrayElev);
         }
       }
 
-      // 6. Organic 3-strand pixel cable waterfalls dropping into EVERY active rack roof grommet
+      // 3. Horizontal gx spine feeding every active South rack row (South & SE)
+      if (southRowGxs.length > 0) {
+        const lastSouthGx = southRowGxs[southRowGxs.length - 1];
+        stampLadderRun(
+          this.overheadTrayMeshLayer,
+          'gx',
+          fwGx,
+          southSpineGy,
+          Math.max(1, Math.round(lastSouthGx - fwGx)),
+          rackTrayElev,
+          true,
+        );
+        stampJunction(this.overheadTrayMeshLayer, elbowTex, fwGx, southSpineGy, rackTrayElev);
+
+        for (const rowGx of southRowGxs) {
+          const rowSlots = southSlots.filter(
+            (s) => Math.abs(s.gx + OVERHEAD_TRAY_CONFIG.rowGxOffset - rowGx) < 0.05,
+          );
+          const rowEndGy = Math.max(...rowSlots.map((s) => s.gy));
+          stampLadderRun(
+            this.overheadTrayMeshLayer,
+            'gy',
+            rowGx,
+            southSpineGy,
+            Math.max(1, Math.round(rowEndGy - southSpineGy)),
+            rackTrayElev,
+            true,
+          );
+          stampJunction(this.overheadTrayMeshLayer, elbowTex, rowGx, southSpineGy, rackTrayElev);
+          stampJunction(this.overheadTrayMeshLayer, endcapGyTex, rowGx, rowEndGy, rackTrayElev);
+        }
+      }
+
+      // 4. Organic 3-strand pixel cable waterfalls dropping into EVERY active rack roof grommet
       for (let i = 0; i < activeRackSlots.length; i++) {
         const slot = activeRackSlots[i];
         const drop = computeRackRoofDropPoint(slot.gx, slot.gy);
@@ -4598,25 +4391,24 @@ export class ServerRoomScene {
           sp.anchor.set(0.5, 1);
           sp.position.set(
             Math.round(drop.roofLanding.x),
-            Math.round(drop.roofLanding.y + 2),
+            Math.round(drop.roofLanding.y - 2),
           );
           this.overheadTrayMeshLayer.addChild(sp);
         }
 
         const wireYOffset = TRAY_WIRE_ROWS[wireIdx] - 14;
-        const rowGy = slot.gy + OVERHEAD_TRAY_CONFIG.rowGyOffset;
+        const spineGy = slot.gy >= 12 ? southSpineGy : northSpineGy;
+        const rowGx = slot.gx + OVERHEAD_TRAY_CONFIG.rowGxOffset;
         const fwStart = isoToScreen(fwGx, fwMinGy, rackTrayElev);
-        const fwBridge = isoToScreen(fwGx, firstRowGy, rackTrayElev);
-        const spineEntry = isoToScreen(westSpineGx, firstRowGy, rackTrayElev);
-        const spineTurn = isoToScreen(westSpineGx, rowGy, rackTrayElev);
-        const dropTopPt = isoToScreen(slot.gx, rowGy, rackTrayElev);
+        const spineEntry = isoToScreen(fwGx, spineGy, rackTrayElev);
+        const spineTurn = isoToScreen(rowGx, spineGy, rackTrayElev);
+        const dropTopPt = isoToScreen(rowGx, slot.gy, rackTrayElev);
         const pts: Point2D[] = [
           { x: fwStart.x, y: fwStart.y + wireYOffset },
-          { x: fwBridge.x, y: fwBridge.y + wireYOffset },
-          { x: spineEntry.x, y: spineEntry.y + wireYOffset },
-          ...(Math.abs(rowGy - firstRowGy) > 0.05
-            ? [{ x: spineTurn.x, y: spineTurn.y + wireYOffset }]
+          ...(Math.abs(spineGy - fwMinGy) > 0.05
+            ? [{ x: spineEntry.x, y: spineEntry.y + wireYOffset }]
             : []),
+          { x: spineTurn.x, y: spineTurn.y + wireYOffset },
           { x: dropTopPt.x, y: dropTopPt.y + wireYOffset },
           { x: drop.roofLanding.x, y: drop.roofLanding.y - 1 },
         ];
@@ -4773,7 +4565,11 @@ export class ServerRoomScene {
       if (!propTex) continue;
       const propPt = isoToScreen(prop.gx, prop.gy);
       const propSp = new Sprite(propTex);
-      propSp.anchor.set(0.5, 0.84);
+      if (this.pixelAtlas.isExternal(prop.spriteId) && prop.id === 'whiteboard') {
+        propSp.anchor.set(0.5, 0.72);
+      } else {
+        propSp.anchor.set(0.5, 0.84);
+      }
       const yOffset = prop.id === 'whiteboard' ? -12 : 0;
       propSp.position.set(Math.round(propPt.x), Math.round(propPt.y + yOffset));
       propSp.zIndex = prop.gx + prop.gy + prop.zOffset;
@@ -6528,17 +6324,26 @@ export class ServerRoomScene {
   }
 
   /**
+   * Returns true once Nano Banana external PNG sprites have finished loading (or in headless mode).
+   */
+  public areExternalSpritesReady(): boolean {
+    return this.externalSpritesReady;
+  }
+
+  /**
    * Returns PixelAtlas VRAM and sprite metrics for QA diagnostics.
    */
   public getAtlasStats(): {
     readonly pages: number;
     readonly vramBytes: number;
     readonly spriteCount: number;
+    readonly externalCount: number;
   } {
     return {
       pages: this.pixelAtlas.getPageCount(),
       vramBytes: this.pixelAtlas.getVramBytes(),
       spriteCount: this.pixelAtlas.getSpriteIds().length,
+      externalCount: this.pixelAtlas.getExternalOverrideCount(),
     };
   }
 
@@ -6744,6 +6549,74 @@ export class ServerRoomScene {
       c.sprite.container.visible = false;
     }
     this.courierSprite.clearShowcasePose();
+    this.resetCamera();
+  }
+
+  /**
+   * Deterministically stages Nano Banana 10U wide-aisle visual QA captures (dev-only helper).
+   */
+  public stageNanoBananaShowcase(
+    preset: 'full_cpd' | 'scale_check' | 'sprites_gallery' | 'wings_expansion',
+  ): void {
+    if (this.destroyed) return;
+    this.setViewLens('normal');
+    this.setDebugMode(false);
+    this.courierSprite.clearShowcasePose();
+    for (const c of this.crewSprites) {
+      c.sprite.container.visible = false;
+    }
+
+    if (preset === 'scale_check') {
+      // DevOps Engineer standing directly beside Rack R2-B (gx=6, gy=3) facing NW with laptop & SE idle neighbor
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 7.05,
+        gy: 3.1,
+        dir: 'nw',
+        pose: 'laptop_0',
+      });
+      const standingRole = this.crewSprites[0];
+      if (standingRole) {
+        standingRole.sprite.container.visible = true;
+        standingRole.sprite.setPoseOverrideForShowcase({
+          gx: 7.05,
+          gy: 4.15,
+          dir: 'se',
+          pose: 'idle',
+        });
+      }
+      this.focusWorldPoint(6.45, 3.6, 2.5, 22);
+      return;
+    }
+
+    if (preset === 'sprites_gallery') {
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 4.8,
+        gy: 6.2,
+        dir: 'se',
+        pose: 'idle',
+      });
+      this.focusWorldPoint(5.1, 5.4, 0.92, 16);
+      return;
+    }
+
+    if (preset === 'full_cpd') {
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 7.1,
+        gy: 3.15,
+        dir: 'nw',
+        pose: 'laptop_0',
+      });
+      this.focusWorldPoint(5.5, 5.5, 0.72, 16);
+      return;
+    }
+
+    // wings_expansion: engineer standing cleanly in front of Core row
+    this.engineerSprite.setPoseOverrideForShowcase({
+      gx: 7.1,
+      gy: 3.15,
+      dir: 'nw',
+      pose: 'laptop_0',
+    });
     this.resetCamera();
   }
 

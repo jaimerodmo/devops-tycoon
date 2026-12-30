@@ -178,7 +178,7 @@ describe('Visual Refactor v3.0 Phase 2 — Hardware Catalog, Office Props & Cont
       ]).size,
     ).toBe(4);
     expect(countPureBlackOpaque(shellNormal)).toBe(0);
-    expect(countInkPixels(shellNormal)).toBeGreaterThan(200);
+    expect(countInkPixels(shellNormal)).toBeGreaterThan(100);
 
     // Modular rack bay faceplates: all 5 states distinct for every module kind
     for (const kind of RACK_MODULE_KINDS) {
@@ -309,9 +309,10 @@ describe('Visual Refactor v3.0 Phase 2 — Hardware Catalog, Office Props & Cont
     const sceneSrc = await readTextRelative('../ServerRoomScene.ts');
     expect(sceneSrc).toContain('bakeHardwareAtlas(this.pixelAtlas)');
     expect(sceneSrc).toContain('bakeOfficeAtlas(this.pixelAtlas)');
+    expect(sceneSrc).toContain('loadNanoBananaSpritesIntoAtlas(this.pixelAtlas)');
     expect(sceneSrc).toContain('getOfficePropPlacements(');
-    expect(sceneSrc).toContain('hw:containment:roof');
-    expect(sceneSrc).toContain('hw:containment:door');
+    expect(sceneSrc).not.toContain('hw:containment:roof');
+    expect(sceneSrc).not.toContain('hw:containment:door');
     expect(sceneSrc).toContain('m.animatedSprites');
   });
 

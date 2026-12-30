@@ -608,4 +608,33 @@ describe('GameState serialization & safe deserialization', () => {
     expect(roundTrip.onboarding.currentStepId).toBe('step_order_install');
     expect(roundTrip.activeWorldEvent.trafficMultiplier).toBe(1.25);
   });
+
+  it('migrates legacy v13 5U rack cabinets to 10U (1U ToR + 9U payload) preserving all mounted servers intact', () => {
+    const base = createInitialState({ seed: 202614 });
+    const raw = JSON.parse(serializeGameState(base)) as {
+      saveVersion: number;
+      racks: Array<Record<string, unknown>>;
+    };
+    raw.saveVersion = 13;
+    raw.racks = raw.racks.map((r) => ({
+      ...r,
+      name: 'Rack-01 (5U)',
+      totalU: 5,
+      freeU: 3,
+      payloadCapacityU: 4,
+      payloadFreeU: 3,
+    }));
+
+    const originalHwIds = [...base.racks[0].installedHardwareIds];
+    const migrated = deserializeGameState(JSON.stringify(raw));
+    expect(migrated.saveVersion).toBe(CURRENT_SAVE_VERSION);
+    expect(migrated.racks[0].totalU).toBe(10);
+    expect(migrated.racks[0].torCapacityU).toBe(1);
+    expect(migrated.racks[0].payloadCapacityU).toBe(9);
+    expect(migrated.racks[0].name).toBe('Rack-01 (10U)');
+    expect(migrated.racks[0].installedHardwareIds).toEqual(originalHwIds);
+    expect(migrated.racks[0].payloadUsedU).toBe(1);
+    expect(migrated.racks[0].payloadFreeU).toBe(8);
+    expect(migrated.racks[0].freeU).toBe(8);
+  });
 });

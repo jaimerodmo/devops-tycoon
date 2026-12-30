@@ -4,15 +4,15 @@
    ========================================================================== */
 
 .rfv-sheet {
-  --rfv-u-height: 60px;
-  --rfv-gap: 6px;
+  --rfv-u-height: 50px;
+  --rfv-gap: 5px;
 
   pointer-events: auto;
   position: relative;
   z-index: 25;
   margin: 0 max(8px, env(safe-area-inset-right)) 0
     max(8px, env(safe-area-inset-left));
-  max-height: min(62dvh, 520px);
+  max-height: min(68dvh, 560px);
   display: flex;
   flex-direction: column;
   border-radius: var(--dt-radius-lg, 8px);
@@ -93,9 +93,18 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rfv-rack-switcher::-webkit-scrollbar {
+  display: none;
 }
 
 .rfv-rack-pill {
+  flex-shrink: 0;
   min-width: 44px;
   min-height: 44px;
   padding: 0 8px;
