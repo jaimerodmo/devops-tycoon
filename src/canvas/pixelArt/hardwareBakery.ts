@@ -734,25 +734,39 @@ export function buildTowerFanFrameBuffer(frame: 0 | 1 | 2): PixelBuffer {
 }
 
 /**
- * 5. Perimeter Firewall / Edge Router (`hw_firewall_edge`, 48x60px).
- * Recognizable network appliance with cyan fiber port micro-LEDs and dual fiber uplinks.
+ * 5. Perimeter Firewall / Edge Router (`hw_firewall_edge`, 52x80px).
+ * Tall sleek network demarcation cabinet standing flush on the Back-Left wall (`gx = 0`)
+ * with crisp fiber port LEDs, upper patch panel, and roof cable-riser grommet collar.
  */
 export function buildFirewallEdgeBuffer(state: HardwareVisualState): PixelBuffer {
-  const buf = new PixelBuffer(48, 60);
-  const cx = 24;
-  const cy = 48;
+  const buf = new PixelBuffer(52, 80);
+  const cx = 26;
+  const cy = 67;
   const hw = 18;
   const hh = 9;
-  const h = 30;
+  const h = 52;
   const st = getStateColors(state);
 
-  const baseTop = 0x3b6070;
-  const baseLeft = 0x284554;
-  const baseRight = 0x1c323f;
+  const baseTop = 0x4b6a7d;
+  const baseLeft = 0x324c5c;
+  const baseRight = 0x223644;
 
+  // Solid steel plinth base
   buf.fillIsoPrism({
     cx,
-    cy,
+    cy: cy + 1,
+    halfW: hw + 1,
+    halfH: hh + 1,
+    height: 4,
+    topColor: hexToRgba(0x2d3a48),
+    leftColor: hexToRgba(0x202b36),
+    rightColor: hexToRgba(0x18212b),
+  });
+
+  // Tall network chassis prism
+  buf.fillIsoPrism({
+    cx,
+    cy: cy - 3,
     halfW: hw,
     halfH: hh,
     height: h,
@@ -762,138 +776,217 @@ export function buildFirewallEdgeBuffer(state: HardwareVisualState): PixelBuffer
     seamColor: hexToRgba(0x16242f),
   });
 
-  const topCy = cy - h;
+  const topCy = cy - 3 - h;
 
-  // Dual vertical antenna / fiber uplink conduits rising from top plate
-  buf.fillRect(cx - 6, topCy - 11, 2, 10, hexToRgba(0x64748b));
-  buf.fillRect(cx + 2, topCy - 13, 2, 12, hexToRgba(0x64748b));
-  buf.setPixel(cx - 6, topCy - 12, state === 'off' ? hexToRgba(0x28323d) : st.ledB);
-  buf.setPixel(cx + 2, topCy - 14, state === 'off' ? hexToRgba(0x28323d) : st.ledA);
+  // Roof highlight bevel & recessed cable-riser grommet (connects straight to vertical overhead riser)
+  buf.drawIsoLine2to1(cx - hw + 2, topCy, 8, 1, -1, hexToRgba(hueShiftShade(baseTop, 0.25)));
+  buf.fillIsoDiamond(cx - 2, topCy - 1, 7, 3, hexToRgba(0x1a2530));
+  buf.strokeIsoDiamond(cx - 2, topCy - 1, 7, 3, hexToRgba(0x64748b));
 
-  // Right (+gx) face: crisp row of cyan fiber ports (facing into the CPD)
-  fillIsoRightQuad(buf, cx + 2, topCy + hh + 6, hw - 5, 11, hexToRgba(0x16222d));
-  for (let i = 0; i < 6; i++) {
-    const px = cx + 4 + i * 2;
-    const py = topCy + hh + 10 - Math.floor((i * 2) / 2);
-    const col =
-      state === 'off'
-        ? hexToRgba(0x222e3a)
-        : state === 'fault' && i % 2 === 0
-          ? hexToRgba(PALETTE.ledRed)
-          : st.ledB;
-    buf.setPixel(px, py, col);
-    buf.setPixel(px, py + 3, i === 0 ? st.ledA : col);
+  // Right (+gx) face: recessed SFP fiber patch bay facing directly into the CPD
+  fillIsoRightQuad(buf, cx + 2, topCy + hh + 5, hw - 5, 22, hexToRgba(0x16222d));
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < 6; i++) {
+      const px = cx + 4 + i * 2;
+      const py = topCy + hh + 9 + row * 6 - Math.floor((i * 2) / 2);
+      const col =
+        state === 'off'
+          ? hexToRgba(0x222e3a)
+          : state === 'fault' && (i + row) % 2 === 0
+            ? hexToRgba(PALETTE.ledRed)
+            : row === 0
+              ? st.ledB
+              : st.ledA;
+      buf.setPixel(px, py, col);
+      buf.setPixel(px, py + 1, hexToRgba(0x1e2c3a));
+    }
+  }
+  // Lower side vents on +gx face
+  for (let v = 0; v < 4; v++) {
+    fillIsoRightQuad(buf, cx + 3, topCy + hh + 33 + v * 4, hw - 7, 1, hexToRgba(0x1b2733));
   }
 
-  // Left (+gy) face shield accent stripe
-  fillIsoLeftQuad(buf, cx - hw + 3, topCy + 6, hw - 6, 4, state === 'off' ? hexToRgba(0x1e2c36) : st.accent);
-  fillIsoLeftQuad(buf, cx - hw + 3, topCy + 14, hw - 6, 8, hexToRgba(0x1a2630));
+  // Left (+gy) face: crisp shield accent bar + status panel + vertical ventilation louvers
+  fillIsoLeftQuad(
+    buf,
+    cx - hw + 3,
+    topCy + 6,
+    hw - 6,
+    4,
+    state === 'off' ? hexToRgba(0x1e2c36) : st.accent,
+  );
+  fillIsoLeftQuad(buf, cx - hw + 3, topCy + 13, hw - 6, 12, hexToRgba(0x182430));
+  buf.fillRect(cx - hw + 6, topCy + 18, 2, 2, st.ledA);
+  buf.fillRect(cx - hw + 10, topCy + 20, 2, 2, st.ledB);
+  for (let v = 0; v < 4; v++) {
+    fillIsoLeftQuad(buf, cx - hw + 3, topCy + 31 + v * 4, hw - 6, 1, hexToRgba(0x1e2b38));
+  }
 
   buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);
   return buf;
 }
 
 /**
- * 6. Iconic Industrial Yellow Generator / Floor UPS (`hw_ups_floor`, 60x60px).
- * Faithful to the CEO's reference image: ochre-yellow housing (#F6C33D/#DF9F20/#A97114),
- * dark recessed louvres, top exhaust stack, dark control panel, pixelated lightning bolt,
- * red/black floor conduits, and ON/OFF/BATTERY/FAULT LEDs.
+ * 6. Iconic Elongated Rectangular Industrial Yellow Generator / Floor UPS (`hw_ups_floor`, 84x68px).
+ * Faithful to the CEO's reference image: long rectangular ochre-yellow diesel/UPS enclosure
+ * (#F6C33D/#DF9F20/#B07814), dark recessed double louver bays, panel latches, control LEDs,
+ * top exhaust muffler pipe, dark steel skid base, and red/charcoal power conduits.
  */
 export function buildGeneratorUpsBuffer(state: UpsVisualState): PixelBuffer {
-  const buf = new PixelBuffer(60, 60);
-  const cx = 30;
-  const cy = 47;
-  const hw = 24;
-  const hh = 12;
-  const h = 26;
-
+  const buf = new PixelBuffer(84, 68);
   const isOff = state === 'off';
   const isBattery = state === 'battery';
   const isFault = state === 'fault';
 
   const topHex = isOff ? 0x9b8347 : isFault ? 0xd9a82b : 0xf6c33d;
-  const leftHex = isOff ? 0x7a6635 : isFault ? 0xb8841c : 0xdf9f20;
-  const rightHex = isOff ? 0x5c4c26 : isFault ? 0x8f6212 : 0xa97114;
+  const frontLongHex = isOff ? 0x7a6635 : isFault ? 0xb8841c : 0xdf9f20;
+  const frontShortHex = isOff ? 0x5c4c26 : isFault ? 0x8f6212 : 0xb07814;
 
-  // Dark steel skid base underneath generator
-  buf.fillIsoPrism({
-    cx,
-    cy: cy + 1,
-    halfW: hw + 1,
-    halfH: hh + 1,
-    height: 4,
-    topColor: hexToRgba(0x3a4654),
-    leftColor: hexToRgba(0x28323e),
-    rightColor: hexToRgba(0x1e2731),
-  });
+  // Elongated horizontal 2:1 isometric footprint faithful to reference image
+  const gxLen = 36; // +36px x, +18px y along +gx
+  const gxDy = 18;
+  const gyLen = 20; // -20px x, +10px y along +gy
+  const gyDy = 10;
+  const baseBackX = 32;
+  const baseBackY = 38;
 
-  // Main ochre-yellow generator housing
-  buf.fillIsoPrism({
-    cx,
-    cy: cy - 3,
-    halfW: hw,
-    halfH: hh,
-    height: h,
-    topColor: hexToRgba(topHex),
-    leftColor: hexToRgba(leftHex),
-    rightColor: hexToRgba(rightHex),
-    seamColor: hexToRgba(hueShiftShade(rightHex, -0.3)),
-  });
+  const drawAsymIsoPrism = (
+    bx: number,
+    by: number,
+    height: number,
+    cTop: number,
+    cLeft: number,
+    cRight: number,
+  ): void => {
+    const topRgba = hexToRgba(cTop);
+    const leftRgba = hexToRgba(cLeft);
+    const rightRgba = hexToRgba(cRight);
+    const seamRgba = hexToRgba(hueShiftShade(cRight, -0.28));
 
-  const topCy = cy - 3 - h;
+    const leftX = bx - gyLen;
+    const leftY = by + gyDy - height;
+    fillIsoLeftQuad(buf, leftX, leftY, gxLen, height, leftRgba);
 
-  // Top bevel & exhaust muffler stack
-  buf.drawIsoLine2to1(cx - hw + 2, topCy, 9, 1, -1, hexToRgba(hueShiftShade(topHex, 0.35)));
-  buf.fillRect(cx - 5, topCy - 6, 8, 6, hexToRgba(0x3e4a58));
-  buf.fillRect(cx - 4, topCy - 7, 6, 2, hexToRgba(0x5a6a7a));
-  buf.fillRect(cx - 3, topCy - 10, 2, 4, hexToRgba(0x2d3744));
+    const midX = leftX + gxLen;
+    const midY = leftY + gxDy;
+    fillIsoRightQuad(buf, midX, midY, gyLen, height, rightRgba);
 
-  // Front-left (+gy) recessed dark control panel & ventilation louvres
-  const panelX = cx - hw + 4;
-  fillIsoLeftQuad(buf, panelX, topCy + 7, 8, 12, hexToRgba(0x24303c));
-  // Status LEDs inside control panel
+    buf.drawVLine(midX, midY, midY + height - 1, seamRgba);
+
+    for (let u = 0; u <= gxLen; u++) {
+      const ux = bx + u;
+      const uy = by - height + Math.floor((u + 1) / 2);
+      for (let v = 0; v <= gyLen; v++) {
+        const px = ux - v;
+        const py = uy + Math.floor((v + 1) / 2);
+        buf.setPixel(px, py, topRgba);
+      }
+    }
+  };
+
+  // Solid dark steel skid base
+  drawAsymIsoPrism(baseBackX, baseBackY + 1, 5, 0x3b4856, 0x2a3542, 0x1e2731);
+
+  // Main elongated ochre-yellow generator housing
+  const bodyH = 22;
+  const bodyBy = baseBackY - 4;
+  drawAsymIsoPrism(baseBackX, bodyBy, bodyH, topHex, frontLongHex, frontShortHex);
+
+  const topLeftX = baseBackX - gyLen;
+  const topLeftY = bodyBy - bodyH + gyDy;
+
+  // Top highlight rim along sunlit back-left edge
+  buf.drawIsoLine2to1(
+    topLeftX + 1,
+    topLeftY - 1,
+    9,
+    1,
+    -1,
+    hexToRgba(hueShiftShade(topHex, 0.34)),
+  );
+  // Roof panel seam across midpoint
+  const seamStartX = baseBackX + Math.floor(gxLen * 0.5);
+  const seamStartY = bodyBy - bodyH + Math.floor(gxDy * 0.5);
+  buf.drawIsoLine2to1(
+    seamStartX,
+    seamStartY,
+    Math.floor(gyLen / 2) - 1,
+    -1,
+    1,
+    hexToRgba(hueShiftShade(topHex, -0.25)),
+  );
+
+  // Low-profile metallic exhaust silencer tucked neatly onto roof
+  const exX = baseBackX + 4;
+  const exY = bodyBy - bodyH + 1;
+  buf.fillRect(exX - 3, exY - 4, 8, 4, hexToRgba(0x414f5e));
+  buf.fillRect(exX - 2, exY - 5, 6, 1, hexToRgba(0x64748b));
+  buf.fillRect(exX, exY - 8, 2, 3, hexToRgba(0x2d3744));
+
+  // Long front-left (+gx down-right) face: control panel + two wide recessed louver bays
+  const ctrlX = topLeftX + 3;
+  const ctrlY = topLeftY + 4;
+  fillIsoLeftQuad(buf, ctrlX, ctrlY, 6, 10, hexToRgba(0x232f3b));
   const statusCol = isOff
-    ? hexToRgba(0x323f4d)
+    ? hexToRgba(0x3a4754)
     : isFault
       ? hexToRgba(PALETTE.ledRed)
       : isBattery
         ? hexToRgba(PALETTE.cableCyan)
         : hexToRgba(PALETTE.ledGreen);
-  buf.fillRect(panelX + 2, topCy + 10, 2, 2, statusCol);
-  buf.fillRect(panelX + 5, topCy + 12, 2, 2, isBattery ? hexToRgba(PALETTE.ocTier1Glow) : statusCol);
+  buf.fillRect(ctrlX + 2, ctrlY + 2, 2, 2, statusCol);
+  buf.fillRect(
+    ctrlX + 2,
+    ctrlY + 6,
+    2,
+    2,
+    isBattery ? hexToRgba(PALETTE.ocTier1Glow) : statusCol,
+  );
 
-  // Dark louvered cooling vents next to panel
+  // Wide access bay 1 (middle recessed ventilation louvers)
+  const bay1X = topLeftX + 11;
+  const bay1Y = topLeftY + 8;
+  fillIsoLeftQuad(buf, bay1X, bay1Y, 10, 12, hexToRgba(0x2b3642));
   for (let i = 0; i < 4; i++) {
-    fillIsoLeftQuad(buf, cx - 10, topCy + 14 + i * 4, 8, 2, hexToRgba(0x27323e));
+    fillIsoLeftQuad(buf, bay1X + 1, bay1Y + 2 + i * 3, 8, 1, hexToRgba(0x1b242f));
   }
 
-  // Pixelated lightning-bolt pictogram on right (+gx) face
-  const boltX = cx + 8;
-  const boltY = topCy + hh + 6;
-  const boltColor = isOff ? hexToRgba(0x504020) : isBattery ? hexToRgba(0xfff59d) : hexToRgba(0x18222d);
-  buf.setPixel(boltX + 2, boltY, boltColor);
-  buf.setPixel(boltX + 1, boltY + 1, boltColor);
-  buf.setPixel(boltX, boltY + 2, boltColor);
-  buf.drawHLine(boltX, boltX + 3, boltY + 3, boltColor);
-  buf.setPixel(boltX + 2, boltY + 4, boltColor);
-  buf.setPixel(boltX + 1, boltY + 5, boltColor);
-  buf.setPixel(boltX, boltY + 6, boltColor);
-
-  // Dark louvered side intake on right (+gx) face
-  for (let i = 0; i < 3; i++) {
-    fillIsoRightQuad(buf, cx + 14, topCy + hh + 3 + i * 4, 6, 2, hexToRgba(0x25303c));
+  // Wide access bay 2 (right recessed louvers)
+  const bay2X = topLeftX + 23;
+  const bay2Y = topLeftY + 14;
+  fillIsoLeftQuad(buf, bay2X, bay2Y, 10, 12, hexToRgba(0x2b3642));
+  for (let i = 0; i < 4; i++) {
+    fillIsoLeftQuad(buf, bay2X + 1, bay2Y + 2 + i * 3, 8, 1, hexToRgba(0x1b242f));
   }
 
-  // Red & dark floor power conduit stubs exiting front-right
-  buf.drawIsoLine2to1(cx + hw - 4, cy - 2, 3, 1, 1, hexToRgba(PALETTE.cableRed));
-  buf.drawIsoLine2to1(cx + hw - 6, cy, 3, 1, 1, hexToRgba(0x2d3744));
+  // Short right-front end face: dark radiator intake grille
+  const endX = topLeftX + gxLen;
+  const endY = topLeftY + gxDy;
+  fillIsoRightQuad(buf, endX + 4, endY + 4, 12, 13, hexToRgba(0x232f3b));
+  for (let i = 0; i < 4; i++) {
+    fillIsoRightQuad(buf, endX + 5, endY + 6 + i * 3, 10, 1, hexToRgba(0x18222d));
+  }
 
-  // Battery discharge glow rim when operating on backup
+  // Subtle dark high-voltage lightning emblem on roof near access seam
+  const boltX = topLeftX + 24;
+  const boltY = topLeftY + 1;
+  const boltCol = isOff
+    ? hexToRgba(0x504020)
+    : isBattery
+      ? hexToRgba(0xfff59d)
+      : hexToRgba(0x18222d);
+  buf.setPixel(boltX + 2, boltY, boltCol);
+  buf.setPixel(boltX + 1, boltY + 1, boltCol);
+  buf.drawHLine(boltX, boltX + 2, boltY + 2, boltCol);
+  buf.setPixel(boltX + 1, boltY + 3, boltCol);
+  buf.setPixel(boltX, boltY + 4, boltCol);
+
+  // Battery discharge highlight or fault alert dot
   if (isBattery) {
-    buf.strokeIsoDiamond(cx, topCy, hw - 2, hh - 2, hexToRgba(PALETTE.cableCyan, 220));
+    buf.drawIsoLine2to1(topLeftX + 1, topLeftY + 1, 18, 1, 1, hexToRgba(PALETTE.cableCyan, 230));
   }
   if (isFault) {
-    buf.fillRect(cx - 2, topCy - 1, 4, 3, hexToRgba(PALETTE.ledRed));
+    buf.fillRect(baseBackX - 2, bodyBy - bodyH + 4, 4, 3, hexToRgba(PALETTE.ledRed));
   }
 
   buf.applyOuterOutline(DEFAULT_PIXEL_INK_RGBA);

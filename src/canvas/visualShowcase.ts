@@ -19,7 +19,9 @@ export type VisualShowcaseMode =
   | 'phase4_auth'
   | 'phase4_rack'
   | 'phase4_ssh'
-  | 'phase4_news';
+  | 'phase4_news'
+  | 'fix_tier0'
+  | 'fix_tier3';
 
 /**
  * Resolves the dev-only visual showcase mode from `?visualShowcase=...`.
@@ -42,7 +44,9 @@ export function resolveVisualShowcaseMode(): VisualShowcaseMode | null {
       raw === 'phase4_auth' ||
       raw === 'phase4_rack' ||
       raw === 'phase4_ssh' ||
-      raw === 'phase4_news'
+      raw === 'phase4_news' ||
+      raw === 'fix_tier0' ||
+      raw === 'fix_tier3'
     ) {
       return raw;
     }
@@ -154,6 +158,312 @@ function makeRackCabinet(
  * generators, cold aisle containment, and the DevOps Office — without touching saves.
  */
 export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
+  if (mode === 'fix_tier0') {
+    const base = createInitialState({ seed: 202610, difficulty: 'standard' });
+    const hw: HardwareInstance[] = [
+      makeHardwareUnit({
+        id: 't0_fw_1',
+        hardwareId: 'hw_firewall_edge',
+        rackId: null,
+        hostname: 'edge-fw-01',
+        servedRps: 210,
+        cpuLoadRatio: 0.34,
+      }),
+      makeHardwareUnit({
+        id: 't0_ac_1',
+        hardwareId: 'hw_cooling_ac_basic',
+        rackId: null,
+        hostname: 'ac-split-01',
+        status: 'ONLINE',
+      }),
+      makeHardwareUnit({
+        id: 't0_tw_1',
+        hardwareId: 'hw_tower_recycled',
+        rackId: null,
+        hostname: 'tower-01',
+        servedRps: 42,
+        cpuLoadRatio: 0.45,
+      }),
+      makeHardwareUnit({
+        id: 't0_tw_2',
+        hardwareId: 'hw_tower_recycled',
+        rackId: null,
+        hostname: 'tower-02',
+        servedRps: 38,
+        cpuLoadRatio: 0.41,
+      }),
+      makeHardwareUnit({
+        id: 't0_r1_tor',
+        hardwareId: 'hw_switch_basic',
+        rackId: 't0_r1',
+        hostname: 'r1-tor',
+        servedRps: 180,
+      }),
+      makeHardwareUnit({
+        id: 't0_r1_u1',
+        hardwareId: 'hw_rack_1u',
+        rackId: 't0_r1',
+        hostname: 'r1-n1',
+        servedRps: 110,
+      }),
+      makeHardwareUnit({
+        id: 't0_r1_u2',
+        hardwareId: 'hw_rack_1u',
+        rackId: 't0_r1',
+        hostname: 'r1-n2',
+        servedRps: 98,
+      }),
+    ];
+    const rks: RackCabinetInstance[] = [
+      makeRackCabinet(
+        't0_r1',
+        'R1-A',
+        't0_r1_tor',
+        ['t0_r1_tor', 't0_r1_u1', 't0_r1_u2'],
+        2,
+      ),
+    ];
+    return {
+      ...base,
+      tick: 120,
+      currentEra: 1,
+      status: 'paused',
+      speed: 0,
+      money: 8450,
+      totalPowerWatts: 980,
+      maxPowerWatts: 3600,
+      racks: rks,
+      hardware: hw,
+      activeIncidents: [],
+      pendingDeliveries: [],
+      room: {
+        ...base.room,
+        roomTier: 1,
+        roomExpansionLevel: 0,
+        temperatureC: 23.1,
+        totalPowerWatts: 980,
+        contractedGridWatts: 3600,
+        powerZoneUnlocked: false,
+        hasColdAisleContainment: false,
+      },
+      onboarding: {
+        completed: true,
+        skipped: false,
+        currentStepId: null,
+        completedStepIds: base.onboarding.completedStepIds,
+      },
+      offlineHandover: { ...base.offlineHandover, pendingReport: null },
+      postmortems: { ...base.postmortems, pending: null },
+      financialCrisis: { ...base.financialCrisis, active: false },
+    };
+  }
+
+  if (mode === 'fix_tier3') {
+    const base = createInitialState({ seed: 202613, difficulty: 'standard' });
+    const hw: HardwareInstance[] = [
+      // 3 Edge Firewalls along Back-Left demarcation wall (gx = 0)
+      makeHardwareUnit({
+        id: 't3_fw_1',
+        hardwareId: 'hw_firewall_edge',
+        rackId: null,
+        hostname: 'edge-fw-01',
+        servedRps: 1120,
+        cpuLoadRatio: 0.56,
+      }),
+      makeHardwareUnit({
+        id: 't3_fw_2',
+        hardwareId: 'hw_firewall_edge',
+        rackId: null,
+        hostname: 'edge-fw-02',
+        servedRps: 980,
+        cpuLoadRatio: 0.49,
+      }),
+      makeHardwareUnit({
+        id: 't3_fw_3',
+        hardwareId: 'hw_firewall_edge',
+        rackId: null,
+        hostname: 'edge-fw-03',
+        servedRps: 840,
+        cpuLoadRatio: 0.42,
+      }),
+      // 4 Cooling units along Back-Right wall (gy = 0)
+      makeHardwareUnit({
+        id: 't3_ac_1',
+        hardwareId: 'hw_cooling_ac_basic',
+        rackId: null,
+        hostname: 'ac-01',
+      }),
+      makeHardwareUnit({
+        id: 't3_ac_2',
+        hardwareId: 'hw_cooling_crac',
+        rackId: null,
+        hostname: 'crac-01',
+        turboMode: true,
+      }),
+      makeHardwareUnit({
+        id: 't3_ac_3',
+        hardwareId: 'hw_cooling_chiller',
+        rackId: null,
+        hostname: 'chiller-01',
+      }),
+      makeHardwareUnit({
+        id: 't3_ac_4',
+        hardwareId: 'hw_cooling_liquid_loop',
+        rackId: null,
+        hostname: 'liquid-01',
+        turboMode: true,
+      }),
+      // 4 elongated yellow industrial generators (Front-Left Power Bay)
+      makeHardwareUnit({
+        id: 't3_ups_1',
+        hardwareId: 'hw_ups_floor',
+        rackId: null,
+        hostname: 'gen-01',
+      }),
+      makeHardwareUnit({
+        id: 't3_ups_2',
+        hardwareId: 'hw_ups_floor',
+        rackId: null,
+        hostname: 'gen-02',
+      }),
+      makeHardwareUnit({
+        id: 't3_ups_3',
+        hardwareId: 'hw_ups_floor',
+        rackId: null,
+        hostname: 'gen-03',
+      }),
+      makeHardwareUnit({
+        id: 't3_ups_4',
+        hardwareId: 'hw_ups_floor',
+        rackId: null,
+        hostname: 'gen-04',
+      }),
+      // 2 Towers
+      makeHardwareUnit({
+        id: 't3_tw_1',
+        hardwareId: 'hw_tower_recycled',
+        rackId: null,
+        hostname: 'tower-01',
+        servedRps: 55,
+      }),
+      makeHardwareUnit({
+        id: 't3_tw_2',
+        hardwareId: 'hw_tower_recycled',
+        rackId: null,
+        hostname: 'tower-02',
+        servedRps: 48,
+      }),
+    ];
+
+    const rks: RackCabinetInstance[] = [];
+    for (let r = 1; r <= 12; r++) {
+      const rackId = `t3_r${r}`;
+      const torId = `${rackId}_tor`;
+      const u1Id = `${rackId}_u1`;
+      const u2Id = `${rackId}_u2`;
+      hw.push(
+        makeHardwareUnit({
+          id: torId,
+          hardwareId: r % 2 === 0 ? 'hw_switch_gigabit' : 'hw_switch_basic',
+          rackId,
+          hostname: `${rackId}-tor`,
+          servedRps: 300 + r * 12,
+        }),
+        makeHardwareUnit({
+          id: u1Id,
+          hardwareId: r % 3 === 0 ? 'hw_blade_hypervisor' : 'hw_rack_2u_ent',
+          rackId,
+          hostname: `${rackId}-n1`,
+          overclockTier: r % 4 === 0 ? 1 : 0,
+          servedRps: 260 + r * 14,
+        }),
+        makeHardwareUnit({
+          id: u2Id,
+          hardwareId: 'hw_rack_1u',
+          rackId,
+          hostname: `${rackId}-n2`,
+          servedRps: 140 + r * 8,
+        }),
+      );
+      rks.push(
+        makeRackCabinet(
+          rackId,
+          `R${r}`,
+          torId,
+          [torId, u1Id, u2Id],
+          3,
+          r % 5 === 0,
+        ),
+      );
+    }
+
+    return {
+      ...base,
+      tick: 1640,
+      currentEra: 3,
+      status: 'paused',
+      speed: 0,
+      money: 842500,
+      totalPowerWatts: 9400,
+      maxPowerWatts: 24000,
+      racks: rks,
+      hardware: hw,
+      crew: {
+        ...base.crew,
+        members: [
+          {
+            id: 'qa_crew_1',
+            roleId: 'junior_ops' as const,
+            name: 'Alex',
+            hiredAtTick: 20,
+            shiftMode: 'active' as const,
+            fatigue: 12,
+            onBreakTicks: 0,
+            activeTaskKind: 'clean_filter' as const,
+            activeTaskLabel: 'Limpiando filtro',
+            targetHardwareId: 't3_r1_u1',
+            taskRemainingTicks: 2,
+          },
+          {
+            id: 'qa_crew_2',
+            roleId: 'sre_oncall' as const,
+            name: 'Nadia',
+            hiredAtTick: 30,
+            shiftMode: 'active' as const,
+            fatigue: 18,
+            onBreakTicks: 0,
+            activeTaskKind: 'fix_incident' as const,
+            activeTaskLabel: 'Revisando red',
+            targetHardwareId: 't3_r5_u1',
+            taskRemainingTicks: 3,
+          },
+        ],
+      },
+      activeIncidents: [],
+      pendingDeliveries: [],
+      hasColdAisleContainment: true,
+      room: {
+        ...base.room,
+        roomTier: 3,
+        roomExpansionLevel: 3,
+        temperatureC: 22.4,
+        totalPowerWatts: 9400,
+        contractedGridWatts: 24000,
+        powerZoneUnlocked: true,
+        hasColdAisleContainment: true,
+      },
+      onboarding: {
+        completed: true,
+        skipped: false,
+        currentStepId: null,
+        completedStepIds: base.onboarding.completedStepIds,
+      },
+      offlineHandover: { ...base.offlineHandover, pendingReport: null },
+      postmortems: { ...base.postmortems, pending: null },
+      financialCrisis: { ...base.financialCrisis, active: false },
+    };
+  }
+
   const isEra3 = mode === 'era3';
   const base = createInitialState({
     seed: isEra3 ? 202603 : 202602,
@@ -579,6 +889,7 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
     room: {
       ...base.room,
       roomTier: isEra3 || isPhase3Thermal ? 3 : 2,
+      roomExpansionLevel: isEra3 || isPhase3Thermal ? 2 : 1,
       temperatureC: finalRoomTemp,
       totalPowerWatts: isEra3 ? 5420 : 2840,
       contractedGridWatts: isEra3 ? 18000 : 9000,

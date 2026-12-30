@@ -1,4 +1,5 @@
 import type { EraId } from '../../data/index.ts';
+import { getRoomLayout, type RoomLayout } from '../isoMath.ts';
 import type { PixelAtlas } from './pixelAtlas.ts';
 import {
   DEFAULT_PIXEL_INK_RGBA,
@@ -28,19 +29,52 @@ export interface OfficePropPlacement {
 }
 
 /**
- * Progressive Era 1–4 office & breakroom layout strictly within `OFFICE_BOUNDS` (gx:9..13, gy:10..13).
- * Clear of DESK_TILE (11,11), DESK_STAND_TILE (10,11), and office doorway (9,10)/(10,10).
+ * Computes progressive Era 1–4 office & breakroom prop coordinates dynamically inside
+ * any expansion level's `layout.officeBounds`, strictly clear of the desk, stand tile, and doorway.
  */
-export const OFFICE_PROP_PLACEMENTS: readonly OfficePropPlacement[] = [
-  { id: 'coffee_station', spriteId: 'office:coffee_station', gx: 13, gy: 10, minEra: 1, zOffset: -0.08, blocksTile: false },
-  { id: 'parts_shelf', spriteId: 'office:parts_shelf', gx: 9, gy: 13, minEra: 1, zOffset: -0.06, blocksTile: false },
-  { id: 'whiteboard', spriteId: 'office:whiteboard', gx: 12, gy: 10, minEra: 2, zOffset: -0.1, blocksTile: false },
-  { id: 'secondary_desk', spriteId: 'office:secondary_desk', gx: 11, gy: 13, minEra: 2, zOffset: -0.02, blocksTile: false },
-  { id: 'vending_machine', spriteId: 'office:vending_machine', gx: 13, gy: 11, minEra: 2, zOffset: -0.05, blocksTile: false },
-  { id: 'trash_bin', spriteId: 'office:trash_bin', gx: 13, gy: 12, minEra: 2, zOffset: 0.02, blocksTile: false },
-  { id: 'bookshelf', spriteId: 'office:bookshelf', gx: 9, gy: 12, minEra: 3, zOffset: -0.06, blocksTile: false },
-  { id: 'water_cooler', spriteId: 'office:water_cooler', gx: 13, gy: 13, minEra: 4, zOffset: -0.04, blocksTile: false },
-] as const;
+export function getOfficePropPlacements(
+  layout: RoomLayout,
+): readonly OfficePropPlacement[] {
+  const { minGx, maxGx, minGy, maxGy } = layout.officeBounds;
+  const w = maxGx - minGx + 1;
+  const h = maxGy - minGy + 1;
+  const reserved = new Set<string>([
+    `${layout.deskTile.gx},${layout.deskTile.gy}`,
+    `${layout.deskStandTile.gx},${layout.deskStandTile.gy}`,
+    `${layout.officeDoorGx},${minGy}`,
+    `${layout.officeDoorGx + 1},${minGy}`,
+  ]);
+
+  const candidates: readonly OfficePropPlacement[] = [
+    { id: 'coffee_station', spriteId: 'office:coffee_station', gx: maxGx, gy: minGy, minEra: 1, zOffset: -0.08, blocksTile: false },
+    { id: 'parts_shelf', spriteId: 'office:parts_shelf', gx: minGx, gy: maxGy, minEra: 1, zOffset: -0.06, blocksTile: false },
+    { id: 'whiteboard', spriteId: 'office:whiteboard', gx: Math.max(minGx + 1, maxGx - 1), gy: minGy, minEra: 2, zOffset: -0.1, blocksTile: false },
+    { id: 'secondary_desk', spriteId: 'office:secondary_desk', gx: Math.min(maxGx - 1, minGx + 2), gy: maxGy, minEra: 2, zOffset: -0.02, blocksTile: false },
+    { id: 'vending_machine', spriteId: 'office:vending_machine', gx: maxGx, gy: Math.min(maxGy, minGy + 1), minEra: 2, zOffset: -0.05, blocksTile: false },
+    { id: 'trash_bin', spriteId: 'office:trash_bin', gx: maxGx, gy: Math.min(maxGy, minGy + 2), minEra: 2, zOffset: 0.02, blocksTile: false },
+    { id: 'bookshelf', spriteId: 'office:bookshelf', gx: minGx, gy: Math.max(minGy + 1, maxGy - 1), minEra: 3, zOffset: -0.06, blocksTile: false },
+    { id: 'water_cooler', spriteId: 'office:water_cooler', gx: maxGx, gy: maxGy, minEra: 4, zOffset: -0.04, blocksTile: false },
+  ];
+
+  // Compact L0 (4x3 office) skips props that would overlap reserved tiles
+  const out: OfficePropPlacement[] = [];
+  const used = new Set<string>();
+  for (const prop of candidates) {
+    if (prop.gx < minGx || prop.gx > maxGx || prop.gy < minGy || prop.gy > maxGy) continue;
+    if (w < 4 || h < 3) continue;
+    const key = `${prop.gx},${prop.gy}`;
+    if (reserved.has(key) || used.has(key)) continue;
+    used.add(key);
+    out.push(prop);
+  }
+  return out;
+}
+
+/**
+ * Progressive Era 1–4 office & breakroom layout for default Level 2 (14x14) layout.
+ */
+export const OFFICE_PROP_PLACEMENTS: readonly OfficePropPlacement[] =
+  getOfficePropPlacements(getRoomLayout(2));
 
 export const DESK_SPRITE_W = 68;
 export const DESK_SPRITE_H = 74;

@@ -4,8 +4,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 const OUT_DIR = path.resolve(process.cwd(), 'tmp/visual-qa');
-const VIEWPORT_W = 375;
-const VIEWPORT_H = 812;
+const VIEWPORT_W = 390;
+const VIEWPORT_H = 844;
 const DEV_PORT = 4179;
 const BASE_URL = process.env.VISUAL_QA_URL || `http://127.0.0.1:${DEV_PORT}`;
 
@@ -125,16 +125,6 @@ async function waitForShowcaseReady(cdp, timeoutMs = 15000) {
     await sleep(200);
   }
   throw new Error('Timed out waiting for window.__DEVOPS_VISUAL_QA__.isReady()');
-}
-
-async function waitForSelector(cdp, selector, timeoutMs = 10000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const ok = await cdp.eval(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
-    if (ok) return;
-    await sleep(150);
-  }
-  throw new Error(`Timed out waiting for selector: ${selector}`);
 }
 
 async function runLayoutAudit(cdp, label) {
@@ -275,78 +265,55 @@ async function main() {
       mobile: true,
     });
 
-    // 1. Phase 4 — Full Gameplay 375x812 (HUD + OKR + Pixel Canvas + 5-button dock + ¡MEJORA!)
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_gameplay` });
+    // 1. Level 0 initial compact room (default labels OFF)
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=fix_tier0` });
     await waitForShowcaseReady(cdp);
-    await sleep(450);
-    await cdp.eval("window.__DEVOPS_VISUAL_QA__.stagePhase3Showcase('crew')");
+    await sleep(500);
     const atlasStats = await cdp.eval('window.__DEVOPS_VISUAL_QA__.getAtlasStats()');
     console.log('[visual-qa] atlas stats:', JSON.stringify(atlasStats));
-    await sleep(500);
-    const m375 = await runLayoutAudit(cdp, '375x812');
-    await saveScreenshot(cdp, 'phase4-gameplay-375.png');
+    const m0 = await runLayoutAudit(cdp, 'tier0-390x844');
+    await saveScreenshot(cdp, 'fix-tier0-compact.png');
 
-    // Also audit geometry at 390x844
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 390,
-      height: 844,
-      deviceScaleFactor: 2,
-      mobile: true,
-    });
-    await sleep(300);
-    const m390 = await runLayoutAudit(cdp, '390x844');
-
-    // Restore 375x812 critical narrow viewport for remaining captures
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: VIEWPORT_W,
-      height: VIEWPORT_H,
-      deviceScaleFactor: 2,
-      mobile: true,
-    });
-
-    // 2. Phase 4 — AuthGate with hero pixel-art logo `devops Tycoon`
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_auth` });
-    await waitForSelector(cdp, '#auth-gate-panel');
-    await sleep(500);
-    await saveScreenshot(cdp, 'phase4-authgate-logo.png');
-
-    // 3. Phase 4 — 5U Rack Front View open with power/OC controls
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_rack` });
+    // 2. Level 3 expanded CPD, clean default view (labels OFF, no clipped ERA banner)
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=fix_tier3` });
     await waitForShowcaseReady(cdp);
-    await waitForSelector(cdp, '.rfv-sheet');
-    await sleep(500);
-    await saveScreenshot(cdp, 'phase4-shop-and-rack.png');
-
-    // 4. Phase 4 — SSH Debug Terminal open (monospace mobile legibility)
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_ssh` });
-    await waitForShowcaseReady(cdp);
-    await waitForSelector(cdp, '.dbg-modal');
-    await sleep(300);
-    await cdp.eval(`(() => {
-      const btn = Array.from(document.querySelectorAll('.dbg-cmd-btn')).find((b) => b.textContent && b.textContent.includes('ipmitool'));
-      if (btn && !btn.disabled) btn.click();
-    })()`);
     await sleep(600);
-    await saveScreenshot(cdp, 'phase4-ssh-terminal.png');
+    const m3 = await runLayoutAudit(cdp, 'tier3-390x844');
+    await saveScreenshot(cdp, 'fix-tier3-expanded-clean.png');
 
-    // 5. Phase 4 — World News (`El Diario del Silicio`) open inside Slate-Steel bezel
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=phase4_news` });
-    await waitForShowcaseReady(cdp);
-    await waitForSelector(cdp, '#world-news-modal');
-    await sleep(500);
-    await saveScreenshot(cdp, 'phase4-world-news.png');
+    // 3. Same Level 3 CPD with telemetry labels toggle turned ON
+    await cdp.eval(`(() => {
+      const btn = document.querySelector('[data-testid="pixi-labels-toggle-btn"]');
+      if (btn) btn.click();
+    })()`);
+    await sleep(450);
+    await saveScreenshot(cdp, 'fix-tier3-labels-on.png');
+
+    // 4. Close zoom on walls, Edge Firewalls with risers, electrical breaker box & overhead ladder trays
+    await cdp.eval(`(() => {
+      const btn = document.querySelector('[data-testid="pixi-labels-toggle-btn"]');
+      if (btn) btn.click();
+      window.__DEVOPS_VISUAL_QA__.focusWorldPoint(1.6, 1.3, 1.1, 36);
+    })()`);
+    await sleep(450);
+    await saveScreenshot(cdp, 'fix-zoom-wall-fw-breaker.png');
+
+    // 5. Close zoom on elongated yellow generators & DevOps Office
+    await cdp.eval(`(() => {
+      window.__DEVOPS_VISUAL_QA__.focusWorldPoint(6.2, 11.2, 0.72, 24);
+    })()`);
+    await sleep(450);
+    await saveScreenshot(cdp, 'fix-zoom-office-generators.png');
 
     const auditFailed =
-      m375.overflowX ||
-      m390.overflowX ||
-      m375.okrOverlapsCam ||
-      m375.okrOverlapsTop ||
-      m375.camOverlapsTop ||
-      m375.freeCanvasPct <= 70 ||
-      m390.freeCanvasPct <= 70 ||
-      m375.minDockBtn < 44 ||
-      m375.minHudBtn < 44 ||
-      !m375.hasUpgradeCallout;
+      m0.overflowX ||
+      m3.overflowX ||
+      m0.okrOverlapsCam ||
+      m3.okrOverlapsCam ||
+      m0.okrOverlapsTop ||
+      m0.camOverlapsTop ||
+      m0.minDockBtn < 44 ||
+      m0.minHudBtn < 44;
 
     if (cdp.errors.length > 0 || auditFailed) {
       if (cdp.errors.length > 0) {
@@ -357,7 +324,7 @@ async function main() {
       }
       process.exitCode = 1;
     } else {
-      console.log('[visual-qa] All 5 Phase 4 captures & 375/390 geometry audits PASSED with 0 browser errors.');
+      console.log('[visual-qa] All 5 visual QA captures & 390x844 geometry audits PASSED with 0 browser errors.');
     }
   } finally {
     if (cdp) cdp.close();

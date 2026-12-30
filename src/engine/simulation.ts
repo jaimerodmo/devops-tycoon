@@ -371,6 +371,7 @@ export function createInitialState(config?: EngineInitConfig): GameState {
     },
     room: {
       roomTier: 1,
+      roomExpansionLevel: 0,
       maxRackUnits: usage.maxRackUnits,
       usedRackUnits: usage.usedRackUnits,
       pendingRackUnits: usage.pendingRackUnits,

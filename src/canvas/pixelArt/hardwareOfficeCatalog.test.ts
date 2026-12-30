@@ -309,7 +309,7 @@ describe('Visual Refactor v3.0 Phase 2 — Hardware Catalog, Office Props & Cont
     const sceneSrc = await readTextRelative('../ServerRoomScene.ts');
     expect(sceneSrc).toContain('bakeHardwareAtlas(this.pixelAtlas)');
     expect(sceneSrc).toContain('bakeOfficeAtlas(this.pixelAtlas)');
-    expect(sceneSrc).toContain('OFFICE_PROP_PLACEMENTS');
+    expect(sceneSrc).toContain('getOfficePropPlacements(');
     expect(sceneSrc).toContain('hw:containment:roof');
     expect(sceneSrc).toContain('hw:containment:door');
     expect(sceneSrc).toContain('m.animatedSprites');

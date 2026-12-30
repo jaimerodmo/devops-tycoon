@@ -413,7 +413,9 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     expect(sceneSrc).toContain('this.wallTrayLayer');
     expect(sceneSrc).toContain('this.containmentBackLayer');
     expect(sceneSrc).toContain('this.machineBadgeLayer');
-    expect(sceneSrc).toContain('this.containmentBackLayer.zIndex = COLD_AISLE_BOUNDS.backZIndex');
+    expect(sceneSrc).toContain('this.containmentBackLayer.zIndex =');
+    expect(sceneSrc).toContain('getRoomLayout(');
+    expect(sceneSrc).toContain('tray:riser:');
     expect(sceneSrc).toContain('computeRackRoofDropPoint(');
     expect(sceneSrc).toContain('tray:gx:');
     expect(sceneSrc).toContain('tray:drop:');

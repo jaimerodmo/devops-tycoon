@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ONBOARDING_STEP_ORDER,
-  ROOM_TIERS_BY_TIER,
+  ROOM_EXPANSIONS_BY_LEVEL,
 } from '../data/index.ts';
 import {
   applyAction,
@@ -328,8 +328,9 @@ describe('Phase 2 Redesigned Mobile HUD, Operations 3-Tab Drawer, Diegetic Front
     );
     expect(shopEra2Html).toContain('Tienda Era 2');
     expect(shopEra2Html).toContain('Host Blade Hipervisor');
+    expect(shopEra2Html).toContain('shop-room-expansion-card');
     expect(shopEra2Html).toContain(
-      `/${ROOM_TIERS_BY_TIER[2].maxCabinets} en sala`,
+      `/${ROOM_EXPANSIONS_BY_LEVEL[era2State.room.roomExpansionLevel].maxCabinets} en sala`,
     );
   });
 

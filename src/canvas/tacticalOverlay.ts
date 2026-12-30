@@ -191,6 +191,7 @@ export function mapLoadRatioToBusColor(
 export function computeThermalField(
   state: GameState,
   sources: readonly TacticalMachineSource[],
+  gridSize: number = GRID_SIZE,
 ): ThermalFieldResult {
   const ambientRoomC = state.room.temperatureC;
   const rackEcoById = new Map(
@@ -266,8 +267,8 @@ export function computeThermalField(
   };
 
   const tiles: ThermalTileSample[] = [];
-  for (let gx = 0; gx < GRID_SIZE; gx++) {
-    for (let gy = 0; gy < GRID_SIZE; gy++) {
+  for (let gx = 0; gx < gridSize; gx++) {
+    for (let gy = 0; gy < gridSize; gy++) {
       const localTempC = evalTempAt(gx, gy);
       const mapped = mapTempToHeatmapColor(localTempC);
       tiles.push({
@@ -301,7 +302,7 @@ export function computeThermalField(
     fromGx: cs.gx,
     fromGy: cs.gy + 0.35,
     toGx: cs.gx,
-    toGy: Math.min(GRID_SIZE - 2, cs.gy + (cs.isTurbo ? 4.2 : 3.2)),
+    toGy: Math.min(gridSize - 2, cs.gy + (cs.isTurbo ? 4.2 : 3.2)),
     isTurbo: cs.isTurbo,
   }));
 

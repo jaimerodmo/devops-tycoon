@@ -1035,6 +1035,13 @@ export function App({
         focusTarget={focusTarget}
         isDebugging={focusTarget?.kind === 'desk'}
         viewLens={viewLens}
+        showServerTelemetryLabels={uxPrefs.showServerTelemetryLabels}
+        onToggleServerTelemetryLabels={() =>
+          handleUpdateUxPrefs({
+            ...uxPrefs,
+            showServerTelemetryLabels: !uxPrefs.showServerTelemetryLabels,
+          })
+        }
         onCycleViewLens={handleCycleViewLens}
         onSceneSound={handlePlaySfx}
         onSelectHardware={handleCanvasSelectHardware}

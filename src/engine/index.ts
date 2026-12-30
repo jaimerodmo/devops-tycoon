@@ -1,12 +1,14 @@
 export * from './types.ts';
 export { createSeededRng, DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 export {
+  computeMinimumRoomExpansionLevel,
   computeNextSlaTrafficMultiplier,
   getBurnoutBand,
   getDerivedModifiers,
   getEffectiveOverclockTier,
   getOverclockProfile,
   getPrestigeBonuses,
+  getRoomExpansionConfig,
   getRoomTierConfig,
   getSlaBand,
   getThermalBand,

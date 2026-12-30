@@ -22,6 +22,7 @@ import type {
   PostmortemTakeawayId,
   PostmortemTriggerKind,
   RackCabinetId,
+  RoomExpansionLevel,
   RoomTier,
   RunbookRuleId,
   SlaTierId,
@@ -239,6 +240,7 @@ export interface EngineerState {
  */
 export interface RoomState {
   readonly roomTier: RoomTier;
+  readonly roomExpansionLevel: RoomExpansionLevel;
   readonly maxRackUnits: number;
   readonly usedRackUnits: number;
   readonly pendingRackUnits: number;
@@ -875,6 +877,7 @@ export type GameAction =
   | { readonly type: 'BUY_RACK_CABINET'; readonly cabinetId?: RackCabinetId }
   | { readonly type: 'SELL_RACK_CABINET'; readonly rackId: string }
   | { readonly type: 'BUY_POWER_ZONE_UPGRADE' }
+  | { readonly type: 'BUY_ROOM_EXPANSION' }
   | {
       readonly type: 'BUY_HARDWARE';
       readonly hardwareId: HardwareId;

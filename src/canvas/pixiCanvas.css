@@ -130,6 +130,15 @@
   color: #fef3c7;
 }
 
+.pixi-cam-btn-labels-on {
+  background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+  box-shadow:
+    inset 1.5px 1.5px 0 #7dd3fc,
+    inset -1.5px -1.5px 0 #082f49,
+    0 2px 0 var(--dt-ink-border, #121d29);
+  color: #f0f9ff;
+}
+
 .pixi-lens-legend {
   position: absolute;
   top: calc(104px + env(safe-area-inset-top));

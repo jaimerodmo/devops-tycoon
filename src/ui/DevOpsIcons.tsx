@@ -241,6 +241,40 @@ export function IconRack(props: DevOpsIconProps) {
   );
 }
 
+export function IconTelemetryTag(props: DevOpsIconProps) {
+  return (
+    <PixelSvg
+      name="telemetry_tag"
+      {...props}
+      palette={{
+        K: INK,
+        W: '#f8fafc',
+        B: '#38bdf8',
+        D: '#1e293b',
+        G: '#4ade80',
+      }}
+      rows={[
+        '................',
+        '.KKKKKKKKKKKKKK.',
+        'KWWWWWWWWWWWWWWK',
+        'KWBBBBBBBBBBBBWK',
+        'KWDGDDWWDDDDDDWK',
+        'KWDDDDWWDDDDDDWK',
+        'KWWWWWWWWWWWWWWK',
+        'KWDWWDDDDDDWDDWK',
+        'KWWWWWWWWWWWWWWK',
+        '.KKKKKKKKKKKKKK.',
+        '......KKKK......',
+        '.......KK.......',
+        '................',
+        '................',
+        '................',
+        '................',
+      ]}
+    />
+  );
+}
+
 export function IconShop(props: DevOpsIconProps) {
   return (
     <PixelSvg
