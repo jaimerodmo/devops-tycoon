@@ -793,7 +793,7 @@ export function HudOverlay({
   ): string => {
     if (delivery.targetRackId !== null) {
       const idx = gameState.racks.findIndex((r) => r.id === delivery.targetRackId);
-      return idx >= 0 ? `Rack R${idx + 1}` : 'Armario 5U';
+      return idx >= 0 ? `Rack R${idx + 1}` : 'Armario 10U';
     }
     const spec = HARDWARE_BY_ID[delivery.hardwareId];
     if (spec.mountType === 'wall') return 'Pared A/C';
@@ -1369,7 +1369,7 @@ export function HudOverlay({
                 </div>
 
                 <div className="hud-temp-stat">
-                  <span className="hud-temp-stat-label">Pasillo Frío</span>
+                  <span className="hud-temp-stat-label">Suelo Frío Pro</span>
                   <span
                     className={`hud-temp-stat-val ${
                       coldAisleActive ? 'hud-val-ok' : ''
@@ -2263,7 +2263,7 @@ export function HudOverlay({
                   </div>
 
                   <h3 className="hud-section-title">
-                    Armarios (5U · 1U ToR + 4U Equipos)
+                    Armarios (10U · 1U ToR + 9U Equipos)
                   </h3>
                   {ERA1_RACK_CABINETS.map((cabinet) => {
                     const effectiveCost = getEffectiveHardwarePrice(
@@ -2296,7 +2296,7 @@ export function HudOverlay({
                             )}
                           </div>
                           <span className="hud-card-sub">
-                            1U superior exclusiva para Switch ToR + 4U
+                            1U superior exclusiva para Switch ToR + 9U
                             inferiores para servidores o SAI 2U · Mant. $
                             {cabinet.maintenanceCostPerTick.toFixed(2)}/t
                           </span>
@@ -2316,7 +2316,7 @@ export function HudOverlay({
                             'Sala llena'
                           ) : (
                             <>
-                              Comprar Armario 5U (
+                              Comprar Armario 10U (
                               {renderButtonPrice(
                                 cabinet.purchaseCost,
                                 effectiveCost,
@@ -2343,13 +2343,13 @@ export function HudOverlay({
                             preset: 'k8s_pod_rack',
                             title: 'Blueprint Rack K8s (5U Completo)',
                             nodeId: 'hw_k8s_worker_node',
-                            sub: 'Armario 5U + Switch ToR GbE + 2x Nodo Worker K8s (1.800 RPS)',
+                            sub: 'Armario 10U + Switch ToR GbE + 2x Nodo Worker K8s (1.800 RPS)',
                           },
                           {
                             preset: 'ai_gpu_rack',
                             title: 'Blueprint Rack GPU/IA (5U Completo)',
                             nodeId: 'hw_gpu_ai_cluster',
-                            sub: 'Armario 5U + Switch ToR GbE + 2x Rack GPU Tensor AI (3.700 RPS)',
+                            sub: 'Armario 10U + Switch ToR GbE + 2x Rack GPU Tensor AI (3.700 RPS)',
                           },
                         ] as const
                       ).map((bp) => {
@@ -2499,7 +2499,7 @@ export function HudOverlay({
                             </span>
                           ) : needsTorSlot ? (
                             <span className="hud-badge hud-badge-warn">
-                              Sin bahía ToR libre: compra un Armario 5U
+                              Sin bahía ToR libre: compra un Armario 10U
                             </span>
                           ) : null}
                           {renderItemPendingBadges(item.id)}
@@ -2656,7 +2656,7 @@ export function HudOverlay({
                             </span>
                           ) : needsRackSpace ? (
                             <span className="hud-badge hud-badge-warn">
-                              Sin huecos en 4U inf.: compra Armario 5U o retira
+                              Sin huecos en 9U inf.: compra Armario 10U o retira
                               SAI 2U
                             </span>
                           ) : null}
@@ -2687,7 +2687,7 @@ export function HudOverlay({
                             {floorTowerAtCap ? (
                               'Suelo lleno'
                             ) : needsRackSpace ? (
-                              'Sin huecos 4U inf.'
+                              'Sin huecos 9U inf.'
                             ) : (
                               <>
                                 Comprar {sizeLabel} (
@@ -2808,7 +2808,7 @@ export function HudOverlay({
                           <span className="hud-card-sub">
                             {isFloorUps
                               ? 'Se instala en la zona externa del suelo del CPD sin consumir ninguna U en los armarios.'
-                              : 'Fase inicial: se monta dentro de las 4U inferiores de un armario (ocupa 2U).'}
+                              : 'Fase inicial: se monta dentro de las 9U inferiores de un armario (ocupa 2U).'}
                           </span>
                           {!isUnlocked ? (
                             <span className="hud-badge hud-badge-warn">
@@ -2821,7 +2821,7 @@ export function HudOverlay({
                             </span>
                           ) : needsRackSpace ? (
                             <span className="hud-badge hud-badge-warn">
-                              Sin 2U libres en bahías inf.: compra Armario 5U
+                              Sin 2U libres en bahías inf.: compra Armario 10U
                             </span>
                           ) : null}
                           {renderItemPendingBadges(item.id)}

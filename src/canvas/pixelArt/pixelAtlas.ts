@@ -157,6 +157,20 @@ export class PixelAtlas {
   }
 
   /**
+   * Returns true if `id` is currently overridden by an external PNG/Aseprite texture.
+   */
+  public isExternal(id: string): boolean {
+    return this.externalOverrides.has(id);
+  }
+
+  /**
+   * Returns the count of sprite IDs overridden by external textures.
+   */
+  public getExternalOverrideCount(): number {
+    return this.externalOverrides.size;
+  }
+
+  /**
    * Returns the packed atlas coordinates for `id`, or `null` if not packed procedurally.
    */
   public getSpriteRect(id: string): AtlasSpriteRect | null {

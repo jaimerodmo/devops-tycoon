@@ -540,3 +540,53 @@
 - **Tests actualizados:** `achievements.test.ts`, `phase4Endgame.test.ts`, `pixelArtFoundation.test.ts`, `officeBakery.ts` (compatibilidad de snapshots legacy).
 - **Validación Pre-PR:** `npm run typecheck`, `npm run lint`, `npm test` (273/273 en verde) y `npm run build` — **0 errores, 0 warnings**.
 
+
+---
+
+## Gate Report — Pipeline de Sprites Nano Banana + Escala Realista 10U + Hileras a lo Ancho + Eliminación de Cristal
+
+- **Fecha:** 2026-12-30
+- **Rama:** `feat/nano-banana-sprites-10u-wide-aisles` (desde `main`)
+- **Referencia Oficial:** `docs/studio/official-reference-cpd.jpg`
+- **Agentes Participantes:** `01-game-director`, `02-systems-economy`, `03-gameplay-level`, `05-ux-ui-designer`, `06-engine-architect`, `07-art-director-pixi`, `09-qa-playtest-lead`
+- **Overrides Externos en `PixelAtlas`:** `34` texture IDs activos (`scaleMode: 'nearest'`, `roundPixels: true`, fallback headless seguro en Vitest)
+- **Auditoría de Layout Móvil (`390×844` / `375×812`):** `overflowX: false` · `topHudH: 103px` · `bottomDockH: 70px` · `freeCanvasPct: 79.5%` · `okrOverlapsCam: false` · `okrOverlapsTop: false` · `camOverlapsTop: false` · `minDockBtn: 56px` · `minHudBtn: 44px` · `0` errores de consola/runtime
+
+### Inventario de Sprites Normalizados (`scripts/process-sprites.mjs` → `public/assets/sprites/`)
+
+Parámetros del normalizador: flood-fill chroma `#FF00FF` desde los 4 bordes + eliminación de bolsillos interiores + despill radial `2px` pre y post-resize + `Image.LANCZOS` + binarización alpha (`>= 140 → 255`, `< 140 → 0`) + verificación estricta de `0` píxeles magenta.
+
+| Archivo | Canvas | BBox Visible | Peso (KB) | Magenta | Fuente |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `rack_10u.png` | `58×72` | `41×66` | `4.69` | `0` | Nano Banana (`nb_rack_10u`) |
+| `generator_ups.png` | `80×58` | `53×54` | `5.17` | `0` | Nano Banana (`nb_generator_ups`) |
+| `ac_crac.png` | `56×62` | `52×53` | `5.06` | `0` | Nano Banana (`nb_ac_crac`) |
+| `tower_server.png` | `44×52` | `28×44` | `1.99` | `0` | Nano Banana (`nb_tower_server`) |
+| `firewall_edge.png` | `48×58` | `30×52` | `3.13` | `0` | Nano Banana (`nb_firewall_edge`, `flipX: true`) |
+| `devops_front.png` | `38×50` | `16×46` | `1.81` | `0` | Nano Banana (`nb_devops_front`) |
+| `devops_front_sw.png` | `38×50` | `16×46` | `1.81` | `0` | Espejo `flipX` de `devops_front` |
+| `devops_back.png` | `38×50` | `18×46` | `2.04` | `0` | Nano Banana (`nb_devops_back`) |
+| `devops_back_nw.png` | `38×50` | `18×46` | `2.05` | `0` | Espejo `flipX` de `devops_back` |
+| `devops_laptop.png` | `38×50` | `28×46` | `2.25` | `0` | Nano Banana (`nb_devops_laptop`) |
+| `devops_laptop_ne.png` | `38×50` | `28×46` | `2.25` | `0` | Espejo `flipX` de `devops_laptop` |
+| `office_desk.png` | `68×64` | `57×54` | `4.31` | `0` | Nano Banana (`nb_office_desk`) |
+| `office_whiteboard.png` | `56×44` | `30×38` | `2.39` | `0` | Nano Banana (`nb_office_whiteboard`) |
+| *`office:vending_machine`* | — | — | — | — | Fallback procedural (cuota Nano Banana agotada en la 11ª imagen) |
+
+- **Peso total de assets externos:** `38.95 KB` (`13` PNGs).
+- **Proporción Rack 10U / DevOps:** `66 / 46 = 1.435×` (dentro del rango obligatorio **`1.35× – 1.50×`**).
+
+### Registro del Bucle Autónomo de Auto-Verificación Visual (2 Rondas)
+
+| Ronda | Hallazgos Detectados | Correcciones Aplicadas | Estado |
+| :-: | :--- | :--- | :-: |
+| **Ronda 1** | Las 5 capturas cargaron `34` overrides externos, `0` halos magenta y `0` pasillos acristalados; la escala `1.435×` coincidió con la referencia. Se detectaron 3 ajustes finos: (1) overlay `10U` del frontal SE `~4px` alto sobre el borde del techo del rack; (2) encuadre `full_cpd` y `sprites_gallery` algo alejado; (3) `generator_ups` podía verse más robusto y el switcher R1..R8 necesitaba scroll horizontal táctil en `375px`. | Se recalibró el overlay `10U` (`slotTopY0 = -height + 7.5`, `slotStepY = 3.45`, `faceX0 = 3`, `faceX1 = 18`); se ajustó el aterrizaje de `tray:drop:*` (`roofLanding.y - 2`); se acercaron las cámaras de `full_cpd` (`zoom = 0.72`) y `sprites_gallery` (`zoom = 0.92`); se re-escaló `generator_ups.png` a `80×58` (`53×54` bbox); se añadió `overflow-x: auto` táctil en `.rfv-rack-switcher`. | 4/5 PASS |
+| **Ronda 2** | Las 5 capturas (`nb-full-cpd-wide-aisles.png`, `nb-scale-rack-vs-devops.png`, `nb-sprites-gallery.png`, `nb-rack-10u-modal.png`, `nb-wings-expansion.png`) cumplen toda la rúbrica visual con nitidez pixel-perfect, overlays encajados en las 10 bahías, cero cristal, hileras a lo ancho en las 4 alas y modal `10U` ergonómico en `375×812`. | Ninguna corrección adicional requerida. | **5/5 PASS** |
+
+### Rúbrica Binaria Final (`07-art-director-pixi` + `05-ux-ui-designer` + `09-qa-playtest-lead`)
+
+- [x] **PASS** — Racks orientados en **hileras a lo ancho** (eje perpendicular `gy`, `frontRowGx - backRowGx === 3`) con pasillos despejados de 2 baldosas y bandejas aéreas metálicas alineadas (`gx` spines + `gy` row branches).
+- [x] **PASS** — Pasillos acristalados eliminados al **100%** del canvas (mantenido el bono térmico `+35%` en I+D como *Flujo Térmico Subsuelo / Suelo Perforado Pro*, representado únicamente con rejillas perforadas a ras de suelo).
+- [x] **PASS** — Escala del Rack `10U` respecto al Ingeniero DevOps medida en **`1.435×`** (rango objetivo `1.35× – 1.50×`).
+- [x] **PASS** — Sprites generados con Nano Banana nítidos, integrados en `PixelAtlas` con `scaleMode: 'nearest'`, `0` halos magenta y `38.95 KB` totales.
+- [x] **PASS** — Armarios ampliados a **`10U` reales** (`1U ToR + 9U payload`) en `src/data/`, `src/engine/` (migración retrocompatible `v13 → v14` conservando servidores instalados en slots `0..4`) y `RackFrontView` móvil (`375×812`).

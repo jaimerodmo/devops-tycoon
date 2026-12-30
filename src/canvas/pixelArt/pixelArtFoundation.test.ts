@@ -394,8 +394,8 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
 
       expect(drop.landingElevation).toBe(RACK_CABINET_HEIGHT);
       expect(drop.topElevation).toBeGreaterThan(RACK_CABINET_HEIGHT);
-      // Rear-center landing (gy < slot.gy) strictly inside rack top roof diamond
-      expect(drop.gy).toBeLessThan(slot.gy);
+      // Rear-center landing (gx < slot.gx) strictly inside rack top roof diamond (away from SE +gx front face)
+      expect(drop.gx).toBeLessThan(slot.gx);
       const dx = Math.abs(drop.roofLanding.x - roofCenter.x);
       const dy = Math.abs(drop.roofLanding.y - roofCenter.y);
       expect(dx / rackHalfW + dy / rackHalfH).toBeLessThan(1);
@@ -420,11 +420,13 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
 
     const sceneSrc = await readTextRelative('../ServerRoomScene.ts');
     expect(sceneSrc).toContain('bakeRoomAtlas(this.pixelAtlas)');
+    expect(sceneSrc).toContain('loadNanoBananaSpritesIntoAtlas(this.pixelAtlas)');
     expect(sceneSrc).toContain('this.overheadTrayLayer');
     expect(sceneSrc).toContain('this.wallTrayLayer');
-    expect(sceneSrc).toContain('this.containmentBackContainers');
     expect(sceneSrc).toContain('this.machineBadgeLayer');
-    expect(sceneSrc).toContain('backLayer.zIndex = backZIndex');
+    expect(sceneSrc).not.toContain('drawPixelGlassDoor');
+    expect(sceneSrc).not.toContain('hw:containment:roof');
+    expect(sceneSrc).not.toContain('hw:containment:door');
     expect(sceneSrc).toContain('getActiveContainmentClusters(');
     expect(sceneSrc).toContain('getRoomLayout(');
     expect(sceneSrc).toContain('tray:riser:');
@@ -445,5 +447,18 @@ describe('Visual Refactor v3.0 Phase 1 — Pixel Bakery, 10x10 Grid & Room Archi
     // No legacy floating oval packet capsules or noisy aisle banner
     expect(sceneSrc).not.toContain('roundRect(-4.5, -2.5, 9, 5, 2.5)');
     expect(sceneSrc).not.toContain('❄ PASILLO FRÍO');
+  });
+
+  it('safely no-ops loadNanoBananaSpritesIntoAtlas in headless Vitest runs and tracks external overrides', async () => {
+    const { EXTERNAL_SPRITE_MANIFEST, loadNanoBananaSpritesIntoAtlas } = await import(
+      './externalSpriteLoader.ts'
+    );
+    expect(EXTERNAL_SPRITE_MANIFEST.length).toBeGreaterThanOrEqual(10);
+    const atlas = new PixelAtlas();
+    const res = await loadNanoBananaSpritesIntoAtlas(atlas);
+    expect(res).toEqual({ loaded: 0, failed: [] });
+    expect(atlas.getExternalOverrideCount()).toBe(0);
+    expect(atlas.isExternal('hw:rack5u:shell:normal')).toBe(false);
+    atlas.destroy();
   });
 });

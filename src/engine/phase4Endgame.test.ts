@@ -247,7 +247,7 @@ describe('Phase 4 v2.0 Gold Master — Eras 3-4, IaC Blueprints, Prestige, Offli
   });
 
   it('migrates legacy v0, v6, v8, v9, v10, and v11 Supabase-style payloads losslessly to v12', () => {
-    expect(CURRENT_SAVE_VERSION).toBe(13);
+    expect(CURRENT_SAVE_VERSION).toBe(14);
     const live = stepTick(
       createInitialState({ seed: 906, initialBudget: 9500 }),
       QUIET_RNG,

@@ -260,16 +260,16 @@ export const TELEMETRY_CONFIG: TelemetryConfig = {
 } as const;
 
 /**
- * Structured 5U rack cabinet architecture.
- * Each 5U cabinet provides:
+ * Structured 10U rack cabinet architecture.
+ * Each 10U cabinet provides:
  * - 1U reserved top bay exclusively for a Top-of-Rack (ToR) Switch
- * - 4U lower payload bays for 1U/2U compute servers or a 2U rackmount UPS
+ * - 9U lower payload bays for 1U/2U compute servers or a 2U rackmount UPS
  */
 export const RACK_ARCHITECTURE_CONFIG: RackArchitectureConfig = {
   defaultCabinetId: 'hw_rack_cabinet_5u',
-  cabinetCapacityU: 5,
+  cabinetCapacityU: 10,
   torSlotCapacityU: 1,
-  payloadCapacityU: 4,
+  payloadCapacityU: 9,
   initialCabinetsInstalled: 1,
   maxCabinetsEra1: 4,
   mountableCategories: ['compute', 'network', 'power'] as const,

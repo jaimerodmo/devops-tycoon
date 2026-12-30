@@ -773,7 +773,7 @@ export interface PrestigeState {
  * v12 (Phase 4 v2.0 Gold Master): adds okrs (Sprint OKRs), prestige (Nuevo Campus),
  * and offlineHandover (Parte de Cambio de Turno), plus Eras 3-4 content.
  */
-export const CURRENT_SAVE_VERSION = 13;
+export const CURRENT_SAVE_VERSION = 14;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.

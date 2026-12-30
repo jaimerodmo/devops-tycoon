@@ -686,7 +686,7 @@ export function syncRacksUsage(
     const spec = RACK_CABINETS_BY_ID[rack.cabinetId];
     const torCapacityU = spec?.torSlotU ?? rack.torCapacityU ?? 1;
     const payloadCapacityU =
-      spec?.payloadCapacityU ?? rack.payloadCapacityU ?? 4;
+      spec?.payloadCapacityU ?? rack.payloadCapacityU ?? 9;
     const totalU = torCapacityU + payloadCapacityU;
 
     const installedIds: string[] = [];

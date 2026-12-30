@@ -265,42 +265,55 @@ async function main() {
       mobile: true,
     });
 
-    // 1. Character close-up (2x-3x zoom) showing Engineer + 4 Crew roles in ALL 4 directions (se, sw, ne, nw)
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_chars` });
+    // 1. Full CPD wide-aisles view with Nano Banana sprites & zero glass containment (390x844)
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=nb_full_cpd` });
     await waitForShowcaseReady(cdp);
-    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('chars')`);
-    await sleep(500);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageNanoBananaShowcase('full_cpd')`);
+    await sleep(600);
     const atlasStats = await cdp.eval('window.__DEVOPS_VISUAL_QA__.getAtlasStats()');
     console.log('[visual-qa] atlas stats:', JSON.stringify(atlasStats));
-    await saveScreenshot(cdp, 'wing-character-closeup.png');
+    const m0 = await runLayoutAudit(cdp, 'nb-full-cpd-390x844');
+    await saveScreenshot(cdp, 'nb-full-cpd-wide-aisles.png');
 
-    // 2. Ala Core surrounded by Cities: Skylines dashed buyable adjacent plots
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_core_plots` });
+    // 2. Close-up 2.5x scale check: DevOps Engineer right next to Rack 10U (~1.43x ratio)
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=nb_scale_check` });
     await waitForShowcaseReady(cdp);
-    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('core_plots')`);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageNanoBananaShowcase('scale_check')`);
     await sleep(550);
-    const m0 = await runLayoutAudit(cdp, 'wing-core-390x844');
-    await saveScreenshot(cdp, 'wing-core-with-buyable-plots.png');
+    await saveScreenshot(cdp, 'nb-scale-rack-vs-devops.png');
 
-    // 3. L-shaped expanded campus (Core + East + South) proving zero shift + diaphanous openings
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_expanded_l` });
+    // 3. Sprites gallery zoom: yellow generators, A/C CRAC, towers, firewalls, office, engineer
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=nb_sprites_gallery` });
     await waitForShowcaseReady(cdp);
-    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('expanded_l')`);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageNanoBananaShowcase('sprites_gallery')`);
     await sleep(550);
-    const m3 = await runLayoutAudit(cdp, 'wing-expanded-l-390x844');
-    await saveScreenshot(cdp, 'wing-expanded-zero-shift.png');
+    await saveScreenshot(cdp, 'nb-sprites-gallery.png');
 
-    // 4. Full 2x2 Tier-IV campus with multiple populated AisleClusters, extended overhead trays & glass containment on ALL aisles
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=wing_multi_aisle` });
+    // 4. 10U Rack Front View Modal open at 375x812 with ON/OFF/OC1/OC2/FAULT servers
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 375,
+      height: 812,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=nb_rack_10u_modal` });
     await waitForShowcaseReady(cdp);
-    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageWingShowcase('multi_aisle')`);
     await sleep(600);
-    await saveScreenshot(cdp, 'wing-multi-aisle-containment.png');
+    await saveScreenshot(cdp, 'nb-rack-10u-modal.png');
 
-    // 5. Close zoom onto the new Ala Este cold aisle containment to certify depth sorting
-    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.focusWorldPoint(16.5, 3.6, 1.15, 42)`);
-    await sleep(500);
-    await saveScreenshot(cdp, 'wing-zoom-new-aisle.png');
+    // 5. Full 2x2 wings expansion view verifying wide-aisle continuity & zero shift (390x844)
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: VIEWPORT_W,
+      height: VIEWPORT_H,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?visualShowcase=nb_wings_expansion` });
+    await waitForShowcaseReady(cdp);
+    await cdp.eval(`window.__DEVOPS_VISUAL_QA__.stageNanoBananaShowcase('wings_expansion')`);
+    await sleep(650);
+    const m3 = await runLayoutAudit(cdp, 'nb-wings-expansion-390x844');
+    await saveScreenshot(cdp, 'nb-wings-expansion.png');
 
     const auditFailed =
       m0.overflowX ||

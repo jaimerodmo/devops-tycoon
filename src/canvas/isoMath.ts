@@ -46,6 +46,10 @@ export interface ColdAisleBounds {
 export interface AisleCluster {
   readonly id: string;
   readonly wingId: RoomWingId;
+  readonly backRowGx: number;
+  readonly frontRowGx: number;
+  readonly gyStart: number;
+  readonly gyEnd: number;
   readonly backRowGy: number;
   readonly frontRowGy: number;
   readonly gxStart: number;
@@ -96,21 +100,22 @@ export const HALF_TILE_H = TILE_H / 2;
 export const WALL_HEIGHT = 96;
 
 /**
- * Canonical 5U Rack Cabinet vertical height in isometric world pixels (matches hardwareSprites.ts).
+ * Canonical 10U Rack Cabinet vertical height in isometric world pixels.
+ * Calibrated to 1.43x standing DevOps Engineer height (matches reference proportions).
  */
-export const RACK_CABINET_HEIGHT = 104;
+export const RACK_CABINET_HEIGHT = 44;
 
 function buildGrateRects(
   rects: readonly {
-    readonly gxStart: number;
-    readonly gxEnd: number;
-    readonly gyList: readonly number[];
+    readonly gxList: readonly number[];
+    readonly gyStart: number;
+    readonly gyEnd: number;
   }[],
 ): readonly GridPoint[] {
   const out: GridPoint[] = [];
   for (const r of rects) {
-    for (const gy of r.gyList) {
-      for (let gx = r.gxStart; gx <= r.gxEnd; gx++) {
+    for (const gx of r.gxList) {
+      for (let gy = r.gyStart; gy <= r.gyEnd; gy++) {
         out.push({ gx, gy });
       }
     }
@@ -131,8 +136,8 @@ interface WingLayoutSlice {
 function buildAisleClusterAndSlots(params: {
   readonly id: string;
   readonly wingId: RoomWingId;
-  readonly backRowGy: number;
-  readonly gxStart: number;
+  readonly backRowGx: number;
+  readonly gyStart: number;
   readonly count: number;
   readonly backRowLabel: string;
   readonly frontRowLabel: string;
@@ -141,16 +146,16 @@ function buildAisleClusterAndSlots(params: {
   const {
     id,
     wingId,
-    backRowGy,
-    gxStart,
+    backRowGx,
+    gyStart,
     count,
     backRowLabel,
     frontRowLabel,
     slotIndexStart,
   } = params;
-  // Strict regulation: exact 2-tile cold aisle between facing rows (frontRowGy = backRowGy + 3)
-  const frontRowGy = backRowGy + 3;
-  const gxEnd = gxStart + count - 1;
+  // Wide-aisle perpendicular layout: rows stack along gy; exact 2-tile cold aisle between facing rows (frontRowGx = backRowGx + 3)
+  const frontRowGx = backRowGx + 3;
+  const gyEnd = gyStart + count - 1;
   const slots: FloorSlot[] = [];
   const backRowSlotIds: string[] = [];
   const frontRowSlotIds: string[] = [];
@@ -161,8 +166,8 @@ function buildAisleClusterAndSlots(params: {
     backRowSlotIds.push(slotId);
     slots.push({
       id: slotId,
-      gx: gxStart + i,
-      gy: backRowGy,
+      gx: backRowGx,
+      gy: gyStart + i,
       zone: 'compute',
       label: `${backRowLabel}-${String.fromCharCode(65 + i)}`,
       wingId,
@@ -173,8 +178,8 @@ function buildAisleClusterAndSlots(params: {
     frontRowSlotIds.push(slotId);
     slots.push({
       id: slotId,
-      gx: gxStart + i,
-      gy: frontRowGy,
+      gx: frontRowGx,
+      gy: gyStart + i,
       zone: 'compute',
       label: `${frontRowLabel}-${String.fromCharCode(65 + i)}`,
       wingId,
@@ -182,18 +187,17 @@ function buildAisleClusterAndSlots(params: {
   }
 
   const grateTiles = buildGrateRects([
-    { gxStart, gxEnd, gyList: [backRowGy + 1, backRowGy + 2] },
+    { gxList: [backRowGx + 1, backRowGx + 2], gyStart, gyEnd },
   ]);
 
   const containmentBounds: ColdAisleBounds = {
-    gxMin: gxStart - 0.48,
-    gxMax: gxEnd + 0.48,
-    gyMin: backRowGy + 0.52,
-    gyMax: frontRowGy - 0.52,
+    gxMin: backRowGx + 0.52,
+    gxMax: frontRowGx - 0.52,
+    gyMin: gyStart - 0.48,
+    gyMax: gyEnd + 0.48,
     roofElevation: RACK_CABINET_HEIGHT,
-    // Occluded behind frontRow racks (frontRow leftmost zIndex = gxStart + frontRowGy)
-    backZIndex: gxStart + frontRowGy - 0.05,
-    glassAlpha: 0.11,
+    backZIndex: frontRowGx + gyStart - 0.05,
+    glassAlpha: 0,
   };
 
   return {
@@ -201,10 +205,14 @@ function buildAisleClusterAndSlots(params: {
     cluster: {
       id,
       wingId,
-      backRowGy,
-      frontRowGy,
-      gxStart,
-      gxEnd,
+      backRowGx,
+      frontRowGx,
+      gyStart,
+      gyEnd,
+      backRowGy: gyStart,
+      frontRowGy: gyEnd,
+      gxStart: backRowGx,
+      gxEnd: frontRowGx,
       backRowSlotIds,
       frontRowSlotIds,
       grateTiles,
@@ -216,8 +224,8 @@ function buildAisleClusterAndSlots(params: {
 const WING_CORE_CLUSTER = buildAisleClusterAndSlots({
   id: 'cluster_core_1',
   wingId: 'wing_core',
-  backRowGy: 2,
-  gxStart: 4,
+  backRowGx: 3,
+  gyStart: 2,
   count: 4,
   backRowLabel: 'R1',
   frontRowLabel: 'R2',
@@ -227,8 +235,8 @@ const WING_CORE_CLUSTER = buildAisleClusterAndSlots({
 const WING_EAST_CLUSTER = buildAisleClusterAndSlots({
   id: 'cluster_east_1',
   wingId: 'wing_east',
-  backRowGy: 2,
-  gxStart: 15,
+  backRowGx: 14,
+  gyStart: 2,
   count: 4,
   backRowLabel: 'R3',
   frontRowLabel: 'R4',
@@ -238,8 +246,8 @@ const WING_EAST_CLUSTER = buildAisleClusterAndSlots({
 const WING_SOUTH_CLUSTER = buildAisleClusterAndSlots({
   id: 'cluster_south_1',
   wingId: 'wing_south',
-  backRowGy: 14,
-  gxStart: 4,
+  backRowGx: 3,
+  gyStart: 14,
   count: 4,
   backRowLabel: 'R5',
   frontRowLabel: 'R6',
@@ -249,8 +257,8 @@ const WING_SOUTH_CLUSTER = buildAisleClusterAndSlots({
 const WING_SE_CLUSTER = buildAisleClusterAndSlots({
   id: 'cluster_se_1',
   wingId: 'wing_southeast',
-  backRowGy: 14,
-  gxStart: 15,
+  backRowGx: 14,
+  gyStart: 14,
   count: 4,
   backRowLabel: 'R7',
   frontRowLabel: 'R8',
@@ -583,10 +591,11 @@ export const COLD_AISLE_BOUNDS: ColdAisleBounds = {
  */
 export const OVERHEAD_TRAY_CONFIG = {
   wallElevation: 74,
-  rackTrayElevation: 116,
+  rackTrayElevation: 62,
   dropTargetElevation: RACK_CABINET_HEIGHT,
-  rowGyOffset: -0.25,
-  spineGx: 4.0,
+  rowGxOffset: -0.22,
+  rowGyOffset: 0,
+  spineGx: 2.0,
 } as const;
 
 export interface RackDropAnchor {
@@ -601,15 +610,15 @@ export interface RackDropAnchor {
 /**
  * Computes the exact overhead tray attachment point and rack-roof landing point for a rack slot.
  * Guarantees the drop-chute lands on the rear-center of the rack top diamond (`roofY`) and
- * never crosses or invades the front rack door face (`+gy`).
+ * never crosses or invades the front SE rack door face (`+gx`).
  */
 export function computeRackRoofDropPoint(gx: number, gy: number): RackDropAnchor {
-  const dropGy = gy + OVERHEAD_TRAY_CONFIG.rowGyOffset;
+  const dropGx = gx + OVERHEAD_TRAY_CONFIG.rowGxOffset;
   return {
-    gx,
-    gy: dropGy,
-    trayTop: isoToScreen(gx, dropGy, OVERHEAD_TRAY_CONFIG.rackTrayElevation),
-    roofLanding: isoToScreen(gx, dropGy, OVERHEAD_TRAY_CONFIG.dropTargetElevation),
+    gx: dropGx,
+    gy,
+    trayTop: isoToScreen(dropGx, gy, OVERHEAD_TRAY_CONFIG.rackTrayElevation),
+    roofLanding: isoToScreen(dropGx, gy, OVERHEAD_TRAY_CONFIG.dropTargetElevation),
     topElevation: OVERHEAD_TRAY_CONFIG.rackTrayElevation,
     landingElevation: OVERHEAD_TRAY_CONFIG.dropTargetElevation,
   };
@@ -892,10 +901,10 @@ export function findAdjacentWalkableTile(
   layout: RoomLayout = LEGACY_DEFAULT_LAYOUT,
 ): GridPoint {
   const candidates: readonly GridPoint[] = [
-    { gx: targetGx, gy: targetGy + 1 },
     { gx: targetGx + 1, gy: targetGy },
-    { gx: targetGx - 1, gy: targetGy },
+    { gx: targetGx, gy: targetGy + 1 },
     { gx: targetGx, gy: targetGy - 1 },
+    { gx: targetGx - 1, gy: targetGy },
     { gx: targetGx + 1, gy: targetGy + 1 },
     { gx: targetGx - 1, gy: targetGy + 1 },
   ];

@@ -697,9 +697,9 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
     expect(ERA1_RACK_CABINETS.length).toBeGreaterThanOrEqual(1);
     const cabinet = RACK_CABINETS_BY_ID.hw_rack_cabinet_5u;
 
-    expect(cabinet.capacityU).toBe(5);
+    expect(cabinet.capacityU).toBe(10);
     expect(cabinet.torSlotU).toBe(1);
-    expect(cabinet.payloadCapacityU).toBe(4);
+    expect(cabinet.payloadCapacityU).toBe(9);
     expect(cabinet.torSlotU + cabinet.payloadCapacityU).toBe(cabinet.capacityU);
     expect(cabinet.nominalRps).toBe(0);
     expect(cabinet.floorSlotCost).toBe(1);
@@ -707,7 +707,7 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
       RACK_ARCHITECTURE_CONFIG.maxCabinetsEra1,
     );
     expect(RACK_ARCHITECTURE_CONFIG.torSlotCapacityU).toBe(1);
-    expect(RACK_ARCHITECTURE_CONFIG.payloadCapacityU).toBe(4);
+    expect(RACK_ARCHITECTURE_CONFIG.payloadCapacityU).toBe(9);
     expect(cabinet.purchaseCost).toBeGreaterThan(0);
     expect(cabinet.maintenanceCostPerTick).toBeGreaterThan(0);
     expect(cabinet.deliveryTicks).toBeGreaterThan(0);
@@ -771,17 +771,19 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
       );
     }
 
-    // Valid packing combinations inside the 4U lower payload bays (+ 1U ToR = 5U total)
-    expect(torBasic.rackUnits + 4 * srv1u.rackUnits).toBe(cabinet.capacityU);
-    expect(torBasic.rackUnits + 2 * srv2u.rackUnits).toBe(cabinet.capacityU);
-    expect(torBasic.rackUnits + 1 * srv2u.rackUnits + 2 * srv1u.rackUnits).toBe(
+    // Valid packing combinations inside the 9U lower payload bays (+ 1U ToR = 10U total)
+    expect(torBasic.rackUnits + 9 * srv1u.rackUnits).toBe(cabinet.capacityU);
+    expect(torBasic.rackUnits + 4 * srv2u.rackUnits + 1 * srv1u.rackUnits).toBe(
+      cabinet.capacityU,
+    );
+    expect(torBasic.rackUnits + 2 * srv2u.rackUnits + 5 * srv1u.rackUnits).toBe(
       cabinet.capacityU,
     );
     expect(
-      torBasic.rackUnits + upsRack.rackUnits + 2 * srv1u.rackUnits,
+      torBasic.rackUnits + upsRack.rackUnits + 7 * srv1u.rackUnits,
     ).toBe(cabinet.capacityU);
     expect(
-      torBasic.rackUnits + upsRack.rackUnits + 1 * srv2u.rackUnits,
+      torBasic.rackUnits + upsRack.rackUnits + 3 * srv2u.rackUnits + 1 * srv1u.rackUnits,
     ).toBe(cabinet.capacityU);
 
     // Total max Era 1 payload U capacity across cabinets covers at least initialRackUnits
@@ -839,8 +841,8 @@ describe('Era 1 5U Rack Cabinets, Perimeter/ToR Networking, UPS Progression & En
         sum + HARDWARE_BY_ID[entry.hardwareId].rackUnits * entry.quantity,
       0,
     );
-    expect(totalCapacityU).toBe(5);
-    expect(usedU).toBe(2); // 1U ToR + 1U Server -> 3U payload free!
+    expect(totalCapacityU).toBe(10);
+    expect(usedU).toBe(2); // 1U ToR + 1U Server -> 8U payload free!
     expect(ERA1_RACK_INITIAL_SETUP.floorHardware).toEqual([
       { hardwareId: 'hw_firewall_edge', quantity: 1 },
     ]);

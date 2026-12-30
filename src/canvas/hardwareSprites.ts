@@ -29,7 +29,6 @@ import {
   resolveCoolingVisualKind,
   resolveCoolingVisualState,
   resolveHardwareVisualState,
-  resolveRackModuleKind,
   resolveUpsVisualState,
   type PixelAtlas,
   type RackShellVariant,
@@ -359,7 +358,11 @@ export function buildDevOpsDeskSprite(params: {
   const deskTex = atlas.getTexture('office:desk');
   if (deskTex) {
     const deskSp = new Sprite(deskTex);
-    deskSp.anchor.set(DESK_BASE_CX / DESK_SPRITE_W, DESK_BASE_CY / DESK_SPRITE_H);
+    if (atlas.isExternal('office:desk')) {
+      deskSp.anchor.set(0.5, 56 / 64);
+    } else {
+      deskSp.anchor.set(DESK_BASE_CX / DESK_SPRITE_W, DESK_BASE_CY / DESK_SPRITE_H);
+    }
     deskSp.position.set(0, 0);
     visualRoot.addChild(deskSp);
   }
@@ -488,31 +491,35 @@ export function buildIsoTowerSprite(params: {
     visualRoot.addChild(selectionHalo);
   }
 
-  const tex = atlas.getTexture(`hw:tower:${state}`);
+  const towerTexId = `hw:tower:${state}`;
+  const isTowerExternal = atlas.isExternal(towerTexId);
+  const tex = atlas.getTexture(towerTexId);
   if (tex) {
     const sp = new Sprite(tex);
-    sp.anchor.set(0.5, 57 / 70);
+    sp.anchor.set(0.5, isTowerExternal ? 46 / 52 : 57 / 70);
     visualRoot.addChild(sp);
   }
 
   const animatedSprites: PixelAnimatedSprite[] = [];
-  const fanFrames = collectFrames(atlas, [
-    'hw:tower_fan:0',
-    'hw:tower_fan:1',
-    'hw:tower_fan:2',
-  ]);
-  if (fanFrames.length > 0) {
-    const fanSp = new Sprite(fanFrames[0]);
-    fanSp.anchor.set(0.5, 0.5);
-    fanSp.position.set(-7, -15);
-    visualRoot.addChild(fanSp);
-    animatedSprites.push({
-      sprite: fanSp,
-      frames: fanFrames,
-      fps: 8 + unit.cpuLoadRatio * 10,
-      phaseOffset: gx * 0.4,
-      activeOnly: true,
-    });
+  if (!isTowerExternal) {
+    const fanFrames = collectFrames(atlas, [
+      'hw:tower_fan:0',
+      'hw:tower_fan:1',
+      'hw:tower_fan:2',
+    ]);
+    if (fanFrames.length > 0) {
+      const fanSp = new Sprite(fanFrames[0]);
+      fanSp.anchor.set(0.5, 0.5);
+      fanSp.position.set(-7, -15);
+      visualRoot.addChild(fanSp);
+      animatedSprites.push({
+        sprite: fanSp,
+        frames: fanFrames,
+        fps: 8 + unit.cpuLoadRatio * 10,
+        phaseOffset: gx * 0.4,
+        activeOnly: true,
+      });
+    }
   }
 
   const blinkLeds: Graphics[] = [];
@@ -760,10 +767,12 @@ export function buildIsoNetworkFirewallSprite(params: {
     visualRoot.addChild(selectionHalo);
   }
 
-  const tex = atlas.getTexture(`hw:firewall:${state}`);
+  const fwTexId = `hw:firewall:${state}`;
+  const isFwExternal = atlas.isExternal(fwTexId);
+  const tex = atlas.getTexture(fwTexId);
   if (tex) {
     const sp = new Sprite(tex);
-    sp.anchor.set(0.5, 67 / 80);
+    sp.anchor.set(0.5, isFwExternal ? 51 / 58 : 67 / 80);
     visualRoot.addChild(sp);
   }
 
@@ -884,16 +893,22 @@ export function buildIsoWallAcSprite(params: {
     visualRoot.addChild(selectionHalo);
   }
 
-  const tex = atlas.getTexture(`hw:cooling:${kind}:${state}`);
+  const coolTexId = `hw:cooling:${kind}:${state}`;
+  const isCoolExternal = atlas.isExternal(coolTexId);
+  const tex = atlas.getTexture(coolTexId);
   if (tex) {
     const sp = new Sprite(tex);
-    const bufH = kind === 'ac_basic' ? 46 : kind === 'chiller' ? 68 : 64;
-    sp.anchor.set(0.5, (bufH - 6) / bufH);
+    if (isCoolExternal) {
+      sp.anchor.set(0.5, 50 / 62);
+    } else {
+      const bufH = kind === 'ac_basic' ? 46 : kind === 'chiller' ? 68 : 64;
+      sp.anchor.set(0.5, (bufH - 6) / bufH);
+    }
     visualRoot.addChild(sp);
   }
 
   const animatedSprites: PixelAnimatedSprite[] = [];
-  if (kind !== 'ac_basic') {
+  if (kind !== 'ac_basic' && !isCoolExternal) {
     const fanFrames = collectFrames(atlas, [
       'hw:hvac_fan:0',
       'hw:hvac_fan:1',
@@ -1020,10 +1035,12 @@ export function buildIsoUpsSprite(params: {
     visualRoot.addChild(selectionHalo);
   }
 
-  const tex = atlas.getTexture(`hw:ups_floor:${state}`);
+  const upsTexId = `hw:ups_floor:${state}`;
+  const isUpsExternal = atlas.isExternal(upsTexId);
+  const tex = atlas.getTexture(upsTexId);
   if (tex) {
     const sp = new Sprite(tex);
-    sp.anchor.set(0.5, 48 / 68);
+    sp.anchor.set(0.5, isUpsExternal ? 50 / 58 : 48 / 68);
     visualRoot.addChild(sp);
   }
 
@@ -1373,7 +1390,9 @@ export function buildIsoRackCabinet5uSprite(params: {
         ? 'eco'
         : 'normal';
 
-  const shellTex = atlas.getTexture(`hw:rack5u:shell:${shellVariant}`);
+  const shellTexId = `hw:rack5u:shell:${shellVariant}`;
+  const isShellExternal = atlas.isExternal(shellTexId);
+  const shellTex = atlas.getTexture(shellTexId);
   if (shellTex) {
     const shellSp = new Sprite(shellTex);
     shellSp.anchor.set(
@@ -1382,10 +1401,6 @@ export function buildIsoRackCabinet5uSprite(params: {
     );
     visualRoot.addChild(shellSp);
   }
-
-  // Exact alignment with bay cavity drawn in hardwareBakery.ts buildRackCabinet5uShellBuffer
-  const bayLeftX = -RACK_SHELL_HALF_W + 4;
-  const bayTopY = -height + 7;
 
   const blinkLeds: Graphics[] = [];
   const ocPulseLeds: OcPulseLed[] = [];
@@ -1408,7 +1423,42 @@ export function buildIsoRackCabinet5uSprite(params: {
     computeUnits.length > 0 &&
     computeUnits.every((u) => !u.isPoweredOn || u.status === 'OFFLINE_MANUAL');
 
-  const mountBay = (unit: HardwareInstance, yOffset: number): void => {
+  // Lightweight pixel-perfect 10U live overlays aligned to the SE (+gx) front face of rack_10u.png
+  // Each slot runs along isometric slope dy = -dx * 0.5 strictly inside the recessed 10U bezel.
+  const overlayG = new Graphics();
+  visualRoot.addChild(overlayG);
+  const totalSlots = Math.max(10, rack.totalU);
+  const payloadCapU = Math.max(9, rack.payloadCapacityU);
+  const slotStepY = 3.45;
+  const slotTopY0 = -height + 7.5;
+  const faceX0 = 3;
+  const faceX1 = 18;
+  const isoRise = (faceX1 - faceX0) * 0.5;
+
+  const drawSlotOverlay = (
+    slotIdx: number,
+    spanU: number,
+    unit: HardwareInstance | null,
+  ): void => {
+    const yTop = Math.round(slotTopY0 + slotIdx * slotStepY);
+    const yBot = Math.round(yTop + Math.max(2, spanU * slotStepY - 1.2));
+    const poly = [
+      faceX0,
+      yTop,
+      faceX1,
+      Math.round(yTop - isoRise),
+      faceX1,
+      Math.round(yBot - isoRise),
+      faceX0,
+      yBot,
+    ];
+
+    if (!unit) {
+      // Subtle dim tint over unoccupied bay slots
+      overlayG.poly(poly).fill({ color: 0x0b1220, alpha: 0.42 });
+      return;
+    }
+
     const running = isUnitRunning(unit);
     if (running) anyOperational = true;
     const ocTier: OverclockTier = running
@@ -1421,62 +1471,80 @@ export function buildIsoRackCabinet5uSprite(params: {
       totalServedRps += unit.servedRps;
     }
 
-    const kind = resolveRackModuleKind(unit.hardwareId);
     const unitHasIncident = resolveIncidentVisualKind(unit) !== null;
     const state = isBreakerTripped
       ? 'off'
       : resolveHardwareVisualState(unit, unitHasIncident, ecoModeActive);
 
-    const bayTex = atlas.getTexture(`hw:bay:${kind}:${state}`);
-    if (bayTex) {
-      const baySp = new Sprite(bayTex);
-      baySp.position.set(bayLeftX, bayTopY + yOffset);
-      visualRoot.addChild(baySp);
+    if (state === 'off') {
+      overlayG.poly(poly).fill({ color: 0x090e1a, alpha: 0.72 });
+      return;
     }
 
-    // Subtle live status LED pulse dot aligned to left edge of each bay
-    if (running && !isBreakerTripped) {
-      const leds = getLedColors(unit, unitHasIncident, ocTier);
-      const dot = createPixelLedDot(bayLeftX + 2, bayTopY + yOffset + 4, leds[0], 2);
-      visualRoot.addChild(dot);
-      blinkLeds.push(dot);
-      if (ocTier === 1 || ocTier === 2) {
-        ocPulseLeds.push({
-          graphic: dot,
-          tier: ocTier,
-          phaseOffset: yOffset * 0.1 + rackNumber * 0.5,
+    if (state === 'fault') {
+      overlayG.poly(poly).fill({ color: PALETTE.danger, alpha: 0.58 });
+    } else if (state === 'oc2') {
+      overlayG.poly(poly).fill({ color: PALETTE.ocTier2, alpha: 0.34 });
+    } else if (state === 'oc1') {
+      overlayG.poly(poly).fill({ color: PALETTE.ocTier1, alpha: 0.28 });
+    } else if (!isShellExternal) {
+      overlayG.poly(poly).fill({ color: 0x334155, alpha: 0.55 });
+    }
+
+    // Crisp live status LED dot on SE front bezel edge
+    const leds = getLedColors(unit, unitHasIncident, ocTier);
+    const ledColor =
+      state === 'fault'
+        ? PALETTE.ledRed
+        : ocTier === 2
+          ? PALETTE.ocTier2Glow
+          : ocTier === 1
+            ? PALETTE.ocTier1Glow
+            : unit.category === 'network'
+              ? PALETTE.cableCyan
+              : leds[0];
+    const dot = createPixelLedDot(faceX0 + 11, yTop - 3, ledColor, 2);
+    visualRoot.addChild(dot);
+    blinkLeds.push(dot);
+
+    if (ocTier === 1 || ocTier === 2) {
+      ocPulseLeds.push({
+        graphic: dot,
+        tier: ocTier,
+        phaseOffset: slotIdx * 0.25 + rackNumber * 0.5,
+      });
+      if (ocTier === 2) {
+        ocHeatOrigins.push({
+          x: pos.x + 10,
+          y: pos.y + yTop - 4,
         });
-        if (ocTier === 2) {
-          ocHeatOrigins.push({
-            x: pos.x + bayLeftX + 10,
-            y: pos.y + bayTopY + yOffset + 6,
-          });
-        }
       }
     }
   };
 
-  // Mount top 1U ToR Switch (if installed)
-  if (torUnits.length > 0) {
-    mountBay(torUnits[0], 0);
-  }
+  // Top 1U slot (slot 0): ToR Switch
+  drawSlotOverlay(0, 1, torUnits.length > 0 ? torUnits[0] : null);
 
-  // Mount lower 4U payload units (top-to-bottom within bay slots)
+  // Lower 9U payload slots (slots 1..9)
   let usedU = 0;
   for (const unit of payloadUnits) {
-    const uSize = HARDWARE_BY_ID[unit.hardwareId].rackUnits || 1;
-    if (usedU + uSize > 4) break;
-    const yOffset = 22 + usedU * 17;
-    mountBay(unit, yOffset);
-    usedU += uSize;
+    const uSize = Math.max(1, HARDWARE_BY_ID[unit.hardwareId].rackUnits || 1);
+    if (usedU >= payloadCapU) break;
+    const clampedSpan = Math.min(uSize, payloadCapU - usedU);
+    drawSlotOverlay(1 + usedU, clampedSpan, unit);
+    usedU += clampedSpan;
+  }
+  for (let emptySlot = 1 + usedU; emptySlot < totalSlots; emptySlot++) {
+    drawSlotOverlay(emptySlot, 1, null);
   }
 
   const resolvedMaxOc = maxOcTier as OverclockTier;
   const avgLoad = loadCount > 0 ? loadSum / loadCount : 0;
   const missingOperationalTor = !rack.hasOperationalTor;
+  const totalOccupiedU = usedU + (torUnits.length > 0 ? 1 : 0);
 
   const rackBadge = createPillBadge({
-    text: `R${rackNumber} · ${usedU}/4U`,
+    text: `R${rackNumber} · ${totalOccupiedU}/${totalSlots}U`,
     style: hasIncident ? styles.pillDangerMono : styles.pillMono,
     borderColor: hasIncident
       ? PALETTE.danger
@@ -1490,7 +1558,7 @@ export function buildIsoRackCabinet5uSprite(params: {
     padX: 5,
     padY: 1.5,
   });
-  rackBadge.position.set(0, -height - 20);
+  rackBadge.position.set(0, -height - 22);
   visualRoot.addChild(rackBadge);
 
   let rpsPill: Container | undefined;
