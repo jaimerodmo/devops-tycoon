@@ -1,18 +1,23 @@
 export * from './types.ts';
 export { createSeededRng, DEFAULT_RNG_SEED, nextPrngStep } from './prng.ts';
 export {
+  computeCampusCapacity,
   computeMinimumRoomExpansionLevel,
+  computeMinimumUnlockedWings,
   computeNextSlaTrafficMultiplier,
   getBurnoutBand,
   getDerivedModifiers,
   getEffectiveOverclockTier,
+  getNextPurchasableWings,
   getOverclockProfile,
   getPrestigeBonuses,
   getRoomExpansionConfig,
   getRoomTierConfig,
   getSlaBand,
   getThermalBand,
+  normalizeUnlockedWings,
 } from './modifiers.ts';
+export type { CampusCapacity } from './modifiers.ts';
 export {
   computeThermalPue,
   computeUpsBatteryTotals,

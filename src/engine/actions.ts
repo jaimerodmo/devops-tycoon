@@ -25,7 +25,7 @@ import {
   POWER_ZONE_CONFIG,
   RACK_ARCHITECTURE_CONFIG,
   RACK_CABINETS_BY_ID,
-  ROOM_EXPANSIONS_BY_LEVEL,
+  ROOM_WINGS_BY_ID,
   RUNBOOKS_BY_ID,
   SIMULATION_CONFIG,
   SLA_CONFIG,
@@ -39,6 +39,7 @@ import type {
   PostmortemTriggerKind,
   RoomExpansionLevel,
   RoomTier,
+  RoomWingId,
 } from '../data/index.ts';
 import { evaluateAchievementsStep } from './achievements.ts';
 import {
@@ -49,6 +50,7 @@ import { getMaxCrewSlots } from './crew.ts';
 import {
   appendFeedback,
   appendLog,
+  computeCampusCapacity,
   computeEra2Progress,
   computeEraProgress,
   computeRoomResourceUsage,
@@ -59,12 +61,13 @@ import {
   formatHostname,
   getBurnoutBand,
   getDerivedModifiers,
+  getNextPurchasableWings,
   getOverclockProfile,
   getPrestigeBonuses,
-  getRoomExpansionConfig,
   getRoomTierConfig,
   getThermalBand,
   isHardwareOperational,
+  normalizeUnlockedWings,
   syncRacksUsage,
 } from './modifiers.ts';
 import { evaluateOfflineHandover } from './offline.ts';
@@ -343,7 +346,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
     state.currentEra,
     modifiers.minRoomTier,
   );
-  const expansionCfg = getRoomExpansionConfig(state.room.roomExpansionLevel);
+  const campusCap = computeCampusCapacity(state.room.unlockedWings);
 
   switch (action.type) {
     case 'BUY_RACK_CABINET': {
@@ -358,11 +361,11 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         );
       }
 
-      const maxCabinets = expansionCfg.maxCabinets;
+      const maxCabinets = campusCap.maxCabinets;
       if (state.racks.length >= maxCabinets) {
         const expandHint =
-          state.room.roomExpansionLevel < 3
-            ? ' Amplía el CPD en Tienda.'
+          campusCap.wingCount < 4
+            ? ' Desbloquea un Ala adyacente en el mapa o en Tienda.'
             : '';
         const logRes = appendLog(
           state.logs,
@@ -371,7 +374,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
           state.tick,
           'WARN',
           'shop',
-          `Límite de armarios alcanzado (máx. ${maxCabinets} armarios en ${expansionCfg.name}).${expandHint}`,
+          `Límite de armarios alcanzado (máx. ${maxCabinets} armarios en ${campusCap.wingCount} ala(s)).${expandHint}`,
         );
         return rejectAction(
           { ...state, logs: logRes.logs, nextLogId: logRes.nextLogId },
@@ -593,17 +596,48 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       );
     }
 
+    case 'BUY_ROOM_WING':
     case 'BUY_ROOM_EXPANSION': {
-      if (state.room.roomExpansionLevel >= 3) {
+      const currentWings = normalizeUnlockedWings(state.room.unlockedWings);
+      const purchasable = getNextPurchasableWings(currentWings);
+      const targetWingId: RoomWingId | null =
+        action.type === 'BUY_ROOM_WING'
+          ? action.wingId
+          : (purchasable[0]?.id ?? null);
+
+      if (!targetWingId) {
         return rejectAction(
           state,
           action,
-          'El CPD ya está en el nivel máximo de expansión',
+          'El CPD ya tiene todas las alas desbloqueadas (Tier-IV completo)',
         );
       }
-      const nextLevel = (state.room.roomExpansionLevel + 1) as RoomExpansionLevel;
-      const nextCfg = ROOM_EXPANSIONS_BY_LEVEL[nextLevel];
-      const cost = nextCfg.purchaseCost;
+      const wingDef = ROOM_WINGS_BY_ID[targetWingId];
+      if (!wingDef) {
+        return rejectAction(
+          state,
+          action,
+          `Ala desconocida: ${String(targetWingId)}`,
+        );
+      }
+      if (currentWings.includes(targetWingId)) {
+        return rejectAction(
+          state,
+          action,
+          `${wingDef.name} ya está desbloqueada`,
+        );
+      }
+      const missingPrereq = wingDef.prerequisites.find(
+        (prereq) => !currentWings.includes(prereq),
+      );
+      if (missingPrereq) {
+        return rejectAction(
+          state,
+          action,
+          `Requiere desbloquear antes ${ROOM_WINGS_BY_ID[missingPrereq].name}`,
+        );
+      }
+      const cost = wingDef.purchaseCost;
       if (state.money < cost) {
         return rejectAction(
           state,
@@ -611,6 +645,9 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
           `Insufficient funds ($${state.money.toFixed(0)} < $${cost})`,
         );
       }
+      const nextWings: readonly RoomWingId[] = [...currentWings, targetWingId];
+      const nextLevel = Math.min(3, nextWings.length - 1) as RoomExpansionLevel;
+      const nextCap = computeCampusCapacity(nextWings);
       const logRes = appendLog(
         state.logs,
         state.nextLogId,
@@ -618,7 +655,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         state.tick,
         'ECON',
         'shop',
-        `CPD ampliado a ${nextCfg.name} (-$${cost}) — ${nextCfg.maxCabinets} armarios, ${nextCfg.maxCoolingSlots} A/C, ${nextCfg.maxFloorUps} SAIs`,
+        `${wingDef.name} desbloqueada (-$${cost}) — ${nextCap.maxCabinets} racks, ${nextCap.maxCoolingSlots} A/C, ${nextCap.maxFloorUps} SAIs`,
       );
       const fbRes = appendFeedback(
         state.recentFeedback,
@@ -626,7 +663,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         state.tick,
         'room',
         null,
-        'CPD ampliado!',
+        `+${wingDef.shortName}!`,
         'success',
       );
       return acceptAction(
@@ -636,6 +673,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
           room: {
             ...state.room,
             roomExpansionLevel: nextLevel,
+            unlockedWings: nextWings,
           },
           economy: {
             ...state.economy,
@@ -718,7 +756,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         item.mountType === 'floor' &&
         item.specs.maxUnitsInRoom !== undefined
       ) {
-        const maxFloorTowers = expansionCfg.maxFloorTowers;
+        const maxFloorTowers = campusCap.maxFloorTowers;
         const existingFloorCompute =
           state.hardware.filter((u) => u.hardwareId === item.id).length +
           state.pendingDeliveries.filter((d) => d.hardwareId === item.id).length;
@@ -732,7 +770,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       }
 
       if (item.specs.kind === 'cooling') {
-        const maxCoolingSlots = expansionCfg.maxCoolingSlots;
+        const maxCoolingSlots = campusCap.maxCoolingSlots;
         const existingCooling =
           state.hardware.filter((u) => u.category === 'cooling').length +
           state.pendingDeliveries.filter(
@@ -752,7 +790,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
         item.specs.networkRole === 'perimeter' &&
         item.specs.maxUnitsInRoom !== undefined
       ) {
-        const maxPerimeter = expansionCfg.maxFirewalls;
+        const maxPerimeter = campusCap.maxFirewalls;
         const existingPerimeter =
           state.hardware.filter((u) => u.hardwareId === item.id).length +
           state.pendingDeliveries.filter((d) => d.hardwareId === item.id)
@@ -767,7 +805,7 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
       }
 
       if (item.mountType === 'power_zone') {
-        const maxFloorUps = expansionCfg.maxFloorUps;
+        const maxFloorUps = campusCap.maxFloorUps;
         const existingFloorUps =
           state.hardware.filter(
             (u) => HARDWARE_BY_ID[u.hardwareId].mountType === 'power_zone',
@@ -4917,11 +4955,11 @@ function applyActionCore(state: GameState, action: GameAction): GameState {
           `Investiga ${TECH_BY_ID[nodeSpec.requiredTechId]?.name ?? nodeSpec.requiredTechId} para este Blueprint`,
         );
       }
-      if (state.racks.length >= expansionCfg.maxCabinets) {
+      if (state.racks.length >= campusCap.maxCabinets) {
         return rejectAction(
           state,
           action,
-          `Límite de armarios alcanzado (${expansionCfg.maxCabinets})`,
+          `Límite de armarios alcanzado (${campusCap.maxCabinets})`,
         );
       }
 

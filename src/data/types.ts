@@ -32,6 +32,29 @@ export interface RoomExpansionDefinition {
   readonly maxFloorTowers: number;
 }
 
+export type RoomWingId =
+  | 'wing_core'
+  | 'wing_east'
+  | 'wing_south'
+  | 'wing_southeast';
+
+export interface RoomWingDefinition {
+  readonly id: RoomWingId;
+  readonly name: string;
+  readonly shortName: string;
+  readonly description: string;
+  readonly originGx: number;
+  readonly originGy: number;
+  readonly size: number;
+  readonly purchaseCost: number;
+  readonly prerequisites: readonly RoomWingId[];
+  readonly bonusCabinets: number;
+  readonly bonusCoolingSlots: number;
+  readonly bonusFloorUps: number;
+  readonly bonusFirewalls: number;
+  readonly bonusFloorTowers: number;
+}
+
 export type HardwareCategory = 'compute' | 'network' | 'cooling' | 'power';
 
 export type HardwareId =

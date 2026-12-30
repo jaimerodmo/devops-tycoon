@@ -24,6 +24,7 @@ import type {
   RackCabinetId,
   RoomExpansionLevel,
   RoomTier,
+  RoomWingId,
   RunbookRuleId,
   SlaTierId,
   SprintOkrId,
@@ -241,6 +242,7 @@ export interface EngineerState {
 export interface RoomState {
   readonly roomTier: RoomTier;
   readonly roomExpansionLevel: RoomExpansionLevel;
+  readonly unlockedWings: readonly RoomWingId[];
   readonly maxRackUnits: number;
   readonly usedRackUnits: number;
   readonly pendingRackUnits: number;
@@ -771,7 +773,7 @@ export interface PrestigeState {
  * v12 (Phase 4 v2.0 Gold Master): adds okrs (Sprint OKRs), prestige (Nuevo Campus),
  * and offlineHandover (Parte de Cambio de Turno), plus Eras 3-4 content.
  */
-export const CURRENT_SAVE_VERSION = 12;
+export const CURRENT_SAVE_VERSION = 13;
 
 /**
  * Complete, immutable, JSON-serializable simulation state for DevOps Tycoon.
@@ -878,6 +880,7 @@ export type GameAction =
   | { readonly type: 'SELL_RACK_CABINET'; readonly rackId: string }
   | { readonly type: 'BUY_POWER_ZONE_UPGRADE' }
   | { readonly type: 'BUY_ROOM_EXPANSION' }
+  | { readonly type: 'BUY_ROOM_WING'; readonly wingId: RoomWingId }
   | {
       readonly type: 'BUY_HARDWARE';
       readonly hardwareId: HardwareId;

@@ -1,5 +1,11 @@
 import type { Graphics } from 'pixi.js';
-import type { RoomExpansionLevel } from '../data/index.ts';
+import {
+  CANONICAL_WING_UNLOCK_ORDER,
+  ROOM_WINGS_BY_ID,
+  WING_SIZE,
+  type RoomExpansionLevel,
+  type RoomWingId,
+} from '../data/index.ts';
 
 export interface Point2D {
   readonly x: number;
@@ -17,6 +23,7 @@ export interface FloorSlot {
   readonly gy: number;
   readonly zone: 'compute' | 'network' | 'cooling' | 'power';
   readonly label: string;
+  readonly wingId?: RoomWingId;
 }
 
 export interface OfficeBounds {
@@ -36,9 +43,25 @@ export interface ColdAisleBounds {
   readonly glassAlpha: number;
 }
 
+export interface AisleCluster {
+  readonly id: string;
+  readonly wingId: RoomWingId;
+  readonly backRowGy: number;
+  readonly frontRowGy: number;
+  readonly gxStart: number;
+  readonly gxEnd: number;
+  readonly backRowSlotIds: readonly string[];
+  readonly frontRowSlotIds: readonly string[];
+  readonly grateTiles: readonly GridPoint[];
+  readonly containmentBounds: ColdAisleBounds;
+}
+
 export interface RoomLayout {
   readonly level: RoomExpansionLevel;
   readonly gridSize: number;
+  readonly maxGx: number;
+  readonly maxGy: number;
+  readonly unlockedWings: readonly RoomWingId[];
   readonly officeBounds: OfficeBounds;
   readonly officeDoorGx: number;
   readonly deskTile: GridPoint;
@@ -55,6 +78,7 @@ export interface RoomLayout {
   readonly rackSlots: readonly FloorSlot[];
   readonly towerSlots: readonly FloorSlot[];
   readonly powerSlots: readonly FloorSlot[];
+  readonly aisleClusters: readonly AisleCluster[];
   readonly coldAisleGrateTiles: readonly GridPoint[];
   readonly coldAisleBounds: ColdAisleBounds | null;
 }
@@ -76,37 +100,12 @@ export const WALL_HEIGHT = 96;
  */
 export const RACK_CABINET_HEIGHT = 104;
 
-function buildContiguousRackSlots(
-  rows: readonly { readonly gy: number; readonly gxStart: number; readonly count: number; readonly rowLabel: string }[],
-): readonly FloorSlot[] {
-  const slots: FloorSlot[] = [];
-  let idx = 1;
-  for (const row of rows) {
-    for (let i = 0; i < row.count; i++) {
-      slots.push({
-        id: `srv_${idx++}`,
-        gx: row.gxStart + i,
-        gy: row.gy,
-        zone: 'compute',
-        label: `${row.rowLabel}-${String.fromCharCode(65 + i)}`,
-      });
-    }
-  }
-  return slots;
-}
-
-function buildTowerSlots(coords: readonly [number, number][]): readonly FloorSlot[] {
-  return coords.map(([gx, gy], i) => ({
-    id: `twr_${i + 1}`,
-    gx,
-    gy,
-    zone: 'compute',
-    label: `T-${i + 1}`,
-  }));
-}
-
 function buildGrateRects(
-  rects: readonly { readonly gxStart: number; readonly gxEnd: number; readonly gyList: readonly number[] }[],
+  rects: readonly {
+    readonly gxStart: number;
+    readonly gxEnd: number;
+    readonly gyList: readonly number[];
+  }[],
 ): readonly GridPoint[] {
   const out: GridPoint[] = [];
   for (const r of rects) {
@@ -119,62 +118,285 @@ function buildGrateRects(
   return out;
 }
 
-const ROOM_LAYOUTS: Readonly<Record<RoomExpansionLevel, RoomLayout>> = {
-  0: {
-    level: 0,
-    gridSize: 10,
-    officeBounds: { minGx: 6, maxGx: 9, minGy: 7, maxGy: 9 },
-    officeDoorGx: 6,
-    deskTile: { gx: 8, gy: 8 },
-    deskStandTile: { gx: 7, gy: 8 },
-    deskSeatTile: { gx: 8.18, gy: 8.65 },
-    doorWallGy: 5.0,
-    doorOutsideTile: { gx: -0.62, gy: 5.0 },
-    doorEntryTile: { gx: 0.15, gy: 5.0 },
-    doorPickupTile: { gx: 2.0, gy: 5.0 },
-    doorReceptionSlots: [
-      { gx: 0.6, gy: 4.3 },
-      { gx: 1.5, gy: 4.3 },
-      { gx: 0.6, gy: 5.0 },
-      { gx: 1.5, gy: 5.0 },
-      { gx: 0.6, gy: 5.7 },
-      { gx: 1.5, gy: 5.7 },
-    ],
-    electricalPanelGx: 2.0,
+interface WingLayoutSlice {
+  readonly wingId: RoomWingId;
+  readonly networkSlots: readonly FloorSlot[];
+  readonly coolingSlots: readonly FloorSlot[];
+  readonly towerSlots: readonly FloorSlot[];
+  readonly powerSlots: readonly FloorSlot[];
+  readonly rackSlots: readonly FloorSlot[];
+  readonly cluster: AisleCluster;
+}
+
+function buildAisleClusterAndSlots(params: {
+  readonly id: string;
+  readonly wingId: RoomWingId;
+  readonly backRowGy: number;
+  readonly gxStart: number;
+  readonly count: number;
+  readonly backRowLabel: string;
+  readonly frontRowLabel: string;
+  readonly slotIndexStart: number;
+}): { readonly cluster: AisleCluster; readonly slots: readonly FloorSlot[] } {
+  const {
+    id,
+    wingId,
+    backRowGy,
+    gxStart,
+    count,
+    backRowLabel,
+    frontRowLabel,
+    slotIndexStart,
+  } = params;
+  // Strict regulation: exact 2-tile cold aisle between facing rows (frontRowGy = backRowGy + 3)
+  const frontRowGy = backRowGy + 3;
+  const gxEnd = gxStart + count - 1;
+  const slots: FloorSlot[] = [];
+  const backRowSlotIds: string[] = [];
+  const frontRowSlotIds: string[] = [];
+  let idx = slotIndexStart;
+
+  for (let i = 0; i < count; i++) {
+    const slotId = `srv_${idx++}`;
+    backRowSlotIds.push(slotId);
+    slots.push({
+      id: slotId,
+      gx: gxStart + i,
+      gy: backRowGy,
+      zone: 'compute',
+      label: `${backRowLabel}-${String.fromCharCode(65 + i)}`,
+      wingId,
+    });
+  }
+  for (let i = 0; i < count; i++) {
+    const slotId = `srv_${idx++}`;
+    frontRowSlotIds.push(slotId);
+    slots.push({
+      id: slotId,
+      gx: gxStart + i,
+      gy: frontRowGy,
+      zone: 'compute',
+      label: `${frontRowLabel}-${String.fromCharCode(65 + i)}`,
+      wingId,
+    });
+  }
+
+  const grateTiles = buildGrateRects([
+    { gxStart, gxEnd, gyList: [backRowGy + 1, backRowGy + 2] },
+  ]);
+
+  const containmentBounds: ColdAisleBounds = {
+    gxMin: gxStart - 0.48,
+    gxMax: gxEnd + 0.48,
+    gyMin: backRowGy + 0.52,
+    gyMax: frontRowGy - 0.52,
+    roofElevation: RACK_CABINET_HEIGHT,
+    // Occluded behind frontRow racks (frontRow leftmost zIndex = gxStart + frontRowGy)
+    backZIndex: gxStart + frontRowGy - 0.05,
+    glassAlpha: 0.11,
+  };
+
+  return {
+    slots,
+    cluster: {
+      id,
+      wingId,
+      backRowGy,
+      frontRowGy,
+      gxStart,
+      gxEnd,
+      backRowSlotIds,
+      frontRowSlotIds,
+      grateTiles,
+      containmentBounds,
+    },
+  };
+}
+
+const WING_CORE_CLUSTER = buildAisleClusterAndSlots({
+  id: 'cluster_core_1',
+  wingId: 'wing_core',
+  backRowGy: 2,
+  gxStart: 4,
+  count: 4,
+  backRowLabel: 'R1',
+  frontRowLabel: 'R2',
+  slotIndexStart: 1,
+});
+
+const WING_EAST_CLUSTER = buildAisleClusterAndSlots({
+  id: 'cluster_east_1',
+  wingId: 'wing_east',
+  backRowGy: 2,
+  gxStart: 15,
+  count: 4,
+  backRowLabel: 'R3',
+  frontRowLabel: 'R4',
+  slotIndexStart: 9,
+});
+
+const WING_SOUTH_CLUSTER = buildAisleClusterAndSlots({
+  id: 'cluster_south_1',
+  wingId: 'wing_south',
+  backRowGy: 14,
+  gxStart: 4,
+  count: 4,
+  backRowLabel: 'R5',
+  frontRowLabel: 'R6',
+  slotIndexStart: 17,
+});
+
+const WING_SE_CLUSTER = buildAisleClusterAndSlots({
+  id: 'cluster_se_1',
+  wingId: 'wing_southeast',
+  backRowGy: 14,
+  gxStart: 15,
+  count: 4,
+  backRowLabel: 'R7',
+  frontRowLabel: 'R8',
+  slotIndexStart: 25,
+});
+
+const WING_SLICES: Readonly<Record<RoomWingId, WingLayoutSlice>> = {
+  wing_core: {
+    wingId: 'wing_core',
     networkSlots: [
-      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
-      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
+      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1', wingId: 'wing_core' },
+      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2', wingId: 'wing_core' },
     ],
     coolingSlots: [
-      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
-      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
+      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1', wingId: 'wing_core' },
+      { id: 'ac_2', gx: 7, gy: 0, zone: 'cooling', label: 'A/C-2', wingId: 'wing_core' },
     ],
-    rackSlots: buildContiguousRackSlots([
-      { gy: 2, gxStart: 3, count: 4, rowLabel: 'R1' },
-    ]),
-    towerSlots: buildTowerSlots([
-      [3, 4],
-      [4, 4],
-      [5, 4],
-      [6, 4],
-    ]),
+    towerSlots: [
+      { id: 'twr_1', gx: 10, gy: 2, zone: 'compute', label: 'T-1', wingId: 'wing_core' },
+      { id: 'twr_2', gx: 10, gy: 3, zone: 'compute', label: 'T-2', wingId: 'wing_core' },
+      { id: 'twr_3', gx: 10, gy: 4, zone: 'compute', label: 'T-3', wingId: 'wing_core' },
+      { id: 'twr_4', gx: 10, gy: 5, zone: 'compute', label: 'T-4', wingId: 'wing_core' },
+    ],
     powerSlots: [
-      { id: 'ups_1', gx: 1, gy: 8, zone: 'power', label: 'SAI-1' },
-      { id: 'ups_2', gx: 3, gy: 8, zone: 'power', label: 'SAI-2' },
+      { id: 'ups_1', gx: 1, gy: 9, zone: 'power', label: 'SAI-1', wingId: 'wing_core' },
+      { id: 'ups_2', gx: 4, gy: 9, zone: 'power', label: 'SAI-2', wingId: 'wing_core' },
     ],
-    coldAisleGrateTiles: buildGrateRects([
-      { gxStart: 3, gxEnd: 6, gyList: [3] },
-    ]),
-    coldAisleBounds: null,
+    rackSlots: WING_CORE_CLUSTER.slots,
+    cluster: WING_CORE_CLUSTER.cluster,
   },
-  1: {
-    level: 1,
-    gridSize: 12,
+  wing_east: {
+    wingId: 'wing_east',
+    networkSlots: [],
+    coolingSlots: [
+      { id: 'ac_3', gx: 13, gy: 0, zone: 'cooling', label: 'A/C-3', wingId: 'wing_east' },
+      { id: 'ac_4', gx: 16, gy: 0, zone: 'cooling', label: 'A/C-4', wingId: 'wing_east' },
+      { id: 'ac_5', gx: 19, gy: 0, zone: 'cooling', label: 'A/C-5', wingId: 'wing_east' },
+      { id: 'ac_6', gx: 22, gy: 0, zone: 'cooling', label: 'A/C-6', wingId: 'wing_east' },
+    ],
+    towerSlots: [
+      { id: 'twr_5', gx: 21, gy: 2, zone: 'compute', label: 'T-5', wingId: 'wing_east' },
+      { id: 'twr_6', gx: 21, gy: 3, zone: 'compute', label: 'T-6', wingId: 'wing_east' },
+    ],
+    powerSlots: [],
+    rackSlots: WING_EAST_CLUSTER.slots,
+    cluster: WING_EAST_CLUSTER.cluster,
+  },
+  wing_south: {
+    wingId: 'wing_south',
+    networkSlots: [
+      { id: 'net_3', gx: 0, gy: 13, zone: 'network', label: 'FW-3', wingId: 'wing_south' },
+      { id: 'net_4', gx: 0, gy: 14, zone: 'network', label: 'FW-4', wingId: 'wing_south' },
+    ],
+    coolingSlots: [],
+    towerSlots: [
+      { id: 'twr_7', gx: 10, gy: 14, zone: 'compute', label: 'T-7', wingId: 'wing_south' },
+      { id: 'twr_8', gx: 10, gy: 15, zone: 'compute', label: 'T-8', wingId: 'wing_south' },
+    ],
+    powerSlots: [
+      { id: 'ups_3', gx: 1, gy: 20, zone: 'power', label: 'SAI-3', wingId: 'wing_south' },
+      { id: 'ups_4', gx: 4, gy: 20, zone: 'power', label: 'SAI-4', wingId: 'wing_south' },
+      { id: 'ups_5', gx: 1, gy: 22, zone: 'power', label: 'SAI-5', wingId: 'wing_south' },
+      { id: 'ups_6', gx: 4, gy: 22, zone: 'power', label: 'SAI-6', wingId: 'wing_south' },
+    ],
+    rackSlots: WING_SOUTH_CLUSTER.slots,
+    cluster: WING_SOUTH_CLUSTER.cluster,
+  },
+  wing_southeast: {
+    wingId: 'wing_southeast',
+    networkSlots: [],
+    coolingSlots: [],
+    towerSlots: [
+      { id: 'twr_9', gx: 21, gy: 14, zone: 'compute', label: 'T-9', wingId: 'wing_southeast' },
+      { id: 'twr_10', gx: 21, gy: 15, zone: 'compute', label: 'T-10', wingId: 'wing_southeast' },
+    ],
+    powerSlots: [
+      { id: 'ups_7', gx: 15, gy: 20, zone: 'power', label: 'SAI-7', wingId: 'wing_southeast' },
+      { id: 'ups_8', gx: 18, gy: 20, zone: 'power', label: 'SAI-8', wingId: 'wing_southeast' },
+    ],
+    rackSlots: WING_SE_CLUSTER.slots,
+    cluster: WING_SE_CLUSTER.cluster,
+  },
+};
+
+function normalizeWingOrderForLayout(
+  wings: readonly RoomWingId[],
+): readonly RoomWingId[] {
+  const ordered: RoomWingId[] = ['wing_core'];
+  const seen = new Set<RoomWingId>(ordered);
+  for (const w of wings) {
+    if (w in WING_SLICES && !seen.has(w)) {
+      ordered.push(w);
+      seen.add(w);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Builds the immutable world-coordinate RoomLayout for any ordered list of unlocked wings.
+ * ZERO SHIFT invariant: every wing appends its fixed slots in chronological unlock order,
+ * so previously installed hardware NEVER moves when a new adjacent wing is purchased.
+ */
+export function getCampusLayout(unlockedWings: readonly RoomWingId[]): RoomLayout {
+  const ordered = normalizeWingOrderForLayout(unlockedWings);
+  const networkSlots: FloorSlot[] = [];
+  const coolingSlots: FloorSlot[] = [];
+  const rackSlots: FloorSlot[] = [];
+  const towerSlots: FloorSlot[] = [];
+  const powerSlots: FloorSlot[] = [];
+  const aisleClusters: AisleCluster[] = [];
+  const coldAisleGrateTiles: GridPoint[] = [];
+
+  let maxGx = WING_SIZE;
+  let maxGy = WING_SIZE;
+
+  for (const wingId of ordered) {
+    const def = ROOM_WINGS_BY_ID[wingId];
+    maxGx = Math.max(maxGx, def.originGx + def.size);
+    maxGy = Math.max(maxGy, def.originGy + def.size);
+
+    const slice = WING_SLICES[wingId];
+    networkSlots.push(...slice.networkSlots);
+    coolingSlots.push(...slice.coolingSlots);
+    rackSlots.push(...slice.rackSlots);
+    towerSlots.push(...slice.towerSlots);
+    powerSlots.push(...slice.powerSlots);
+    aisleClusters.push(slice.cluster);
+    coldAisleGrateTiles.push(...slice.cluster.grateTiles);
+  }
+
+  const level = Math.min(3, Math.max(0, ordered.length - 1)) as RoomExpansionLevel;
+
+  return {
+    level,
+    gridSize: Math.max(maxGx, maxGy),
+    maxGx,
+    maxGy,
+    unlockedWings: ordered,
+    // Fixed DevOps Office inside Ala Core (immutable coordinates)
     officeBounds: { minGx: 8, maxGx: 11, minGy: 8, maxGy: 11 },
     officeDoorGx: 8,
     deskTile: { gx: 10, gy: 9 },
     deskStandTile: { gx: 9, gy: 9 },
     deskSeatTile: { gx: 10.18, gy: 9.65 },
+    // Fixed Blast Door & Reception zone on Back-Left Wall of Ala Core
     doorWallGy: 5.5,
     doorOutsideTile: { gx: -0.62, gy: 5.5 },
     doorEntryTile: { gx: 0.15, gy: 5.5 },
@@ -187,195 +409,84 @@ const ROOM_LAYOUTS: Readonly<Record<RoomExpansionLevel, RoomLayout>> = {
       { gx: 0.6, gy: 6.3 },
       { gx: 1.5, gy: 6.3 },
     ],
-    electricalPanelGx: 2.0,
-    networkSlots: [
-      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
-      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
-      { id: 'net_3', gx: 0, gy: 3, zone: 'network', label: 'FW-3' },
-    ],
-    coolingSlots: [
-      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
-      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
-      { id: 'ac_3', gx: 8, gy: 0, zone: 'cooling', label: 'A/C-3' },
-    ],
-    rackSlots: buildContiguousRackSlots([
-      { gy: 2, gxStart: 4, count: 4, rowLabel: 'R1' },
-      { gy: 5, gxStart: 4, count: 4, rowLabel: 'R2' },
-    ]),
-    towerSlots: buildTowerSlots([
-      [3, 7],
-      [4, 7],
-      [5, 7],
-      [6, 7],
-      [7, 7],
-    ]),
-    powerSlots: [
-      { id: 'ups_1', gx: 1, gy: 8, zone: 'power', label: 'SAI-1' },
-      { id: 'ups_2', gx: 1, gy: 10, zone: 'power', label: 'SAI-2' },
-      { id: 'ups_3', gx: 4, gy: 10, zone: 'power', label: 'SAI-3' },
-    ],
-    coldAisleGrateTiles: buildGrateRects([
-      { gxStart: 4, gxEnd: 7, gyList: [3, 4] },
-    ]),
-    coldAisleBounds: {
-      gxMin: 3.52,
-      gxMax: 7.48,
-      gyMin: 2.52,
-      gyMax: 4.48,
-      roofElevation: RACK_CABINET_HEIGHT,
-      backZIndex: 8.95,
-      glassAlpha: 0.11,
-    },
-  },
-  2: {
-    level: 2,
-    gridSize: 14,
-    officeBounds: { minGx: 9, maxGx: 13, minGy: 10, maxGy: 13 },
-    officeDoorGx: 9,
-    deskTile: { gx: 11, gy: 11 },
-    deskStandTile: { gx: 10, gy: 11 },
-    deskSeatTile: { gx: 11.18, gy: 11.65 },
-    doorWallGy: 6.5,
-    doorOutsideTile: { gx: -0.62, gy: 6.5 },
-    doorEntryTile: { gx: 0.15, gy: 6.5 },
-    doorPickupTile: { gx: 2.2, gy: 6.5 },
-    doorReceptionSlots: [
-      { gx: 0.6, gy: 5.5 },
-      { gx: 1.5, gy: 5.5 },
-      { gx: 0.6, gy: 6.4 },
-      { gx: 1.5, gy: 6.4 },
-      { gx: 0.6, gy: 7.3 },
-      { gx: 1.5, gy: 7.3 },
-    ],
-    electricalPanelGx: 2.0,
-    networkSlots: [
-      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
-      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
-      { id: 'net_3', gx: 0, gy: 3, zone: 'network', label: 'FW-3' },
-      { id: 'net_4', gx: 0, gy: 4, zone: 'network', label: 'FW-4' },
-    ],
-    coolingSlots: [
-      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
-      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
-      { id: 'ac_3', gx: 8, gy: 0, zone: 'cooling', label: 'A/C-3' },
-      { id: 'ac_4', gx: 10, gy: 0, zone: 'cooling', label: 'A/C-4' },
-    ],
-    rackSlots: buildContiguousRackSlots([
-      { gy: 3, gxStart: 5, count: 4, rowLabel: 'R1' },
-      { gy: 6, gxStart: 5, count: 4, rowLabel: 'R2' },
-      { gy: 8, gxStart: 5, count: 4, rowLabel: 'R3' },
-    ]),
-    towerSlots: buildTowerSlots([
-      [10, 3],
-      [10, 4],
-      [10, 5],
-      [10, 6],
-      [10, 7],
-      [10, 8],
-    ]),
-    powerSlots: [
-      { id: 'ups_1', gx: 1, gy: 10, zone: 'power', label: 'SAI-1' },
-      { id: 'ups_2', gx: 4, gy: 10, zone: 'power', label: 'SAI-2' },
-      { id: 'ups_3', gx: 1, gy: 12, zone: 'power', label: 'SAI-3' },
-      { id: 'ups_4', gx: 4, gy: 12, zone: 'power', label: 'SAI-4' },
-    ],
-    coldAisleGrateTiles: buildGrateRects([
-      { gxStart: 5, gxEnd: 8, gyList: [4, 5, 7] },
-    ]),
-    coldAisleBounds: {
-      gxMin: 4.52,
-      gxMax: 8.48,
-      gyMin: 3.52,
-      gyMax: 5.48,
-      roofElevation: RACK_CABINET_HEIGHT,
-      backZIndex: 9.95,
-      glassAlpha: 0.11,
-    },
-  },
-  3: {
-    level: 3,
-    gridSize: 16,
-    officeBounds: { minGx: 11, maxGx: 15, minGy: 12, maxGy: 15 },
-    officeDoorGx: 11,
-    deskTile: { gx: 13, gy: 13 },
-    deskStandTile: { gx: 12, gy: 13 },
-    deskSeatTile: { gx: 13.18, gy: 13.65 },
-    doorWallGy: 7.0,
-    doorOutsideTile: { gx: -0.62, gy: 7.0 },
-    doorEntryTile: { gx: 0.15, gy: 7.0 },
-    doorPickupTile: { gx: 2.2, gy: 7.0 },
-    doorReceptionSlots: [
-      { gx: 0.6, gy: 6.0 },
-      { gx: 1.5, gy: 6.0 },
-      { gx: 0.6, gy: 6.9 },
-      { gx: 1.5, gy: 6.9 },
-      { gx: 0.6, gy: 7.8 },
-      { gx: 1.5, gy: 7.8 },
-    ],
-    electricalPanelGx: 2.0,
-    networkSlots: [
-      { id: 'net_1', gx: 0, gy: 1, zone: 'network', label: 'FW-1' },
-      { id: 'net_2', gx: 0, gy: 2, zone: 'network', label: 'FW-2' },
-      { id: 'net_3', gx: 0, gy: 3, zone: 'network', label: 'FW-3' },
-      { id: 'net_4', gx: 0, gy: 4, zone: 'network', label: 'FW-4' },
-    ],
-    coolingSlots: [
-      { id: 'ac_1', gx: 4, gy: 0, zone: 'cooling', label: 'A/C-1' },
-      { id: 'ac_2', gx: 6, gy: 0, zone: 'cooling', label: 'A/C-2' },
-      { id: 'ac_3', gx: 8, gy: 0, zone: 'cooling', label: 'A/C-3' },
-      { id: 'ac_4', gx: 10, gy: 0, zone: 'cooling', label: 'A/C-4' },
-      { id: 'ac_5', gx: 12, gy: 0, zone: 'cooling', label: 'A/C-5' },
-      { id: 'ac_6', gx: 14, gy: 0, zone: 'cooling', label: 'A/C-6' },
-    ],
-    rackSlots: buildContiguousRackSlots([
-      { gy: 2, gxStart: 5, count: 4, rowLabel: 'R1' },
-      { gy: 5, gxStart: 5, count: 4, rowLabel: 'R2' },
-      { gy: 7, gxStart: 5, count: 4, rowLabel: 'R3' },
-      { gy: 9, gxStart: 5, count: 4, rowLabel: 'R4' },
-    ]),
-    towerSlots: buildTowerSlots([
-      [11, 2],
-      [11, 3],
-      [11, 4],
-      [11, 5],
-      [11, 6],
-      [11, 7],
-      [11, 8],
-      [11, 9],
-    ]),
-    powerSlots: [
-      { id: 'ups_1', gx: 1, gy: 11, zone: 'power', label: 'SAI-1' },
-      { id: 'ups_2', gx: 4, gy: 11, zone: 'power', label: 'SAI-2' },
-      { id: 'ups_3', gx: 7, gy: 11, zone: 'power', label: 'SAI-3' },
-      { id: 'ups_4', gx: 1, gy: 13, zone: 'power', label: 'SAI-4' },
-      { id: 'ups_5', gx: 4, gy: 13, zone: 'power', label: 'SAI-5' },
-      { id: 'ups_6', gx: 7, gy: 13, zone: 'power', label: 'SAI-6' },
-    ],
-    coldAisleGrateTiles: buildGrateRects([
-      { gxStart: 5, gxEnd: 8, gyList: [3, 4, 8] },
-    ]),
-    coldAisleBounds: {
-      gxMin: 4.52,
-      gxMax: 8.48,
-      gyMin: 2.52,
-      gyMax: 4.48,
-      roofElevation: RACK_CABINET_HEIGHT,
-      backZIndex: 8.95,
-      glassAlpha: 0.11,
-    },
-  },
-};
-
-export function getRoomLayout(level: RoomExpansionLevel): RoomLayout {
-  return ROOM_LAYOUTS[level] ?? ROOM_LAYOUTS[0];
+    electricalPanelGx: 0.95,
+    networkSlots,
+    coolingSlots,
+    rackSlots,
+    towerSlots,
+    powerSlots,
+    aisleClusters,
+    coldAisleGrateTiles,
+    coldAisleBounds: aisleClusters[0]?.containmentBounds ?? null,
+  };
 }
 
-const DEFAULT_LAYOUT = ROOM_LAYOUTS[2];
+/**
+ * Returns the fixed-coordinate campus layout for a legacy RoomExpansionLevel (0..3).
+ */
+export function getRoomLayout(level: RoomExpansionLevel): RoomLayout {
+  const safeLevel = Math.max(0, Math.min(3, level));
+  return getCampusLayout(CANONICAL_WING_UNLOCK_ORDER.slice(0, safeLevel + 1));
+}
 
 /**
- * DevOps Office / Breakroom zone occupying the front-right corner of the default 14x14 diorama.
+ * Returns true iff continuous/integer tile (gx, gy) lies strictly within any unlocked wing.
+ * Correctly handles the L-shaped campus (core + east + south without southeast).
  */
-export const OFFICE_BOUNDS = DEFAULT_LAYOUT.officeBounds;
+export function isTileInCampus(
+  gx: number,
+  gy: number,
+  layout: RoomLayout,
+): boolean {
+  const rx = Math.round(gx);
+  const ry = Math.round(gy);
+  for (const wingId of layout.unlockedWings) {
+    const def = ROOM_WINGS_BY_ID[wingId];
+    if (
+      rx >= def.originGx &&
+      rx < def.originGx + def.size &&
+      ry >= def.originGy &&
+      ry < def.originGy + def.size
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns every AisleCluster in the unlocked campus that has racks installed in BOTH
+ * its backRow and frontRow (eligible for Cold Aisle Containment glazing).
+ */
+export function getActiveContainmentClusters(
+  layout: RoomLayout,
+  installedRackCount: number,
+  hasColdAisleContainment: boolean,
+): readonly AisleCluster[] {
+  if (!hasColdAisleContainment || installedRackCount <= 0) {
+    return [];
+  }
+  const activeSlotIds = new Set(
+    layout.rackSlots.slice(0, Math.min(installedRackCount, layout.rackSlots.length)).map((s) => s.id),
+  );
+  return layout.aisleClusters.filter(
+    (cluster) =>
+      cluster.backRowSlotIds.some((id) => activeSlotIds.has(id)) &&
+      cluster.frontRowSlotIds.some((id) => activeSlotIds.has(id)),
+  );
+}
+
+/**
+ * Legacy default layout snapshot kept for compatibility with existing Phase 1/2/3 tests.
+ */
+const LEGACY_DEFAULT_OFFICE_BOUNDS: OfficeBounds = {
+  minGx: 9,
+  maxGx: 13,
+  minGy: 10,
+  maxGy: 13,
+};
+
+export const OFFICE_BOUNDS: OfficeBounds = LEGACY_DEFAULT_OFFICE_BOUNDS;
 
 export const OFFICE_TILES: readonly GridPoint[] = (() => {
   const tiles: GridPoint[] = [];
@@ -386,6 +497,8 @@ export const OFFICE_TILES: readonly GridPoint[] = (() => {
   }
   return tiles;
 })();
+
+const LEGACY_DEFAULT_LAYOUT: RoomLayout = getCampusLayout(['wing_core']);
 
 export function isOfficeTileInLayout(
   gx: number,
@@ -401,7 +514,12 @@ export function isOfficeTileInLayout(
 }
 
 export function isOfficeTile(gx: number, gy: number): boolean {
-  return isOfficeTileInLayout(gx, gy, DEFAULT_LAYOUT);
+  return (
+    gx >= LEGACY_DEFAULT_OFFICE_BOUNDS.minGx &&
+    gx <= LEGACY_DEFAULT_OFFICE_BOUNDS.maxGx &&
+    gy >= LEGACY_DEFAULT_OFFICE_BOUNDS.minGy &&
+    gy <= LEGACY_DEFAULT_OFFICE_BOUNDS.maxGy
+  );
 }
 
 /**
@@ -415,7 +533,7 @@ export function isOfficePartitionEdgeBlocked(
   ay: number,
   bx: number,
   by: number,
-  layout: RoomLayout = DEFAULT_LAYOUT,
+  layout: RoomLayout = LEGACY_DEFAULT_LAYOUT,
 ): boolean {
   const aIn = isOfficeTileInLayout(ax, ay, layout);
   const bIn = isOfficeTileInLayout(bx, by, layout);
@@ -437,17 +555,24 @@ export function isColdAisleGrateTileInLayout(
 }
 
 /**
- * 2-tile wide perforated cold-aisle grates located strictly between Row 1 (gy=3) and Row 2 (gy=6)
- * contiguous rack blocks (gx = 5..8) in default 14x14 layout.
+ * Legacy helper for default 14x14 perforated cold-aisle grates.
  */
 export function isColdAisleGrateTile(gx: number, gy: number): boolean {
   return (gy === 4 || gy === 5) && gx >= 5 && gx <= 8;
 }
 
 /**
- * Exact Cold Aisle Containment geometry for default 14x14 layout.
+ * Cold Aisle Containment geometry for Ala Core's primary cluster.
  */
-export const COLD_AISLE_BOUNDS: ColdAisleBounds = DEFAULT_LAYOUT.coldAisleBounds!;
+export const COLD_AISLE_BOUNDS: ColdAisleBounds = {
+  gxMin: 4.52,
+  gxMax: 8.48,
+  gyMin: 3.52,
+  gyMax: 5.48,
+  roofElevation: RACK_CABINET_HEIGHT,
+  backZIndex: 9.95,
+  glassAlpha: 0.11,
+};
 
 /**
  * Overhead metallic ladder cable tray elevations and rack roof drop geometry:
@@ -542,7 +667,7 @@ export function getReceptionSlotPosition(
  * - Front-Left Power Bay (gx = 2, 4; gy = 10, 12): Yellow generators / Floor UPS (0U), strictly >= 1 tile inside outer floor edges
  * - Front-Right Office (gx = 9..13, gy = 10..13): Warm DevOps Office / Breakroom with cutaway partition & doorway
  */
-export const NETWORK_SLOTS: readonly FloorSlot[] = DEFAULT_LAYOUT.networkSlots;
+export const NETWORK_SLOTS: readonly FloorSlot[] = LEGACY_DEFAULT_LAYOUT.networkSlots;
 
 export type TacticalViewLens = 'normal' | 'thermal' | 'electrical';
 
@@ -764,7 +889,7 @@ export function findAdjacentWalkableTile(
   targetGx: number,
   targetGy: number,
   blocked: ReadonlySet<string>,
-  layout: RoomLayout = DEFAULT_LAYOUT,
+  layout: RoomLayout = LEGACY_DEFAULT_LAYOUT,
 ): GridPoint {
   const candidates: readonly GridPoint[] = [
     { gx: targetGx, gy: targetGy + 1 },
@@ -777,10 +902,7 @@ export function findAdjacentWalkableTile(
 
   for (const c of candidates) {
     if (
-      c.gx >= 0 &&
-      c.gx < layout.gridSize &&
-      c.gy >= 0 &&
-      c.gy < layout.gridSize &&
+      isTileInCampus(c.gx, c.gy, layout) &&
       !blocked.has(tileKey(c.gx, c.gy)) &&
       !isOfficePartitionEdgeBlocked(targetGx, targetGy, c.gx, c.gy, layout)
     ) {
@@ -792,20 +914,22 @@ export function findAdjacentWalkableTile(
 }
 
 /**
- * Lightweight orthogonal BFS pathfinder respecting blocked hardware tiles and solid
- * DevOps Office partition walls (only the exact office doorway edge is traversable).
+ * Lightweight orthogonal BFS pathfinder respecting unlocked wing boundaries (incl. L-shape),
+ * blocked hardware tiles, and solid DevOps Office partition walls (only the exact office
+ * doorway edge is traversable).
  */
 export function findIsoPath(
   start: GridPoint,
   goal: GridPoint,
   blocked: ReadonlySet<string>,
-  layout: RoomLayout = DEFAULT_LAYOUT,
+  layout: RoomLayout = LEGACY_DEFAULT_LAYOUT,
 ): readonly GridPoint[] {
-  const maxCoord = layout.gridSize - 1;
-  const sx = Math.max(0, Math.min(maxCoord, Math.round(start.gx)));
-  const sy = Math.max(0, Math.min(maxCoord, Math.round(start.gy)));
-  const gx = Math.max(0, Math.min(maxCoord, Math.round(goal.gx)));
-  const gy = Math.max(0, Math.min(maxCoord, Math.round(goal.gy)));
+  const maxGx = layout.maxGx - 1;
+  const maxGy = layout.maxGy - 1;
+  const sx = Math.max(0, Math.min(maxGx, Math.round(start.gx)));
+  const sy = Math.max(0, Math.min(maxGy, Math.round(start.gy)));
+  const gx = Math.max(0, Math.min(maxGx, Math.round(goal.gx)));
+  const gy = Math.max(0, Math.min(maxGy, Math.round(goal.gy)));
 
   if (sx === gx && sy === gy) {
     return [{ gx, gy }];
@@ -835,7 +959,7 @@ export function findIsoPath(
     for (const d of dirs) {
       const nx = cur.gx + d.gx;
       const ny = cur.gy + d.gy;
-      if (nx < 0 || nx >= layout.gridSize || ny < 0 || ny >= layout.gridSize) continue;
+      if (!isTileInCampus(nx, ny, layout)) continue;
       if (isOfficePartitionEdgeBlocked(cur.gx, cur.gy, nx, ny, layout)) continue;
       const key = tileKey(nx, ny);
       if (parent.has(key)) continue;

@@ -5,6 +5,7 @@ import {
   ALL_RUNBOOK_IDS,
   ALL_SPRINT_OKR_IDS,
   BURNOUT_CONFIG,
+  CANONICAL_WING_UNLOCK_ORDER,
   CLIENT_TRUST_CONFIG,
   CONTRACTS_BY_ID,
   CONTRACTS_CONFIG,
@@ -51,6 +52,7 @@ import type {
   RackCabinetId,
   RoomExpansionLevel,
   RoomTier,
+  RoomWingId,
   RunbookRuleId,
   SlaTierId,
   SprintOkrId,
@@ -66,11 +68,13 @@ import { createInitialCrewState } from './crew.ts';
 import {
   computeEraProgress,
   computeMinimumRoomExpansionLevel,
+  computeMinimumUnlockedWings,
   computeRoomResourceUsage,
   deriveHardwareStatus,
   getBurnoutBand,
   getDerivedModifiers,
   getThermalBand,
+  normalizeUnlockedWings,
   syncRacksUsage,
 } from './modifiers.ts';
 import { createInitialOfflineHandoverState } from './offline.ts';
@@ -250,6 +254,7 @@ const VALID_ACTION_TYPES = new Set<GameAction['type']>([
   'SELL_RACK_CABINET',
   'BUY_POWER_ZONE_UPGRADE',
   'BUY_ROOM_EXPANSION',
+  'BUY_ROOM_WING',
   'BUY_HARDWARE',
   'BUY_SERVER',
   'INSTALL_HARDWARE',
@@ -1146,6 +1151,7 @@ function deserializeRoom(
   activeWorldEventElectricityMultiplier: number,
   derivedMinRoomTier: RoomTier,
   derivedMinRoomExpansionLevel: RoomExpansionLevel,
+  derivedMinUnlockedWings: readonly RoomWingId[],
 ): RoomState {
   const src = isRecord(raw) ? raw : {};
   const rawRoomTier =
@@ -1160,9 +1166,22 @@ function deserializeRoom(
     VALID_ROOM_EXPANSION_LEVELS.has(src.roomExpansionLevel as RoomExpansionLevel)
       ? (src.roomExpansionLevel as RoomExpansionLevel)
       : derivedMinRoomExpansionLevel;
-  const roomExpansionLevel = Math.max(
+  const baseExpansionLevel = Math.max(
     rawExpansion,
     derivedMinRoomExpansionLevel,
+  ) as RoomExpansionLevel;
+
+  const rawUnlockedWings = Array.isArray(src.unlockedWings)
+    ? (src.unlockedWings as readonly RoomWingId[])
+    : CANONICAL_WING_UNLOCK_ORDER.slice(0, baseExpansionLevel + 1);
+  const mergedWings = normalizeUnlockedWings([
+    ...rawUnlockedWings,
+    ...derivedMinUnlockedWings,
+  ]);
+  const unlockedWings = mergedWings;
+  const roomExpansionLevel = Math.min(
+    3,
+    Math.max(baseExpansionLevel, unlockedWings.length - 1),
   ) as RoomExpansionLevel;
 
   const temperatureC = Math.max(
@@ -1228,6 +1247,7 @@ function deserializeRoom(
   return {
     roomTier,
     roomExpansionLevel,
+    unlockedWings,
     maxRackUnits: readNonNegInt(src.maxRackUnits, computedUsage.maxRackUnits),
     usedRackUnits: readNonNegInt(
       src.usedRackUnits,
@@ -2284,6 +2304,29 @@ function migrateRawSaveToCurrent(
     };
   }
 
+  // v12 -> v13: migrate legacy roomExpansionLevel (0..3) to modular unlockedWings.
+  if (version < 13) {
+    const rawRoom = isRecord(migrated.room) ? { ...migrated.room } : {};
+    if (!Array.isArray(rawRoom.unlockedWings)) {
+      const legacyLevel =
+        typeof rawRoom.roomExpansionLevel === 'number' &&
+        VALID_ROOM_EXPANSION_LEVELS.has(
+          rawRoom.roomExpansionLevel as RoomExpansionLevel,
+        )
+          ? (rawRoom.roomExpansionLevel as RoomExpansionLevel)
+          : 0;
+      rawRoom.unlockedWings = CANONICAL_WING_UNLOCK_ORDER.slice(
+        0,
+        legacyLevel + 1,
+      );
+    }
+    migrated = {
+      ...migrated,
+      room: rawRoom,
+      saveVersion: 13,
+    };
+  }
+
   return migrated;
 }
 
@@ -2468,7 +2511,7 @@ export function deserializeGameState(raw: unknown): GameState {
     typeof migrated.hasColdAisleContainment === 'boolean'
       ? migrated.hasColdAisleContainment
       : modifiers.coldAisleContainmentUnlocked;
-  const minRequiredExpansion = computeMinimumRoomExpansionLevel({
+  const roomHardwareCounts = {
     racksCount: racks.length,
     floorTowersCount:
       hardware.filter((u) => u.hardwareId === 'hw_tower_recycled').length +
@@ -2490,7 +2533,16 @@ export function deserializeGameState(raw: unknown): GameState {
       hardware.filter((u) => u.hardwareId === 'hw_firewall_edge').length +
       pendingDeliveries.filter((d) => d.hardwareId === 'hw_firewall_edge')
         .length,
-  });
+  };
+  const minRequiredExpansion =
+    computeMinimumRoomExpansionLevel(roomHardwareCounts);
+  const rawMigratedWings = Array.isArray(rawRoomRecord.unlockedWings)
+    ? (rawRoomRecord.unlockedWings as readonly RoomWingId[])
+    : null;
+  const minRequiredWings = computeMinimumUnlockedWings(
+    roomHardwareCounts,
+    rawMigratedWings,
+  );
   const room = deserializeRoom(
     migrated.room,
     defaults.room,
@@ -2501,6 +2553,7 @@ export function deserializeGameState(raw: unknown): GameState {
     activeWorldEvent.electricityMultiplier,
     derivedMinRoomTier,
     minRequiredExpansion,
+    minRequiredWings,
   );
   const traffic = deserializeTraffic(migrated.traffic, defaults.traffic);
   const trafficMetrics = deserializeTrafficMetrics(

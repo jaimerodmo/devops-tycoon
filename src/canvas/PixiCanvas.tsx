@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Application, TextureSource } from 'pixi.js';
 import type { SoundEffectId } from '../audio/index.ts';
+import type { RoomWingId } from '../data/index.ts';
 import type { GameState, SmartTapTarget } from '../engine/index.ts';
 import {
   IconBolt,
@@ -36,6 +37,7 @@ interface PixiCanvasProps {
   readonly onSmartMaintain: (target: SmartTapTarget) => void;
   readonly onStartInstallDelivery?: (deliveryId: string) => void;
   readonly onOpenPowerPanel?: () => void;
+  readonly onBuyRoomWing?: (wingId: RoomWingId) => void;
 }
 
 interface RendererFailure {
@@ -62,6 +64,7 @@ export function PixiCanvas({
   onSmartMaintain,
   onStartInstallDelivery,
   onOpenPowerPanel,
+  onBuyRoomWing,
 }: PixiCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
@@ -84,6 +87,9 @@ export function PixiCanvas({
     onStartInstallDelivery,
   );
   const onOpenPowerPanelRef = useRef<(() => void) | undefined>(onOpenPowerPanel);
+  const onBuyRoomWingRef = useRef<((wingId: RoomWingId) => void) | undefined>(
+    onBuyRoomWing,
+  );
 
   const [initError, setInitError] = useState<RendererFailure | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -103,6 +109,7 @@ export function PixiCanvas({
     onSmartMaintainRef.current = onSmartMaintain;
     onStartInstallDeliveryRef.current = onStartInstallDelivery;
     onOpenPowerPanelRef.current = onOpenPowerPanel;
+    onBuyRoomWingRef.current = onBuyRoomWing;
   }, [
     gameState,
     selectedHardwareId,
@@ -117,6 +124,7 @@ export function PixiCanvas({
     onSmartMaintain,
     onStartInstallDelivery,
     onOpenPowerPanel,
+    onBuyRoomWing,
   ]);
 
   useEffect(() => {
@@ -234,6 +242,9 @@ export function PixiCanvas({
           (sfx) => {
             onSceneSoundRef.current?.(sfx);
           },
+          (wingId) => {
+            onBuyRoomWingRef.current?.(wingId);
+          },
         );
         sceneRef.current = scene;
         scene.resize(initialWidth, initialHeight);
@@ -264,6 +275,9 @@ export function PixiCanvas({
                 readonly setShowServerTelemetryLabels: (show: boolean) => void;
                 readonly stagePhase3Showcase: (
                   preset: 'crew' | 'debug' | 'blackout' | 'thermal',
+                ) => void;
+                readonly stageWingShowcase: (
+                  preset: 'chars' | 'core_plots' | 'expanded_l' | 'multi_aisle',
                 ) => void;
                 readonly getAtlasStats: () => {
                   readonly pages: number;
@@ -299,6 +313,9 @@ export function PixiCanvas({
             },
             stagePhase3Showcase: (preset) => {
               sceneRef.current?.stagePhase3Showcase(preset);
+            },
+            stageWingShowcase: (preset) => {
+              sceneRef.current?.stageWingShowcase(preset);
             },
             getAtlasStats: () =>
               sceneRef.current?.getAtlasStats() ?? {

@@ -21,7 +21,11 @@ export type VisualShowcaseMode =
   | 'phase4_ssh'
   | 'phase4_news'
   | 'fix_tier0'
-  | 'fix_tier3';
+  | 'fix_tier3'
+  | 'wing_chars'
+  | 'wing_core_plots'
+  | 'wing_expanded_l'
+  | 'wing_multi_aisle';
 
 /**
  * Resolves the dev-only visual showcase mode from `?visualShowcase=...`.
@@ -46,7 +50,11 @@ export function resolveVisualShowcaseMode(): VisualShowcaseMode | null {
       raw === 'phase4_ssh' ||
       raw === 'phase4_news' ||
       raw === 'fix_tier0' ||
-      raw === 'fix_tier3'
+      raw === 'fix_tier3' ||
+      raw === 'wing_chars' ||
+      raw === 'wing_core_plots' ||
+      raw === 'wing_expanded_l' ||
+      raw === 'wing_multi_aisle'
     ) {
       return raw;
     }
@@ -158,6 +166,217 @@ function makeRackCabinet(
  * generators, cold aisle containment, and the DevOps Office — without touching saves.
  */
 export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
+  if (
+    mode === 'wing_chars' ||
+    mode === 'wing_core_plots' ||
+    mode === 'wing_expanded_l' ||
+    mode === 'wing_multi_aisle'
+  ) {
+    const base = createInitialState({ seed: 202630, difficulty: 'standard' });
+    const isChars = mode === 'wing_chars';
+    const isCore = mode === 'wing_core_plots' || isChars;
+    const isL = mode === 'wing_expanded_l';
+    const isFull = mode === 'wing_multi_aisle';
+
+    const unlockedWings: readonly ('wing_core' | 'wing_east' | 'wing_south' | 'wing_southeast')[] =
+      isFull
+        ? ['wing_core', 'wing_east', 'wing_south', 'wing_southeast']
+        : isL
+          ? ['wing_core', 'wing_east', 'wing_south']
+          : ['wing_core'];
+
+    const rackCount = isFull ? 32 : isL ? 20 : isChars ? 4 : 8;
+    const fwCount = isFull || isL ? 4 : 2;
+    const acCount = isFull || isL ? 6 : 2;
+    const upsCount = isFull ? 6 : isL ? 4 : 2;
+    const towerCount = isChars ? 0 : isFull ? 6 : isL ? 4 : 2;
+
+    const hw: HardwareInstance[] = [];
+    for (let i = 1; i <= fwCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `wg_fw_${i}`,
+          hardwareId: 'hw_firewall_edge',
+          rackId: null,
+          hostname: `edge-fw-0${i}`,
+          servedRps: 900,
+          cpuLoadRatio: 0.48,
+        }),
+      );
+    }
+    for (let i = 1; i <= acCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `wg_ac_${i}`,
+          hardwareId: i <= 2 ? 'hw_cooling_ac_basic' : 'hw_cooling_crac',
+          rackId: null,
+          hostname: `cool-0${i}`,
+          status: 'ONLINE',
+        }),
+      );
+    }
+    for (let i = 1; i <= upsCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `wg_ups_${i}`,
+          hardwareId: 'hw_ups_floor',
+          rackId: null,
+          hostname: `ups-0${i}`,
+          status: 'ONLINE',
+        }),
+      );
+    }
+    for (let i = 1; i <= towerCount; i++) {
+      hw.push(
+        makeHardwareUnit({
+          id: `wg_tw_${i}`,
+          hardwareId: 'hw_tower_recycled',
+          rackId: null,
+          hostname: `tower-0${i}`,
+          servedRps: 45,
+          cpuLoadRatio: 0.42,
+        }),
+      );
+    }
+
+    const rks: RackCabinetInstance[] = [];
+    for (let i = 1; i <= rackCount; i++) {
+      const rackId = `wg_r${i}`;
+      const torId = `${rackId}_tor`;
+      const u1Id = `${rackId}_u1`;
+      const u2Id = `${rackId}_u2`;
+      hw.push(
+        makeHardwareUnit({
+          id: torId,
+          hardwareId: 'hw_switch_gigabit',
+          rackId,
+          hostname: `r${i}-tor`,
+          servedRps: 380,
+        }),
+        makeHardwareUnit({
+          id: u1Id,
+          hardwareId: i <= 8 ? 'hw_rack_1u' : 'hw_blade_hypervisor',
+          rackId,
+          hostname: `r${i}-n1`,
+          servedRps: 240,
+          cpuLoadRatio: 0.56,
+        }),
+        makeHardwareUnit({
+          id: u2Id,
+          hardwareId: 'hw_rack_1u',
+          rackId,
+          hostname: `r${i}-n2`,
+          servedRps: 210,
+          cpuLoadRatio: 0.51,
+        }),
+      );
+      rks.push(
+        makeRackCabinet(
+          rackId,
+          `R${i}`,
+          torId,
+          [torId, u1Id, u2Id],
+          3,
+        ),
+      );
+    }
+
+    return {
+      ...base,
+      tick: 240,
+      currentEra: isFull ? 3 : isL ? 2 : 1,
+      status: 'paused',
+      speed: 0,
+      money: isCore ? 12000 : isL ? 18500 : 85000,
+      totalPowerWatts: isFull ? 9400 : isL ? 5800 : 2100,
+      maxPowerWatts: 18000,
+      racks: rks,
+      hardware: hw,
+      crew: isChars
+        ? {
+            ...base.crew,
+            members: [
+              {
+                id: 'wc_1',
+                roleId: 'junior_ops' as const,
+                name: 'Alex',
+                hiredAtTick: 10,
+                shiftMode: 'active' as const,
+                fatigue: 12,
+                onBreakTicks: 0,
+                activeTaskKind: null,
+                activeTaskLabel: null,
+                targetHardwareId: null,
+                taskRemainingTicks: 0,
+              },
+              {
+                id: 'wc_2',
+                roleId: 'sre_oncall' as const,
+                name: 'Elena',
+                hiredAtTick: 20,
+                shiftMode: 'active' as const,
+                fatigue: 18,
+                onBreakTicks: 0,
+                activeTaskKind: null,
+                activeTaskLabel: null,
+                targetHardwareId: null,
+                taskRemainingTicks: 0,
+              },
+              {
+                id: 'wc_3',
+                roleId: 'thermal_hw_eng' as const,
+                name: 'Marcos',
+                hiredAtTick: 30,
+                shiftMode: 'active' as const,
+                fatigue: 15,
+                onBreakTicks: 0,
+                activeTaskKind: null,
+                activeTaskLabel: null,
+                targetHardwareId: null,
+                taskRemainingTicks: 0,
+              },
+              {
+                id: 'wc_4',
+                roleId: 'cloud_architect' as const,
+                name: 'Sofía',
+                hiredAtTick: 40,
+                shiftMode: 'active' as const,
+                fatigue: 10,
+                onBreakTicks: 0,
+                activeTaskKind: null,
+                activeTaskLabel: null,
+                targetHardwareId: null,
+                taskRemainingTicks: 0,
+              },
+            ],
+          }
+        : base.crew,
+      activeIncidents: [],
+      pendingDeliveries: [],
+      hasColdAisleContainment: isFull || isL,
+      room: {
+        ...base.room,
+        roomTier: isFull ? 3 : isL ? 2 : 1,
+        roomExpansionLevel: (unlockedWings.length - 1) as 0 | 1 | 2 | 3,
+        unlockedWings,
+        temperatureC: 22.4,
+        totalPowerWatts: isFull ? 9400 : isL ? 5800 : 2100,
+        contractedGridWatts: 18000,
+        powerZoneUnlocked: true,
+        hasColdAisleContainment: isFull || isL,
+      },
+      onboarding: {
+        completed: true,
+        skipped: false,
+        currentStepId: null,
+        completedStepIds: base.onboarding.completedStepIds,
+      },
+      offlineHandover: { ...base.offlineHandover, pendingReport: null },
+      postmortems: { ...base.postmortems, pending: null },
+      financialCrisis: { ...base.financialCrisis, active: false },
+    };
+  }
+
   if (mode === 'fix_tier0') {
     const base = createInitialState({ seed: 202610, difficulty: 'standard' });
     const hw: HardwareInstance[] = [
@@ -240,6 +459,7 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
         ...base.room,
         roomTier: 1,
         roomExpansionLevel: 0,
+        unlockedWings: ['wing_core'],
         temperatureC: 23.1,
         totalPowerWatts: 980,
         contractedGridWatts: 3600,
@@ -446,6 +666,7 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
         ...base.room,
         roomTier: 3,
         roomExpansionLevel: 3,
+        unlockedWings: ['wing_core', 'wing_east', 'wing_south', 'wing_southeast'],
         temperatureC: 22.4,
         totalPowerWatts: 9400,
         contractedGridWatts: 24000,
@@ -890,6 +1111,10 @@ export function buildVisualShowcaseState(mode: VisualShowcaseMode): GameState {
       ...base.room,
       roomTier: isEra3 || isPhase3Thermal ? 3 : 2,
       roomExpansionLevel: isEra3 || isPhase3Thermal ? 2 : 1,
+      unlockedWings:
+        isEra3 || isPhase3Thermal
+          ? ['wing_core', 'wing_east', 'wing_south']
+          : ['wing_core', 'wing_east'],
       temperatureC: finalRoomTemp,
       totalPowerWatts: isEra3 ? 5420 : 2840,
       contractedGridWatts: isEra3 ? 18000 : 9000,
