@@ -12,15 +12,6 @@ export interface ExternalSpriteManifestEntry {
  */
 export const EXTERNAL_SPRITE_MANIFEST: readonly ExternalSpriteManifestEntry[] = [
   {
-    file: 'rack_10u.png',
-    spriteIds: [
-      'hw:rack5u:shell:normal',
-      'hw:rack5u:shell:eco',
-      'hw:rack5u:shell:selected',
-      'hw:rack5u:shell:tripped',
-    ],
-  },
-  {
     file: 'generator_ups.png',
     spriteIds: [
       'hw:ups_floor:on',
@@ -51,16 +42,6 @@ export const EXTERNAL_SPRITE_MANIFEST: readonly ExternalSpriteManifestEntry[] = 
     ],
   },
   {
-    file: 'firewall_edge.png',
-    spriteIds: [
-      'hw:firewall:on',
-      'hw:firewall:off',
-      'hw:firewall:oc1',
-      'hw:firewall:oc2',
-      'hw:firewall:fault',
-    ],
-  },
-  {
     file: 'devops_front.png',
     spriteIds: ['char:engineer:se:idle'],
   },
@@ -87,10 +68,6 @@ export const EXTERNAL_SPRITE_MANIFEST: readonly ExternalSpriteManifestEntry[] = 
   {
     file: 'office_desk.png',
     spriteIds: ['office:desk'],
-  },
-  {
-    file: 'office_whiteboard.png',
-    spriteIds: ['office:whiteboard'],
   },
 ] as const;
 
@@ -147,6 +124,7 @@ export async function loadNanoBananaSpritesIntoAtlas(
         const source = new ImageSource({
           resource: img,
           scaleMode: 'nearest',
+          autoGenerateMipmaps: false,
           resolution: 1,
         });
         for (const spriteId of entry.spriteIds) {

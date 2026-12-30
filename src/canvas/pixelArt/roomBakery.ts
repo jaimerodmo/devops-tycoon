@@ -439,25 +439,29 @@ export function buildElectricalPanelBuffer(
   return buf;
 }
 
+export const RISER_GROMMET_Y = 20;
+export const RISER_HEIGHT = 24;
+
 /**
- * Vertical pixel-art 4-strand multicolor cable riser bundle (14x58) connecting
- * the top of each wall-mounted Edge Firewall directly into the overhead ladder tray.
+ * Vertical pixel-art 4-strand multicolor cable riser bundle (14x24) calibrated to the
+ * exact vertical span between the Edge Firewall roof grommet (y=20) and the overhead
+ * ladder tray underside (y=0..1).
  */
 export function buildOverheadRiserBuffer(dimmed = false): PixelBuffer {
-  const buf = new PixelBuffer(14, 58);
+  const buf = new PixelBuffer(14, RISER_HEIGHT);
   const ink = DEFAULT_PIXEL_INK_RGBA;
   const collar = hexToRgba(0x3a4a5c);
-  const hole = hexToRgba(0x16202b);
+  const hole = hexToRgba(0x111a24);
   const tieWrap = hexToRgba(0x243140);
   const palette = dimmed ? TRAY_WIRE_COLORS_DIM : TRAY_WIRE_COLORS;
 
-  // Bottom roof grommet collar resting on Edge Firewall top
-  buf.fillRect(2, 51, 10, 4, collar);
-  buf.fillRect(4, 52, 6, 2, hole);
+  // Dark recessed roof pass-through grommet collar centered at y=20 (matches getRoofGrommetAnchor)
+  buf.fillRect(2, RISER_GROMMET_Y - 1, 10, 4, collar);
+  buf.fillRect(3, RISER_GROMMET_Y, 8, 2, hole);
 
-  // 4 vertical parallel strands rising straight into overhead ladder tray
-  for (let y = 0; y <= 52; y++) {
-    const isTie = y === 12 || y === 26 || y === 40;
+  // 4 vertical parallel strands rising continuously from grommet into overhead ladder tray underside
+  for (let y = 0; y <= RISER_GROMMET_Y; y++) {
+    const isTie = y === 6 || y === 13;
     for (let c = 0; c < 4; c++) {
       const col = isTie ? tieWrap : hexToRgba(palette[c]);
       buf.setPixel(4 + c * 2, y, col);
@@ -609,10 +613,14 @@ export function buildOverheadTrayJunctionBuffer(
   return buf;
 }
 
+export const DROP_CHUTE_GROMMET_Y = 19;
+export const DROP_CHUTE_HEIGHT = 22;
+
 /**
- * Builds an organic pixel-art cable waterfall drop (12x17): a sleek curved 3-strand cable bundle
- * peeling cleanly off the underside of the overhead steel ladder tray directly into a small
- * dark recessed roof pass-through grommet (`pasacables oscuro`) at `roofY` — zero rigid chimneys.
+ * Builds an organic pixel-art cable waterfall drop (12x22): a sleek curved 3-strand cable bundle
+ * peeling cleanly off the underside of the overhead steel ladder tray (y=0..1) directly into a
+ * dark recessed roof pass-through grommet (`pasacables oscuro`) centered at y=19 (exact match to
+ * `getRoofGrommetAnchor` for 10U racks at RACK_CABINET_HEIGHT=56 and rackTrayElevation=74).
  */
 export function buildOverheadDropChuteBuffer(
   cableHex: number,
@@ -620,9 +628,9 @@ export function buildOverheadDropChuteBuffer(
   secondaryHex?: number,
   tertiaryHex?: number,
 ): PixelBuffer {
-  const buf = new PixelBuffer(12, 17);
+  const buf = new PixelBuffer(12, DROP_CHUTE_HEIGHT);
   const ink = DEFAULT_PIXEL_INK_RGBA;
-  const grommetRim = hexToRgba(0x283645);
+  const grommetRim = hexToRgba(0x2e3d4f);
   const grommetHole = hexToRgba(0x111a24);
   const tieWrap = hexToRgba(0x243140);
 
@@ -638,25 +646,25 @@ export function buildOverheadDropChuteBuffer(
     dimmed ? hueShiftShade(strandCHex, -0.45) : strandCHex,
   );
 
-  // Small dark recessed roof pass-through grommet (pasacables oscuro) flush at roofY (y = 12..15)
-  buf.drawHLine(4, 8, 12, grommetRim);
-  buf.drawHLine(3, 9, 13, grommetRim);
-  buf.drawHLine(4, 8, 13, grommetHole);
-  buf.drawHLine(4, 8, 14, grommetHole);
-  buf.drawHLine(5, 7, 15, grommetRim);
+  // Dark recessed roof pass-through grommet (pasacables oscuro) flush at roofY (y = 18..20)
+  buf.drawHLine(4, 8, DROP_CHUTE_GROMMET_Y - 1, grommetRim);
+  buf.drawHLine(3, 9, DROP_CHUTE_GROMMET_Y, grommetRim);
+  buf.drawHLine(4, 8, DROP_CHUTE_GROMMET_Y, grommetHole);
+  buf.drawHLine(4, 8, DROP_CHUTE_GROMMET_Y + 1, grommetHole);
+  buf.drawHLine(5, 7, DROP_CHUTE_GROMMET_Y + 2, grommetRim);
 
-  // Organic curved 3-strand cable waterfall peeling off tray underside (y = 0..1) into grommet (y = 13)
-  for (let y = 0; y <= 13; y++) {
-    const ox = y <= 1 ? 3 : y <= 3 ? 4 : 5;
-    const isTie = y === 6 || y === 10;
+  // Organic 3-strand cable waterfall dropping straight out of tray underside (y = 0..1) into grommet (y = 19)
+  for (let y = 0; y <= DROP_CHUTE_GROMMET_Y; y++) {
+    const ox = y <= 1 ? 6 : 5;
+    const isTie = y === 7 || y === 13;
     buf.setPixel(ox, y, isTie ? tieWrap : strandA);
     buf.setPixel(ox + 1, y, isTie ? tieWrap : strandB);
     buf.setPixel(ox + 2, y, isTie ? tieWrap : strandC);
   }
 
   // Subtle top highlight on the upper bend of the waterfall curve
-  buf.setPixel(3, 1, hexToRgba(hueShiftShade(cableHex, dimmed ? -0.2 : 0.25)));
-  buf.setPixel(4, 2, hexToRgba(hueShiftShade(strandBHex, dimmed ? -0.2 : 0.25)));
+  buf.setPixel(6, 1, hexToRgba(hueShiftShade(cableHex, dimmed ? -0.2 : 0.25)));
+  buf.setPixel(5, 2, hexToRgba(hueShiftShade(strandBHex, dimmed ? -0.2 : 0.25)));
 
   buf.applyOuterOutline(ink);
   return buf;

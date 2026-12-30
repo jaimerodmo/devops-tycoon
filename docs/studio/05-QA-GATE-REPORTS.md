@@ -590,3 +590,32 @@ Parámetros del normalizador: flood-fill chroma `#FF00FF` desde los 4 bordes + e
 - [x] **PASS** — Escala del Rack `10U` respecto al Ingeniero DevOps medida en **`1.435×`** (rango objetivo `1.35× – 1.50×`).
 - [x] **PASS** — Sprites generados con Nano Banana nítidos, integrados en `PixelAtlas` con `scaleMode: 'nearest'`, `0` halos magenta y `38.95 KB` totales.
 - [x] **PASS** — Armarios ampliados a **`10U` reales** (`1U ToR + 9U payload`) en `src/data/`, `src/engine/` (migración retrocompatible `v13 → v14` conservando servidores instalados en slots `0..4`) y `RackFrontView` móvil (`375×812`).
+
+---
+
+## Gate Report — Reajuste de Precisión Visual v3 (Racks Pegados `0px`, Armarios Vacíos `1U`/`2U`, Nitidez Pixel-Perfect y Anclaje Dinámico de Cables)
+
+- **Fecha:** 2026-12-30
+- **Rama:** `feat/visual-v3-rack-precision-and-sharpness` (desde `main`)
+- **Agentes Participantes:** `07-art-director-pixi`, `03-gameplay-level`, `06-engine-architect`, `09-qa-playtest-lead`
+- **Compatibilidad Supabase:** 100% preservada (sin cambios en `src/engine/` ni en el esquema de guardados).
+- **Auditoría de Layout Móvil (`390×844`):** `overflowX: false` · `topHudH: 103px` · `bottomDockH: 70px` · `freeCanvasPct: 79.5%` · `okrOverlapsCam: false` · `okrOverlapsTop: false` · `camOverlapsTop: false` · `minDockBtn: 56px` · `minHudBtn: 44px` · `atlas pages: 1` · `spriteCount: 433` · `externalCount: 24` · `0` errores de consola/runtime.
+
+### Registro del Bucle Autónomo de Auto-Verificación Visual (`scripts/visual-qa.mjs`, 2 Rondas)
+
+| Ronda | Hallazgos Detectados | Correcciones Aplicadas | Estado |
+| :-: | :--- | :--- | :-: |
+| **Ronda 1** | (1) Los racks de cada hilera quedaron pegados con `0px` de separación y los Edge Firewalls quedaron nítidos y anclados al techo. (2) **FAIL en frontales `1U`/`2U`**: `hardwareSprites.ts` consultaba `hw:module:${kind}:${state}` en vez de `hw:bay:${kind}:${state}`, dejando solo los LEDs flotantes sobre el chasis vacío. (3) En `rowEndGy` (R4/R8), la curva superior de `tray:drop:*` sobresalía `~2px` del endcap; el `alertBadge` de R4 se desplazaba sobre R3; el ingeniero tapaba parcialmente R2. | Se corrigió el lookup a `hw:bay:${kind}:${state}`; se centró `alertBadge` sobre su propio rack; se enderezó la salida superior de `buildOverheadDropChuteBuffer` y se extendió `endcapGyTex` a `rowEndGy + 0.14`; se recolocó el ingeniero y se encuadraron R1–R4 completos (`zoom = 2.25`). | 2/4 PASS |
+| **Ronda 2** | Las 4 capturas (`precision-racks-empty-1u-2u.png`, `precision-cable-drops-firewalls.png`, `precision-sharpness-office.png`, `precision-full-mobile.png`) verifican: racks pegados lado a lado (`0px`), **Rack 1 vacío (`0/10U`)** con interior hueco/raíles y `0` LEDs, **Rack 2 (`2×1U`)**, **Rack 3 (`2×2U + 1×1U`)**, **Rack 4 (`10/10U` con `ON/OC1/OC2/OFF/FAULT`)**, nitidez pixel-art (`<= 25` colores, alpha binario, contorno `1px` `#18222D`) en oficina/firewalls/racks, y `100%` de bajantes y risers conectados físicamente al techo con `0px` de hueco. | Ninguna corrección adicional requerida. | **4/4 PASS** |
+
+### Rúbrica Binaria Final (`07-art-director-pixi` + `09-qa-playtest-lead`)
+
+- [x] **PASS** — Los racks de cada hilera están pegados lado a lado sin huecos vacíos (`0px` de separación lateral entre flancos; pasillos fríos de 2 baldosas e invariante **Zero-Shift** intactos).
+- [x] **PASS** — Un rack recién comprado (`0/10U`) se ve claramente vacío (raíles visibles, `0` LEDs) y cada servidor instalado se refleja con su número exacto y distinción nítida `1U` (`5px`) vs `2U` (`10px` unificado) y estados `ON/OFF/OC1/OC2/FAULT`.
+- [x] **PASS** — Racks, Edge Firewalls y mobiliario de oficina (pizarra, escritorios, estantería, librería) igualan la nitidez pixel-art de suelo y bandejas (`scaleMode: 'nearest'`, `autoGenerateMipmaps: false`, `roundPixels: true`, alpha binario `128`, paleta `<= 25` colores, contorno `1px` `#18222D`).
+- [x] **PASS** — Todas las bajantes de cableado (Firewalls Edge y Racks `10U`) se anclan dinámicamente mediante `getRoofGrommetAnchor` y conectan físicamente al techo del equipo sin colgar en el aire (`0px`).
+
+### Tests Automatizados Añadidos
+
+- `src/canvas/pixelArt/rackPrecisionAndAnchors.test.ts` — valida `computeAdjacentRackFlankGapPx === 0` en las 4 alas, `getRoofGrommetAnchor` (`0px` de distancia en racks/firewalls y `spriteMetrics`), chasis vacío sin LEDs, ocupación exacta `0U`/`2×1U`/`2×2U+1×1U`/`10/10U` (`ON/OC1/OC2/OFF/FAULT`), y auditoría de alpha binario/paleta (`<= 32` colores) sobre todos los PNGs de `public/assets/sprites/`.
+

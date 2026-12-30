@@ -177,8 +177,9 @@ export function PixiCanvas({
           Math.round(container.clientHeight || window.innerHeight || 844),
         );
 
-        // Force global nearest-neighbor filtering for crisp pixel-art textures
+        // Force global nearest-neighbor filtering with zero mipmaps for crisp pixel-art textures
         TextureSource.defaultOptions.scaleMode = 'nearest';
+        TextureSource.defaultOptions.autoGenerateMipmaps = false;
 
         await app.init({
           background: '#263B52',
@@ -282,6 +283,13 @@ export function PixiCanvas({
                 readonly stageNanoBananaShowcase: (
                   preset: 'full_cpd' | 'scale_check' | 'sprites_gallery' | 'wings_expansion',
                 ) => void;
+                readonly stagePrecisionShowcase: (
+                  preset:
+                    | 'racks_empty_1u_2u'
+                    | 'cable_drops_firewalls'
+                    | 'sharpness_office'
+                    | 'full_mobile',
+                ) => void;
                 readonly getAtlasStats: () => {
                   readonly pages: number;
                   readonly vramBytes: number;
@@ -326,6 +334,9 @@ export function PixiCanvas({
             },
             stageNanoBananaShowcase: (preset) => {
               sceneRef.current?.stageNanoBananaShowcase(preset);
+            },
+            stagePrecisionShowcase: (preset) => {
+              sceneRef.current?.stagePrecisionShowcase(preset);
             },
             getAtlasStats: () =>
               sceneRef.current?.getAtlasStats() ?? {

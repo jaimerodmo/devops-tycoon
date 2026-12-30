@@ -58,6 +58,7 @@ import {
   getActiveContainmentClusters,
   getCampusLayout,
   getReceptionSlotPosition,
+  getRoofGrommetAnchor,
   getRoomLayout,
   HALF_TILE_H,
   HALF_TILE_W,
@@ -86,9 +87,13 @@ import {
   bakeOfficeAtlas,
   bakeRoomAtlas,
   bakeVfxAtlas,
+  DROP_CHUTE_GROMMET_Y,
+  DROP_CHUTE_HEIGHT,
   getOfficePropPlacements,
   loadNanoBananaSpritesIntoAtlas,
   PixelAtlas,
+  RISER_GROMMET_Y,
+  RISER_HEIGHT,
   TRAY_WIRE_COLORS,
   TRAY_WIRE_ROWS,
 } from './pixelArt/index.ts';
@@ -4254,23 +4259,40 @@ export class ServerRoomScene {
     const fwMinGy = Math.min(...activeFwSlots.map((s) => s.gy));
     const fwMaxGy = Math.max(...activeFwSlots.map((s) => s.gy));
 
-    // Vertical multicolor cable risers rising straight from each installed Edge Firewall roof
+    // Vertical multicolor cable risers rising straight from each installed Edge Firewall roof grommet
     for (const fwSlot of activeFwSlots) {
-      const roofPt = isoToScreen(fwSlot.gx, fwSlot.gy, 55);
-      if (riserTex) {
+      const anchor = getRoofGrommetAnchor({
+        kind: 'firewall_edge',
+        gx: fwSlot.gx,
+        gy: fwSlot.gy,
+      });
+      const rx = Math.round(anchor.roofPoint.x);
+      const ry = Math.round(anchor.roofPoint.y);
+      const ty = Math.round(anchor.trayAttachPoint.y);
+      // Draw crisp dark pass-through grommet directly on the firewall roof
+      const grommetG = new Graphics();
+      drawIsoDiamond(grommetG, rx, ry, 5, 2.5)
+        .fill({ color: 0x111a24 })
+        .stroke({ color: 0x526478, width: 1 });
+      this.overheadTrayMeshLayer.addChild(grommetG);
+
+      const expectedSpan = RISER_GROMMET_Y - 1;
+      if (riserTex && Math.abs(anchor.verticalSpanPx - expectedSpan) <= 2) {
         const sp = new Sprite(riserTex);
-        sp.anchor.set(0.5, 1);
-        sp.position.set(Math.round(roofPt.x), Math.round(roofPt.y + 3));
+        sp.anchor.set(0.5, RISER_GROMMET_Y / RISER_HEIGHT);
+        sp.position.set(rx, ry);
         this.overheadTrayMeshLayer.addChild(sp);
       } else {
-        const topPt = isoToScreen(fwSlot.gx, fwSlot.gy, rackTrayElev);
         const fg = new Graphics();
-        fg.moveTo(roofPt.x, roofPt.y)
-          .lineTo(topPt.x, topPt.y)
-          .stroke({ color: PALETTE.pixelInk, width: 5 });
-        fg.moveTo(roofPt.x, roofPt.y)
-          .lineTo(topPt.x, topPt.y)
-          .stroke({ color: TRAY_WIRE_COLORS[0], width: 2 });
+        for (let c = 0; c < TRAY_WIRE_COLORS.length; c++) {
+          const ox = rx - 3 + c * 2;
+          fg.moveTo(ox, ry)
+            .lineTo(ox, ty)
+            .stroke({ color: PALETTE.pixelInk, width: 3 });
+          fg.moveTo(ox, ry)
+            .lineTo(ox, ty)
+            .stroke({ color: TRAY_WIRE_COLORS[c], width: 1.5 });
+        }
         this.overheadTrayMeshLayer.addChild(fg);
       }
     }
@@ -4341,7 +4363,7 @@ export class ServerRoomScene {
             true,
           );
           stampJunction(this.overheadTrayMeshLayer, elbowTex, rowGx, northSpineGy, rackTrayElev);
-          stampJunction(this.overheadTrayMeshLayer, endcapGyTex, rowGx, rowEndGy, rackTrayElev);
+          stampJunction(this.overheadTrayMeshLayer, endcapGyTex, rowGx, rowEndGy + 0.14, rackTrayElev);
         }
       }
 
@@ -4374,7 +4396,7 @@ export class ServerRoomScene {
             true,
           );
           stampJunction(this.overheadTrayMeshLayer, elbowTex, rowGx, southSpineGy, rackTrayElev);
-          stampJunction(this.overheadTrayMeshLayer, endcapGyTex, rowGx, rowEndGy, rackTrayElev);
+          stampJunction(this.overheadTrayMeshLayer, endcapGyTex, rowGx, rowEndGy + 0.14, rackTrayElev);
         }
       }
 
@@ -4388,10 +4410,10 @@ export class ServerRoomScene {
         );
         if (dropTex) {
           const sp = new Sprite(dropTex);
-          sp.anchor.set(0.5, 1);
+          sp.anchor.set(0.5, DROP_CHUTE_GROMMET_Y / DROP_CHUTE_HEIGHT);
           sp.position.set(
             Math.round(drop.roofLanding.x),
-            Math.round(drop.roofLanding.y - 2),
+            Math.round(drop.roofLanding.y),
           );
           this.overheadTrayMeshLayer.addChild(sp);
         }
@@ -6618,6 +6640,73 @@ export class ServerRoomScene {
       pose: 'laptop_0',
     });
     this.resetCamera();
+  }
+
+  /**
+   * Deterministically stages Visual v3 Precision QA captures (dev-only helper).
+   */
+  public stagePrecisionShowcase(
+    preset:
+      | 'racks_empty_1u_2u'
+      | 'cable_drops_firewalls'
+      | 'sharpness_office'
+      | 'full_mobile',
+  ): void {
+    if (this.destroyed) return;
+    this.setViewLens('normal');
+    this.setDebugMode(false);
+    this.courierSprite.clearShowcasePose();
+    for (const c of this.crewSprites) {
+      c.sprite.container.visible = false;
+    }
+
+    if (preset === 'racks_empty_1u_2u') {
+      // Hide telemetry pills so empty interior & 1U/2U faceplates are 100% unobstructed
+      this.setShowServerTelemetryLabels(false);
+      // Row 1 spans gx=3, gy=2..5. Move engineer clear of rack fronts and frame all 4 flush racks inside 390x844.
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 5.5,
+        gy: 5.6,
+        dir: 'nw',
+        pose: 'idle',
+      });
+      this.focusWorldPoint(3.05, 3.5, 2.25, 28);
+      return;
+    }
+
+    if (preset === 'cable_drops_firewalls') {
+      this.setShowServerTelemetryLabels(false);
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 2.0,
+        gy: 2.5,
+        dir: 'nw',
+        pose: 'idle',
+      });
+      this.focusWorldPoint(1.5, 2.1, 2.0, 48);
+      return;
+    }
+
+    if (preset === 'sharpness_office') {
+      this.setShowServerTelemetryLabels(false);
+      this.engineerSprite.setPoseOverrideForShowcase({
+        gx: 9.2,
+        gy: 9.1,
+        dir: 'se',
+        pose: 'idle',
+      });
+      this.focusWorldPoint(9.5, 9.5, 2.0, 14);
+      return;
+    }
+
+    // full_mobile
+    this.setShowServerTelemetryLabels(false);
+    this.engineerSprite.setPoseOverrideForShowcase({
+      gx: 5.0,
+      gy: 4.2,
+      dir: 'nw',
+      pose: 'laptop_0',
+    });
+    this.focusWorldPoint(5.4, 5.4, 0.75, 22);
   }
 
   public destroy(): void {

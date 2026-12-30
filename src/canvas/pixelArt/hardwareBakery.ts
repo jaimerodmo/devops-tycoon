@@ -82,15 +82,21 @@ export const COOLING_VISUAL_KINDS: readonly CoolingVisualKind[] = [
 ];
 
 /**
- * Canonical 10U Rack Cabinet sprite geometry (exact alignment with RACK_CABINET_HEIGHT = 44
- * and normalized Nano Banana `rack_10u.png` 58x72 sprite).
+ * Canonical 10U Rack Cabinet sprite geometry (exact 1-tile flush isometric footprint:
+ * HALF_TILE_W=32, HALF_TILE_H=16 -> 0px lateral gap between adjacent racks in a row,
+ * RACK_CABINET_HEIGHT=56 -> 5px exact integer pitch per U across 10U = 50px bay).
  */
-export const RACK_SHELL_SPRITE_W = 58;
-export const RACK_SHELL_SPRITE_H = 72;
-export const RACK_SHELL_BASE_CX = 29;
-export const RACK_SHELL_BASE_CY = 57;
-export const RACK_SHELL_HALF_W = 26;
-export const RACK_SHELL_HALF_H = 13;
+export const RACK_SHELL_SPRITE_W = 68;
+export const RACK_SHELL_SPRITE_H = 92;
+export const RACK_SHELL_BASE_CX = 34;
+export const RACK_SHELL_BASE_CY = 74;
+export const RACK_SHELL_HALF_W = HALF_TILE_W;
+export const RACK_SHELL_HALF_H = HALF_TILE_H;
+export const RACK_BAY_LOCAL_X = 3;
+export const RACK_BAY_WIDTH = 26;
+export const RACK_SLOT_PITCH_PX = 5;
+export const RACK_BAY_TOP_LOCAL_Y = -39;
+export const RACK_MODULE_ISO_RISE = 13;
 
 export function resolveHardwareVisualState(
   unit: HardwareInstance,
@@ -254,11 +260,11 @@ function getStateColors(state: HardwareVisualState): {
   switch (state) {
     case 'off':
       return {
-        ledA: hexToRgba(0x28323d),
-        ledB: hexToRgba(0x212b35),
-        ledC: hexToRgba(0x28323d),
-        accent: hexToRgba(0x303b47),
-        shadeShift: -0.35,
+        ledA: hexToRgba(0x202a35),
+        ledB: hexToRgba(0x1b242e),
+        ledC: hexToRgba(0x202a35),
+        accent: hexToRgba(0x2a3440),
+        shadeShift: -0.42,
         ventGlow: null,
       };
     case 'oc1':
@@ -302,9 +308,10 @@ function getStateColors(state: HardwareVisualState): {
 }
 
 /**
- * 1. Iconic 5U Isometric Rack Cabinet Shell (64x138 px, exact height 104 px).
- * Features slate-charcoal hue-shifted housing, clean top bevel with recessed cable grommet,
- * perforated right side panel, multicolored rear/side patch cabling, and legible empty U bays.
+ * 1. Flush 10U Isometric Rack Cabinet Shell (68x92 px, exact 1-tile base HALF_TILE_W=32,
+ * HALF_TILE_H=16, height 56px -> 5px per U slot).
+ * Strictly EMPTY by default: hollow dark cavity, subtle vertical mounting rails with
+ * rack-nut holes every 5px, ZERO pre-filled server faceplates, and ZERO LEDs.
  */
 export function buildRackCabinet5uShellBuffer(variant: RackShellVariant): PixelBuffer {
   const buf = new PixelBuffer(RACK_SHELL_SPRITE_W, RACK_SHELL_SPRITE_H);
@@ -318,18 +325,20 @@ export function buildRackCabinet5uShellBuffer(variant: RackShellVariant): PixelB
   const isTripped = variant === 'tripped';
   const baseTop = isTripped ? 0x2c3540 : 0x455260;
   const baseLeft = isTripped ? 0x212a34 : 0x313d49;
-  const baseRight = isTripped ? 0x1a222c : 0x242e39;
+  const baseRight = isTripped ? 0x1d2631 : 0x26323f;
 
   const topColor = hexToRgba(baseTop);
   const leftColor = hexToRgba(baseLeft);
   const rightColor = hexToRgba(baseRight);
   const ridgeColor = hexToRgba(hueShiftShade(baseRight, -0.25));
   const hiTop = hexToRgba(hueShiftShade(baseTop, 0.24));
-  const darkRecess = hexToRgba(0x1b2430);
-  const railColor = hexToRgba(0x526170);
-  const slotLine = hexToRgba(0x232d38);
+  const cavityBg = hexToRgba(0x111923);
+  const cavityShadow = hexToRgba(0x16202c);
+  const railColor = hexToRgba(0x47586a);
+  const railHole = hexToRgba(0x18222d);
+  const railTick = hexToRgba(0x2c3947);
 
-  // Main chassis prism
+  // Main chassis prism (exact 1-tile footprint for 0px gap between adjacent racks)
   buf.fillIsoPrism({
     cx,
     cy,
@@ -346,9 +355,11 @@ export function buildRackCabinet5uShellBuffer(variant: RackShellVariant): PixelB
   buf.strokeIsoDiamond(cx, topCy, hw - 1, hh - 1, hexToRgba(hueShiftShade(baseTop, 0.14)));
   buf.drawIsoLine2to1(cx - hw + 2, topCy, Math.min(hh - 2, 13), 1, -1, hiTop);
 
-  // Recessed rear-center roof cable grommet (matches computeRackRoofDropPoint anchor)
-  buf.fillIsoDiamond(cx - 6, topCy - 4, 8, 4, darkRecess);
-  buf.strokeIsoDiamond(cx - 6, topCy - 4, 8, 4, hexToRgba(0x58697a));
+  // Recessed rear-center roof cable-entry grommet (matches getRoofGrommetAnchor for rack10u)
+  const gromX = cx - 7;
+  const gromY = topCy - 4;
+  buf.fillIsoDiamond(gromX, gromY, 6, 3, hexToRgba(0x141d28));
+  buf.strokeIsoDiamond(gromX, gromY, 6, 3, hexToRgba(0x526478));
 
   // Optional variant trim on roof edge
   if (variant === 'eco') {
@@ -359,52 +370,45 @@ export function buildRackCabinet5uShellBuffer(variant: RackShellVariant): PixelB
     buf.drawIsoLine2to1(cx - hw + 6, topCy + 3, 10, 1, 1, hexToRgba(PALETTE.ledAmber));
   }
 
-  // Left (+gy) vented side panel
+  // Left (+gy) SW vented side panel
   const sideX = cx - hw + 3;
   const sideTopY = topCy + 7;
   const sideW = hw - 6;
-  fillIsoLeftQuad(buf, sideX, sideTopY, sideW, h - 11, hexToRgba(0x212c38));
+  fillIsoLeftQuad(buf, sideX, sideTopY, sideW, h - 12, hexToRgba(0x232f3c));
   for (let row = 0; row < 2; row++) {
-    const ventY = sideTopY + 5 + row * 19;
+    const ventY = sideTopY + 7 + row * 22;
     for (let k = 0; k < 3; k++) {
-      fillIsoLeftQuad(buf, sideX + 3, ventY + k * 3, sideW - 6, 1, hexToRgba(0x161f2a));
+      fillIsoLeftQuad(buf, sideX + 4, ventY + k * 3, sideW - 8, 1, hexToRgba(0x18222d));
     }
   }
 
-  // Right (+gx) SE front face: recessed 10U server bay cavity
-  const bayX = cx + 2;
-  const bayW = hw - 5;
-  const bayTopY = topCy + hh + 3;
-  const bayH = h - 7;
-  fillIsoRightQuad(buf, bayX, bayTopY, bayW, bayH, darkRecess);
+  // Right (+gx) SE front face: HOLLOW 10U bay cavity (0 fake servers, 0 LEDs)
+  const bayX = cx + RACK_BAY_LOCAL_X;
+  const bayTopY = cy + RACK_BAY_TOP_LOCAL_Y; // 35
+  const bayW = RACK_BAY_WIDTH; // 26
+  const bayH = RACK_SLOT_PITCH_PX * 10; // 50
+  fillIsoRightQuad(buf, bayX, bayTopY, bayW, bayH, cavityBg);
+  // Subtle inner left vertical depth shadow inside the hollow cabinet
+  fillIsoRightQuad(buf, bayX, bayTopY, 2, bayH, cavityShadow);
 
-  // Metallic vertical mounting rails inside SE bay cavity
+  // Subtle vertical metallic mounting rails at u = 2 (cx + 2) and u = 29 (cx + 29)
+  const leftRailX = bayX - 1;
+  const rightRailX = bayX + bayW;
+  const rightRailTopY = bayTopY - Math.floor((bayW + 1) / 2);
   for (let y = 0; y < bayH; y++) {
-    const py = bayTopY + y;
-    const isHole = y % 4 === 1;
-    buf.setPixel(bayX, py, isHole ? hexToRgba(0x18212c) : railColor);
-    buf.setPixel(bayX + bayW - 1, py - Math.floor(bayW / 2), isHole ? hexToRgba(0x18212c) : railColor);
+    const isHole = y % RACK_SLOT_PITCH_PX === 2;
+    buf.setPixel(leftRailX, bayTopY + y, isHole ? railHole : railColor);
+    buf.setPixel(rightRailX, rightRailTopY + y, isHole ? railHole : railColor);
   }
 
-  // 10 horizontal U-slot dividers (Top 1U ToR + 9U payload slots)
-  for (let u = 0; u < 10; u++) {
-    const yOff = Math.round(u * 3.5);
-    const lineColor = u === 1 ? hexToRgba(0x6c7d8f) : slotLine;
-    fillIsoRightQuad(buf, bayX + 1, bayTopY + yOff, bayW - 2, 1, lineColor);
-    if (u === 0) {
-      fillIsoRightQuad(buf, bayX + 2, bayTopY + yOff + 1, bayW - 4, 2, hexToRgba(0x284356));
-    }
+  // Tiny 1px horizontal slot ticks ONLY on the side rails (keeps interior unmistakably hollow)
+  for (let u = 0; u <= 10; u++) {
+    const yTick = u * RACK_SLOT_PITCH_PX;
+    buf.setPixel(bayX, bayTopY + yTick, railTick);
+    buf.setPixel(bayX + bayW - 1, bayTopY + yTick - RACK_MODULE_ISO_RISE, railTick);
   }
 
-  // Subtle rear cable bundle on top-left corner edge
-  const cableColors = [PALETTE.cableCyan, PALETTE.cableOrange, PALETTE.cableYellow, PALETTE.cableGreen];
-  for (let c = 0; c < cableColors.length; c++) {
-    const cxOff = cx - 9 + c * 2;
-    const col = hexToRgba(isTripped ? hueShiftShade(cableColors[c], -0.45) : cableColors[c], 210);
-    buf.drawVLine(cxOff, Math.max(1, topCy - 7), topCy - 2, col);
-  }
-
-  // Solid base plinth feet
+  // Solid base plinth lip
   fillIsoLeftQuad(buf, cx - hw + 1, cy - 2, hw - 2, 3, hexToRgba(0x1b242f));
   fillIsoRightQuad(buf, cx, cy + hh - 3, hw - 1, 3, hexToRgba(0x18212b));
 
@@ -423,8 +427,11 @@ export function buildRackCabinet5uShellBuffer(variant: RackShellVariant): PixelB
 }
 
 /**
- * 2. Modular Rack Bay Faceplates (1U = 26x29px, 2U = 26x44px) aligned to the exact 2:1
- * front-left face of the 5U Rack Cabinet shell.
+ * 2. Pixel-Exact Modular Rack Bay Faceplates aligned to the SE (+gx) front face of the
+ * 10U Rack Cabinet shell (`fillIsoRightQuad`, width = 26px):
+ * - 1U (`rack_1u`, `switch_basic`, `switch_gigabit`): 26x18 buffer, hFace = 5px (1 slot)
+ * - 2U (`rack_2u_ent`, `ups_basic`, `blade2u`, `k8s_worker`, `gpu_ai`): 26x23 buffer,
+ *   hFace = 10px (2 contiguous slots, unified tall fascia with NO mid-split!)
  */
 export function buildRackModuleFaceplateBuffer(
   kind: RackModuleVisualKind,
@@ -436,145 +443,162 @@ export function buildRackModuleFaceplateBuffer(
     kind === 'blade2u' ||
     kind === 'k8s_worker' ||
     kind === 'gpu_ai';
-  const w = 24;
-  const hFace = is2u ? 30 : 14;
-  const bufH = hFace + Math.ceil(w / 2) + 2;
+  const w = RACK_BAY_WIDTH; // 26
+  const hFace = is2u ? RACK_SLOT_PITCH_PX * 2 : RACK_SLOT_PITCH_PX; // 10 or 5
+  const y0Top = RACK_MODULE_ISO_RISE; // 13
+  const bufH = hFace + y0Top; // 23 or 18
   const buf = new PixelBuffer(w, bufH);
   const st = getStateColors(state);
 
   const baseBody =
     kind === 'switch_basic'
-      ? 0x334754
+      ? 0x2b4b60
       : kind === 'switch_gigabit'
-        ? 0x2a4559
+        ? 0x255069
         : kind === 'ups_basic'
-          ? 0x2e3640
+          ? 0x303b48
           : kind === 'blade2u'
-            ? 0x364963
+            ? 0x39506e
             : kind === 'k8s_worker'
-              ? 0x2f4863
+              ? 0x2e4e6e
               : kind === 'gpu_ai'
-                ? 0x3b3557
+                ? 0x443866
                 : kind === 'rack_2u_ent'
-                  ? 0x3c4b5e
-                  : 0x3a4756;
+                  ? 0x4c6076
+                  : 0x44566a;
 
   const fasciaHex = hueShiftShade(baseBody, st.shadeShift);
   const fasciaRgba = hexToRgba(fasciaHex);
-  const bezelDark = hexToRgba(hueShiftShade(fasciaHex, -0.35));
-  const bezelHi = hexToRgba(hueShiftShade(fasciaHex, 0.25));
+  const bezelDark = hexToRgba(hueShiftShade(fasciaHex, -0.45));
+  const bezelHi = hexToRgba(
+    state === 'off' ? hueShiftShade(fasciaHex, 0.1) : hueShiftShade(fasciaHex, 0.28),
+  );
+  const sepInk = hexToRgba(0x18222d);
 
-  fillIsoLeftQuad(buf, 0, 1, w, hFace, bezelDark);
-  fillIsoLeftQuad(buf, 1, 2, w - 2, hFace - 2, fasciaRgba);
-  // Top highlight along faceplate edge
-  for (let u = 1; u < w - 1; u++) {
-    buf.setPixel(u, 2 + Math.floor((u + 1) / 2), bezelHi);
+  // Unified faceplate body
+  fillIsoRightQuad(buf, 0, y0Top, w, hFace, fasciaRgba);
+  // Crisp top highlight lip (row 0)
+  for (let u = 0; u < w; u++) {
+    buf.setPixel(u, y0Top - Math.floor((u + 1) / 2), bezelHi);
+  }
+  // Crisp bottom separator seam (last row) so stacked 1U/2U modules never visually merge
+  for (let u = 0; u < w; u++) {
+    buf.setPixel(u, y0Top - Math.floor((u + 1) / 2) + hFace - 1, sepInk);
   }
 
   // Overheat / OC subtle grille tint
   if (st.ventGlow !== null) {
-    fillIsoLeftQuad(buf, 3, 4, w - 6, hFace - 6, st.ventGlow);
+    fillIsoRightQuad(buf, 1, y0Top + 1, w - 2, hFace - 2, st.ventGlow);
   }
 
+  const pyAt = (u: number, row: number): number => y0Top - Math.floor((u + 1) / 2) + row;
+
   if (kind === 'switch_basic' || kind === 'switch_gigabit') {
-    // Row of cyan/emerald RJ45 / fiber port micro-LEDs
-    const portCount = kind === 'switch_gigabit' ? 8 : 5;
-    for (let i = 0; i < portCount; i++) {
-      const px = 3 + i * (kind === 'switch_gigabit' ? 2 : 3);
-      const py = 5 + Math.floor((px + 1) / 2);
+    // 1U ToR Switch: crisp horizontal row of RJ45/SFP port LEDs
+    const count = kind === 'switch_gigabit' ? 8 : 6;
+    const step = kind === 'switch_gigabit' ? 2 : 3;
+    for (let i = 0; i < count; i++) {
+      const u = 2 + i * step;
       const ledCol =
         state === 'off'
-          ? hexToRgba(0x1f2933)
+          ? hexToRgba(0x1d2631)
           : state === 'fault' && i % 2 === 0
             ? hexToRgba(PALETTE.ledRed)
-            : i === portCount - 1
-              ? st.ledB
-              : state === 'on'
-                ? hexToRgba(kind === 'switch_gigabit' ? PALETTE.cableCyan : PALETTE.ledGreen)
-                : st.ledA;
-      buf.setPixel(px, py, hexToRgba(0x18222d));
-      buf.setPixel(px, py + 1, ledCol);
-      if (kind === 'switch_gigabit') {
-        buf.setPixel(px, py + 3, ledCol);
-      }
+            : state === 'on'
+              ? hexToRgba(kind === 'switch_gigabit' ? PALETTE.cableCyan : PALETTE.ledGreen)
+              : st.ledA;
+      buf.setPixel(u, pyAt(u, 1), sepInk);
+      buf.setPixel(u, pyAt(u, 2), ledCol);
+      buf.setPixel(u, pyAt(u, 3), sepInk);
     }
-    // Status LEDs at far left
-    buf.setPixel(2, 4, st.ledA);
+    // Right-edge status LED
+    buf.setPixel(22, pyAt(22, 2), st.ledB);
+    buf.setPixel(23, pyAt(23, 2), st.ledA);
   } else if (kind === 'rack_1u') {
-    // Horizontal drive bays + vent perforations + 3 status LEDs
+    // 1U thin chassis: 3 recessed horizontal drive slots + crisp right-edge LED pair
     for (let b = 0; b < 3; b++) {
-      const bx = 5 + b * 5;
-      fillIsoLeftQuad(buf, bx, 4 + Math.floor(b * 2.5), 4, 6, bezelDark);
-      buf.setPixel(bx + 1, 7 + Math.floor((bx + 2) / 2), st.ledB);
+      const bx = 2 + b * 6;
+      fillIsoRightQuad(buf, bx, pyAt(bx, 1), 4, 2, bezelDark);
+      buf.setPixel(bx + 1, pyAt(bx + 1, 2), st.accent);
     }
-    buf.setPixel(2, 4, st.ledA);
-    buf.setPixel(2, 7, st.ledB);
-    buf.setPixel(2, 10, st.ledC);
+    buf.setPixel(21, pyAt(21, 2), st.ledB);
+    buf.setPixel(23, pyAt(23, 2), st.ledA);
+    buf.setPixel(24, pyAt(24, 2), st.ledA);
   } else if (kind === 'rack_2u_ent') {
-    // Enterprise 2x4 hot-swap drive caddies with cyan/blue latch handles
-    for (let row = 0; row < 2; row++) {
-      for (let col = 0; col < 4; col++) {
-        const bx = 5 + col * 4;
-        const by = 5 + row * 11;
-        fillIsoLeftQuad(buf, bx, by, 3, 8, bezelDark);
-        buf.setPixel(bx + 1, by + 2 + Math.floor((bx + 2) / 2), col === 0 ? st.ledA : st.accent);
-      }
+    // 2U unified tall chassis: 4 tall vertical hot-swap drive caddies + bold 2x3 LED cluster
+    for (let c = 0; c < 4; c++) {
+      const bx = 2 + c * 5;
+      fillIsoRightQuad(buf, bx, pyAt(bx, 2), 3, 6, bezelDark);
+      const latchCol = state === 'off' ? hexToRgba(0x2d3744) : c === 0 ? st.ledA : st.accent;
+      buf.drawVLine(bx + 1, pyAt(bx + 1, 3), pyAt(bx + 1, 6), latchCol);
     }
-    buf.setPixel(2, 6, st.ledA);
-    buf.setPixel(2, 10, st.ledB);
-    buf.setPixel(2, 14, st.ledC);
-  } else if (kind === 'ups_basic') {
-    // 2U Rackmount Battery UPS: dark LCD screen + lightning bar + battery vents
-    fillIsoLeftQuad(buf, 3, 6, 9, 10, hexToRgba(0x16202a));
-    fillIsoLeftQuad(buf, 4, 8, 7, 6, state === 'off' ? hexToRgba(0x212b36) : st.ledA);
-    // Battery charge bars
-    for (let b = 0; b < 3; b++) {
-      const bx = 14 + b * 3;
-      fillIsoLeftQuad(buf, bx, 8, 2, 14, bezelDark);
-      buf.setPixel(bx, 11 + Math.floor((bx + 1) / 2), st.ledB);
+    for (let r = 0; r < 3; r++) {
+      buf.setPixel(22, pyAt(22, 2 + r * 2), r === 1 ? st.ledB : st.ledA);
+      buf.setPixel(23, pyAt(23, 2 + r * 2), r === 0 ? st.ledC : st.ledA);
     }
-    buf.setPixel(2, 22, st.ledC);
   } else if (kind === 'blade2u') {
-    // Era 2 Blade Hypervisor (hw_blade_hypervisor): vertical blade bays with sky-blue trim
-    for (let b = 0; b < 5; b++) {
-      const bx = 3 + b * 4;
-      fillIsoLeftQuad(buf, bx, 4, 3, hFace - 8, bezelDark);
-      buf.setPixel(bx + 1, 6 + Math.floor((bx + 2) / 2), state === 'off' ? bezelDark : hexToRgba(0x38bdf8));
-      buf.setPixel(bx + 1, 14 + Math.floor((bx + 2) / 2), st.ledA);
+    // 2U Era 2 Blade Hypervisor: 4 tall vertical blade bays with sky-blue vertical accents
+    for (let b = 0; b < 4; b++) {
+      const bx = 2 + b * 5;
+      fillIsoRightQuad(buf, bx, pyAt(bx, 1), 4, 7, bezelDark);
+      const accent = state === 'off' ? bezelDark : hexToRgba(0x38bdf8);
+      buf.drawVLine(bx + 1, pyAt(bx + 1, 2), pyAt(bx + 1, 6), accent);
+      buf.setPixel(bx + 2, pyAt(bx + 2, 3), st.ledA);
     }
+    buf.setPixel(23, pyAt(23, 2), st.ledA);
+    buf.setPixel(23, pyAt(23, 5), st.ledB);
   } else if (kind === 'k8s_worker') {
-    // Era 3 K8s Worker Node: dense pod honeycomb vents + cyan strip
-    fillIsoLeftQuad(buf, 3, 4, w - 6, 3, state === 'off' ? bezelDark : st.accent);
-    for (let row = 0; row < 3; row++) {
+    // 2U Era 3 K8s Worker Node: continuous cyan top header stripe + 2-row pod vents
+    fillIsoRightQuad(buf, 1, pyAt(1, 1), w - 2, 2, state === 'off' ? bezelDark : st.accent);
+    for (let row = 0; row < 2; row++) {
       for (let col = 0; col < 5; col++) {
-        const bx = 3 + col * 4;
-        const by = 10 + row * 6;
-        fillIsoLeftQuad(buf, bx, by, 3, 4, bezelDark);
-        if ((row + col) % 2 === 0) {
-          buf.setPixel(bx + 1, by + 2 + Math.floor((bx + 2) / 2), st.ledB);
+        const bx = 2 + col * 4;
+        fillIsoRightQuad(buf, bx, pyAt(bx, 4 + row * 2), 3, 1, bezelDark);
+        if ((row + col) % 2 === 0 && state !== 'off') {
+          buf.setPixel(bx + 1, pyAt(bx + 1, 4 + row * 2), st.ledB);
         }
       }
     }
+    buf.setPixel(23, pyAt(23, 5), st.ledA);
+    buf.setPixel(23, pyAt(23, 7), st.ledC);
   } else if (kind === 'gpu_ai') {
-    // Era 4 Tensor GPU AI Cluster: heavy copper/purple/magenta heatsink fins + power rails
-    for (let f = 0; f < 6; f++) {
-      const bx = 3 + f * 3;
-      fillIsoLeftQuad(buf, bx, 5, 2, hFace - 10, bezelDark);
-      const barCol =
+    // 2U Era 4 Tensor GPU AI Cluster: 5 tall copper/magenta vertical heatsink fins
+    for (let f = 0; f < 5; f++) {
+      const bx = 2 + f * 4;
+      fillIsoRightQuad(buf, bx, pyAt(bx, 2), 2, 6, bezelDark);
+      const finCol =
         state === 'off'
           ? bezelDark
           : f % 2 === 0
             ? hexToRgba(PALETTE.ocTier2Glow)
             : hexToRgba(PALETTE.cableCyan);
-      buf.setPixel(bx, 11 + Math.floor((bx + 1) / 2), barCol);
-      buf.setPixel(bx, 17 + Math.floor((bx + 1) / 2), st.ledA);
+      buf.drawVLine(bx + 2, pyAt(bx + 2, 2), pyAt(bx + 2, 6), finCol);
     }
+    buf.setPixel(23, pyAt(23, 3), st.ledA);
+    buf.setPixel(23, pyAt(23, 6), st.ledC);
+  } else if (kind === 'ups_basic') {
+    // 2U Rackmount Battery UPS: prominent 7x5 LCD readout + 3 vertical cooling louvers
+    fillIsoRightQuad(buf, 2, pyAt(2, 2), 7, 5, hexToRgba(0x141d28));
+    fillIsoRightQuad(
+      buf,
+      3,
+      pyAt(3, 3),
+      5,
+      3,
+      state === 'off' ? hexToRgba(0x212b36) : st.ledA,
+    );
+    for (let b = 0; b < 3; b++) {
+      const bx = 12 + b * 3;
+      fillIsoRightQuad(buf, bx, pyAt(bx, 2), 2, 6, bezelDark);
+      buf.setPixel(bx, pyAt(bx, 4), st.ledB);
+    }
+    buf.setPixel(23, pyAt(23, 5), st.ledC);
   }
 
-  // Distinct FAULT diagonal warning indicator on left corner
+  // Distinct FAULT alert marker on left edge of fascia
   if (state === 'fault') {
-    buf.fillRect(1, 3, 3, 3, hexToRgba(PALETTE.ledRed));
-    buf.setPixel(2, 4, hexToRgba(PALETTE.ledAmber));
+    fillIsoRightQuad(buf, 1, pyAt(1, 1), 3, Math.min(3, hFace - 2), hexToRgba(PALETTE.ledRed));
+    buf.setPixel(2, pyAt(2, 2), hexToRgba(PALETTE.ledAmber));
   }
 
   return buf;
@@ -767,10 +791,10 @@ export function buildFirewallEdgeBuffer(state: HardwareVisualState): PixelBuffer
 
   const topCy = cy - 3 - h;
 
-  // Roof highlight bevel & recessed cable-riser grommet (connects straight to vertical overhead riser)
+  // Roof highlight bevel & centered cable-riser grommet (exact match to getRoofGrommetAnchor)
   buf.drawIsoLine2to1(cx - hw + 2, topCy, 8, 1, -1, hexToRgba(hueShiftShade(baseTop, 0.25)));
-  buf.fillIsoDiamond(cx - 2, topCy - 1, 7, 3, hexToRgba(0x1a2530));
-  buf.strokeIsoDiamond(cx - 2, topCy - 1, 7, 3, hexToRgba(0x64748b));
+  buf.fillIsoDiamond(cx, topCy, 6, 3, hexToRgba(0x141d28));
+  buf.strokeIsoDiamond(cx, topCy, 6, 3, hexToRgba(0x64748b));
 
   // Right (+gx) face: recessed SFP fiber patch bay facing directly into the CPD
   fillIsoRightQuad(buf, cx + 2, topCy + hh + 5, hw - 5, 22, hexToRgba(0x16222d));
